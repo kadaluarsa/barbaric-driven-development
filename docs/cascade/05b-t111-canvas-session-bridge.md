@@ -4,18 +4,18 @@
 
 The BDD Canvas proposal ([canvas-spec.md](canvas-spec.md), [canvas-plan.md](plans/canvas-plan.md)) aims to let an operator submit an anchored review question from a local canvas and receive a streamed answer from the **same** native coding-agent session, with zero terminal relay and without weakening BDD guards, permissions, or human signatures.
 
-Before building the browser UI and HTTP server (`C1`), slice `C0` (`t111-canvas-session-bridge`) must prove the native transport, durable delivery queue, exclusive session ownership, BDD guards, and crash recovery on one installed host. The brief selects `0.45.0`. Claude Code stays unavailable in C0.
+Before building the browser UI and HTTP server (`C1`), slice `C0` (`t111-canvas-session-bridge`) must prove the native transport, durable delivery queue, exclusive session ownership, BDD guards, and crash recovery on one installed host. The operator selected Codex CLI `0.171.0`. Claude Code stays unavailable in C0.
 
-## Host decision required
+## Native host selection
 
-**GENERATE is blocked on the host target.** The brief names Codex CLI `0.45.0`. The local binaries expose two distinct protocols.
+Resolve the executable before probing. The two locally installed Codex binaries expose different protocols.
 
 | Binary | Verified offline | Decision impact |
 |---|---|---|
-| `/opt/homebrew/bin/codex` reports `0.45.0` | Its `generate-ts` output lists `newConversation`, `resumeConversation`, `sendUserTurn`, and `interruptConversation`. The protocol lacks `hooks/list`, `thread/turns/list`, and `turn/start`. | The proposed adapter and fake cannot prove this version. Keeping it requires evidence of an equivalent supported guard, ownership, and recovery surface. [Tagged 0.45.0 protocol](https://raw.githubusercontent.com/openai/codex/rust-v0.45.0/codex-rs/app-server-protocol/src/protocol.rs) |
-| `/Users/justlogout/.local/bin/codex` reports `0.171.0` | Its `app-server generate-json-schema --experimental` output includes `thread/start`, `thread/resume`, `thread/turns/list`, `turn/start`, `turn/interrupt`, `hooks/list`, `account/read`, and native approval requests with request IDs. | Candidate for a revised brief. Schema presence leaves live hook execution, approvals, ownership, recovery, and safe stopping unverified. |
+| `/opt/homebrew/bin/codex` reports `0.45.0` | Its generated request schema uses the legacy conversation API. | Return unavailable for this version. |
+| `/Users/justlogout/.local/bin/codex` reports `0.171.0` | Its `app-server generate-json-schema --experimental` output includes `thread/start`, `thread/resume`, `thread/turns/list`, `turn/start`, `turn/interrupt`, `hooks/list`, `account/read`, and native approval requests with request IDs. | Use this version for C0. The live probe must still demonstrate hook enforcement, approvals, ownership, recovery, and safe stopping. |
 
-The design below is conditional on approval of a viable host. The local oracle draft pins the current fake for review. It is ineligible for the EXECUTE edge until the target is confirmed and the fixture and tests are revised against that target.
+The fixture uses the generated `0.171.0` schema. A successful fixture run exercises application behavior. Connected support also requires the constrained live probe.
 
 Out of scope (brief): canvas HTTP server and browser UI (`C1`), a second hidden agent loop or model runtime, arbitrary terminal/TUI attachment, Claude Code runtime support in `C0` (left visibly `unavailable`), prompt-hook context changes (`D1` untouched), evidence collection (`C2`), graph editing (`C3`), PNG capture/export (`C4`), and any unsigned BDD hop or signature transition.
 
@@ -25,7 +25,7 @@ Out of scope (brief): canvas HTTP server and browser UI (`C1`), a second hidden 
 |---|---|---|
 | A. Spawn one-shot `codex exec` per canvas question | rejected | Creates disconnected turns instead of one bound native session, and loses interactive session continuity and native approval/hook semantics. |
 | B. Drive an uncontrolled terminal tab via PTY/keystroke injection | rejected | Violates `canvas-spec.md` trust boundaries: fragile, no structured input/turn ID acknowledgment, and cannot enforce exclusive ownership or crash reconciliation. |
-| C. `codex app-server` JSON-RPC adapter + SQLite durable outbox/lease (`canvas/`) | Conditional proposal | The installed `0.171.0` schema exposes the proposed native surface. Connected support depends on demonstrating each required behavior. |
+| C. `codex app-server` JSON-RPC adapter + SQLite durable outbox/lease (`canvas/`) | Chosen | The installed `0.171.0` schema exposes the proposed native surface. Connected support depends on demonstrating each required behavior. |
 | D. Implement both Codex and Claude Code adapters in C0 | rejected | `canvas-plan.md` requires proving one exact host/version end to end first; leaving `ClaudeCodeAdapter` visibly unavailable prevents partial, unprobed claims. |
 
 ## Before vs after
@@ -47,7 +47,7 @@ flowchart LR
   Q --> B["Exclusive SessionBridge + BDD guard check (canvas/bridge.py)"]
   B -->|"idle & allowed"| A["CodexAppServerAdapter via codex app-server (canvas/adapters/codex.py)"]
   B -->|"empty / busy / paused / HALT / awaiting_signature"| W["Zero model calls; explicit state or waiting_blocked"]
-  A -->|"native input/turn IDs + streamed deltas + reply"| Q
+  A -->|"native turn ID, input item, streamed deltas, final reply"| Q
   A -. "crash before ack" .-> R["Look for exact persisted native evidence; block if delivery is ambiguous"]
 ```
 
@@ -82,7 +82,7 @@ All C0 runtime modules live under `canvas/` using Python 3 standard library only
    - Explicit exceptions: `UnsupportedHostError`, `AuthExpiredError`, `ApprovalRequiredError`, `TransportError`.
 2. `canvas/adapters/codex.py`:
    - `CodexAppServerAdapter`: spawns `codex app-server` (never passes `--bare` or approval-bypass flags; pins `cwd` to canonical `repo_root`).
-   - Use the approved host's generated schema for handshake, account status, hooks, session, turn, and approval messages. For the `0.171.0` candidate, verify that supported history returns the original user input containing a bridge-generated batch marker. Match that exact marker in the bound session and recover only a unique match. Agent acknowledgment is structured reply content containing the batch and question IDs.
+   - Use the `0.171.0` schema for handshake, account status, hooks, session, turn, and approval messages. Enable experimental protocol access in `initialize` for experimental requests. Query `thread/turns/list` with `itemsView: "full"` to locate the bridge-generated `[BATCH:<id>]` line in a `userMessage` item from the bound thread, paginating as needed to establish uniqueness. Persist the native turn ID on receipt and the native input item ID when it appears. Agent acknowledgment is structured message text containing `ACK <batch_id>: <space-separated-question-ids>` and per-question `REPLY <id>: <text>` records. Encode untrusted question bodies so they cannot add control records. Require the expected IDs and persist only a native-completed answer.
    - `probe_capabilities()` inspects the handshake and capabilities. `probe_live()` demonstrates the same-session round trip, actual BDD hook enforcement, native approval handling, safe stop, and restart recovery in a trusted repo.
    - Connected dispatch requires a successful live probe tied to the executable/version, platform, canonical repository, hook setup, and effective permission configuration. Missing or stale evidence blocks it. Fake adapters are injected only by tests.
 3. `canvas/adapters/claude_code.py`:
@@ -92,18 +92,18 @@ All C0 runtime modules live under `canvas/` using Python 3 standard library only
    - Tables: `messages` (canonical persisted feedback before enqueue), `outbox` (queue items, state, `batch_id`, `payload_hash`, `expected_context_json`, `native_turn_id`, `native_input_id`, `attempt`, `lease_epoch`, `uncertain_reason`), `batches`, `replies` (deduplicated by `(message_id, turn_id)`), `session_binding`, `leases`, `idempotency_keys`.
    - Enforces `MAX_OUTSTANDING_PER_SLICE = 100` (`QueueOverflowError`), `MAX_BODY_BYTES = 65536` (`PayloadTooLargeError`), `client_request_id` idempotency (`ConflictError` on payload mismatch).
    - `submit(...)`: persists `messages` row first, then `outbox` row; `reconcile_unenqueued()` inserts missing `outbox` rows after a mid-submit crash.
-   - `dequeue_compatible_batch(repo_id, branch, hop, stage, slice_name, graph_hash, source_hash, batch_window_ms=300, max_delay_ms=2000)`: batches only identical contexts; marks wrong-context items `needs_rebase`.
+   - `dequeue_compatible_batch(repo_id, branch, hop, stage, slice_name, graph_hash, source_hash, batch_window_ms=300, max_delay_ms=2000)`: batches only identical contexts and marks wrong-context items `needs_rebase`. Use the earlier of 300 ms since the latest compatible arrival or 2 s since the first queued item. Before that deadline a tick reports `batch_wait` without dispatch. Persist wall-clock enqueue time and use monotonic deadlines for active native work.
 5. `canvas/bridge.py`:
    - `SessionBridge(repo_root: Path, adapter: HostAdapter)`:
-   - Acquires an exclusive process lock and SQLite `session_lease` for cooperating dispatchers. `connect` requires an exact managed session ID, native repo identity matching the canonical root, and proof of sole control through the supported transport. Refuse foreign, uncontrolled, or concurrently driven sessions when ownership cannot be proved.
-   - Reads BDD state from `docs/cascade/hop-state.md`, `docs/cascade/envelope.md`, and `.cascade/decisions.log` (detects `NONE`/`GENERATE`/`EXECUTE`, active `HALT`, or `awaiting_signature`).
+   - Acquires an exclusive process lock at `.cascade/canvas/bridge.lock` and SQLite `session_lease` for cooperating dispatchers. `connect` reattaches to the exact registered managed session ID after its previous driver has exited, with native repo identity matching the canonical root and proof of sole control through the supported transport. `turn/start` can append to an active turn, so a status read alone cannot fence other clients. Refuse foreign, uncontrolled, or concurrently driven sessions when ownership cannot be proved.
+   - Reads BDD phase and HALT from the existing hop and decision records. Use current hook/signing evidence for signature blockers, including unresolved entries in Git's existing `cascade-sign-pending` file when present. In Codex, surface an observed protected-edit denial through the existing external human signing path. Historical log entries alone cannot prove a signature is pending.
    - `tick()`:
      - Reads current BDD & queue state. If queue is empty -> returns `{"dispatched": False, "reason": "empty_queue", "model_calls": 0}` with **0** adapter turn calls.
      - Checks paused / halted / awaiting_signature / auth_expired / delivery_uncertain / busy -> blocks dispatch cleanly with explicit `waiting_blocked` or `busy` status.
      - Revalidates context -> marks mismatched queued items `needs_rebase`.
      - Dispatches one compatible batch via `adapter.start_turn(...)`, handles streamed deltas, explicit agent payload acknowledgment, and final reply persistence. A native approval request is presented with its request ID for a human response through the supported interaction. A pending BDD signature is a separate condition and uses the existing BDD signing path. Feedback text such as “approved” carries ordinary review intent only.
      - Enforces phase scope with native permission settings and existing BDD guards. `NONE` and `GENERATE` feedback runs read-only in C0. `EXECUTE` feedback stays inside the signed slice. Protected records and hop changes continue to require human authorization. If the host cannot enforce these restrictions, leave connected dispatch unavailable.
-     - On timeout, request a native stop and block redispatch. Show the actual running or stopped state until native confirmation. In-flight cancellation follows the same confirmation rule. Queued cancellation makes zero native turn calls.
+     - On timeout, request a native stop and block redispatch. Show the actual running or stopped state until native confirmation. In-flight cancellation is a durable request for the active owner to perform the native stop, with the same confirmation rule. Queued cancellation makes zero native turn calls.
    - `recover()`: reconciles pre-enqueue crashes, post-send pre-ack crashes (via `adapter.list_turns`), and post-ack pre-reply crashes.
    - `pause()`, `resume()`, `cancel(message_id)`.
 6. `canvas/cli.py` and `canvas/__main__.py`:
@@ -114,7 +114,7 @@ All C0 runtime modules live under `canvas/` using Python 3 standard library only
 
 - **AC1 (`AC-13`)**: Capability discovery vs live probe gating, `ClaudeCodeAdapter` visibly unavailable, `CodexAppServerAdapter` exclusive session binding, explicit `--session` resume only, BDD hook preservation (`hooks/list`), refusal of `--bare`/approval-bypass flags, auth verification.
 - **AC2 (`AC-14`)**: Idle/busy/paused/`awaiting_signature`/BDD `HALT`/`CURRENT_HOP: NONE` dispatch state machine; zero model calls when queue is empty or dispatch is blocked; active turns finish before next dispatch.
-- **AC3 (`AC-15`)**: Crash recovery before enqueue, after send before ack (both native-found and native-absent -> `delivery_uncertain` without blind resend), and after ack before reply persistence; `client_request_id` idempotency and conflict rejection.
+- **AC3 (`AC-15`)**: Recover missing enqueue and lost replies exactly once. After send before acknowledgment, recover a unique native match and mark missing or ambiguous history `delivery_uncertain` without blind resend. Check idempotency and conflict rejection.
 - **AC4 (`AC-16`)**: Compatible batching (`300 ms` / `2 s`) with per-question reply preservation, mixed-context separation, `needs_rebase` on branch/hop/slice/hash change, budget exhaustion (`turn/interrupt` -> `budget_exhausted`), queue overflow (`100` cap -> `queue_full`) and `64 KiB` body cap, auth expiry, and undispatched vs in-flight cancellation.
 - **AC5 (Core BDD & D1 preservation)**: Core BDD (`tests/handover.sh`, `tests/dsharp_strength.sh`) works with `canvas/` absent; `D1` prompt hook budget stays green (`bash tests/inv/D1_context_budget.sh --grow 400`).
 
@@ -124,25 +124,26 @@ All C0 runtime modules live under `canvas/` using Python 3 standard library only
 
 ## Goal
 
-Upon approval of a viable target, implement the C0 adapter, queue, dispatcher, and CLI. Verify the revised frozen acceptance tests and run a real same-session probe against the approved binary in a disposable trusted repository.
+Implement the C0 adapter, queue, dispatcher, and CLI. Verify the frozen acceptance tests and run a real same-session probe against Codex CLI `0.171.0` in a disposable trusted repository.
 
-## Oracle revisions required before EXECUTE
+## Oracle coverage
 
 - Use the selected binary's actual request, event, and history shapes. Test exact persisted marker recovery, missing or ambiguous history, and distinct native and agent acknowledgments.
 - Assert both successful connection to a valid managed session and rejection of foreign, missing, and concurrently driven sessions. Assert zero start and interrupt calls for pre-existing busy, signature, pause, and HALT blockers.
 - Test ordinary native approval with a request ID separately from a pre-existing BDD signature blocker. Send approval-like feedback and verify protected files and signing state stay intact. Check attempted writes during read-only feedback and off-scope work during EXECUTE through the actual host probe.
 - Verify one delivery after a repaired enqueue and one durable reply after repeated post-ack reconciliation.
 - Use a controlled clock for the 300 ms batching window and 2 s maximum delay. Test simultaneous mixed contexts and verify each answer maps to its original question. Require stop confirmation and zero redispatch after budget exhaustion. Exercise both queued and in-flight cancellation.
-- Run core BDD commands from an installed fixture where the optional `canvas/` package is unavailable, then repin and verify the selected-host oracle while still in GENERATE.
+- Run core BDD commands from a copy of the tracked tree with the optional `canvas/` package unavailable and the source checkout absent from `PYTHONPATH`.
 
 ## In scope this execute
 
 - [ ] Run frozen oracle (`bash tests/ac/t111_canvas_session_bridge.sh`) first and confirm pre-implementation failures.
+- [ ] Probe the transport gates first in a disposable trusted repository. In particular, confirm how the managed client retains the native approval request until the human resolves it, and how it proves exclusive control of the thread. If either is unsupported, record the evidence and stop the build before adding the queue.
 - [ ] Add `.cascade/canvas/` to `.gitignore`.
 - [ ] Implement `canvas/adapters/base.py`, `canvas/adapters/codex.py`, `canvas/adapters/claude_code.py` -> tested by AC1, AC2, AC3, AC4.
 - [ ] Implement `canvas/queue.py` and `canvas/bridge.py` -> SQLite durable outbox, leases, idempotency, batching, state machine, crash recovery, budget/pause/cancel.
 - [ ] Implement `canvas/cli.py` and `canvas/__main__.py` -> stable JSON envelopes and nonzero exit codes.
-- [ ] Run the real constrained probe against the approved binary. Record the exact version, platform, effective permissions, hook and signing evidence, restart reconciliation, stopped-turn confirmation, and same-session round-trip result in `docs/cascade/canvas-c0-codex-probe.md`. Stop if the host cannot preserve the required controls.
+- [ ] Run the end-to-end real constrained probe against the approved binary. Record the exact version, platform, effective permissions, hook and signing evidence, restart reconciliation, stopped-turn confirmation, and same-session round-trip result in `docs/cascade/canvas-c0-codex-probe.md`. Stop if the host cannot preserve the required controls.
 - [ ] Run `bash tests/loop.sh` with the frozen oracle (`bash tests/ac/t111_canvas_session_bridge.sh` + `bash tests/mutants.sh`) and standing `D1` check (`bash tests/inv/D1_context_budget.sh --grow 400`).
 
 ## Out of scope this execute
@@ -178,13 +179,11 @@ Upon approval of a viable target, implement the C0 adapter, queue, dispatcher, a
 
 ## Risks / UNKNOWNs that still block
 
-1. The signed scope names `0.45.0`. The modern proposal targets a different installed binary and needs an explicit brief decision.
-2. A generated schema cannot prove runtime hook enforcement, sole ownership, native permission routing, safe stopping, or durable correlation after restart. The exact approved host needs the constrained live probe before connected support can be claimed.
+The constrained live probe must demonstrate runtime hook enforcement, sole ownership, native permission routing, safe stopping, and durable correlation after restart. Start with these transport checks in EXECUTE. Leave connected mode unavailable and report any unmet requirement before investing in the remaining bridge work.
 
 ## Ask of you
 
-1. Choose whether to retarget the brief to the installed `0.171.0` binary or keep `0.45.0` and investigate its legacy conversation transport. The `0.171.0` target is the candidate for the proposed design.
-2. Review the revised oracle and plan at the GENERATE edge after the host decision.
+Review this spec, the plan, and the revised frozen oracle. Approve EXECUTE or send back this stage.
 
 ## Invariants this hop
 

@@ -136,7 +136,7 @@
   so `bash tests/mutants.sh` can mutate them (it skips heredoc lines, and `tests/patterns.sh` is one heredoc).
   T69 AC9's shipped-path allowlist adds `escalate` to its `tests/lib/*.py` alternation, nothing else in T69.
 - t111-canvas-session-bridge: [feature] requested 2026-11-26. Prove a supported control transport to one explicit
-  native Codex CLI 0.45.0 session via `codex app-server` while retaining BDD guards, native permissions, the existing
+  native Codex CLI 0.171.0 session via `codex app-server` while retaining BDD guards, native permissions, the existing
   signing path, exclusive ownership, and feedback execution limits (other host adapters remain visibly unavailable).
   Done when one submitted message is acknowledged and answered in the same session, idle/busy/paused/HALT states behave
   as specified, and crash recovery never blindly duplicates a turn. Capability discovery alone is insufficient. Out of

@@ -22,13 +22,13 @@
 
 | C# | Disposition |
 |---|---|
-| C1 | human Choose the 0.171.0 candidate or retain 0.45.0 and establish equivalent legacy capabilities. See Host decision required in the stage spec. |
-| C2 | fixed in the conditional adapter contract and native-history oracle requirements. Fixture implementation awaits the host decision. |
-| C3 | fixed in the bridge, probe, and oracle requirements for distinct native approvals and human BDD signatures. Fixture implementation awaits the host decision. |
-| C4 | fixed in the exclusive ownership contract and positive and negative connect requirements. Fixture implementation awaits the host decision. |
+| C1 | fixed in the brief and native host selection. The operator chose 0.171.0 and AC1 rejects 0.45.0. |
+| C2 | fixed in the 0.171.0 adapter contract, native history items in the fixture, and AC3's exact, missing, and ambiguous recovery cases. |
+| C3 | fixed in the bridge and probe contracts and AC2's distinct native approval, pending BDD signature, and approval-like feedback cases. |
+| C4 | fixed in the exclusive ownership contract, AC1's managed reattach, foreign and locked-bridge cases, and the EXECUTE requirement to verify real host exclusivity. |
 | C5 | fixed in the phase-specific permissions and negative live probe requirements. |
 | C6 | fixed in the live evidence binding and test-only adapter injection contract. |
-| C7 | fixed in the pre-existing blocker and native call-count oracle requirements. Fixture implementation awaits the host decision. |
-| C8 | fixed in the exactly-one delivery and durable reply oracle requirements. Fixture implementation awaits the host decision. |
-| C9 | fixed in the controlled-clock, reply identity, stop confirmation, mixed context, and cancellation oracle requirements. Fixture implementation awaits the host decision. |
-| C10 | fixed in the installed fixture oracle requirement. The draft oracle remains pending as a set. |
+| C7 | fixed in the fixture's pre-existing busy state and AC2's zero-call assertions for busy, pause, signature, and HALT. |
+| C8 | fixed in AC3's single delivery after repaired enqueue and durable reply count after repeated reconciliation. |
+| C9 | fixed in AC4's controlled clock, reply identity, mixed contexts, confirmed interruption, no redispatch, and active cancellation. |
+| C10 | fixed in AC5's isolated sparse checkout, core command execution, and standalone installation check. |

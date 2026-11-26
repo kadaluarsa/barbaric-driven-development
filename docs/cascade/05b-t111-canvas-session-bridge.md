@@ -1,195 +1,276 @@
-# Stage 05b — t111-canvas-session-bridge — SPEC
+# Stage 05b — t111-canvas-session-bridge — SPEC (GENERATE round 2)
 
 ## Problem and scope
 
-The BDD Canvas proposal ([canvas-spec.md](canvas-spec.md), [canvas-plan.md](plans/canvas-plan.md)) aims to let an operator submit an anchored review question from a local canvas and receive a streamed answer from the **same** native coding-agent session, with zero terminal relay and without weakening BDD guards, permissions, or human signatures.
+The BDD Canvas proposal ([canvas-spec.md](canvas-spec.md), [canvas-plan.md](plans/canvas-plan.md)) lets an operator
+send an anchored review question from a local canvas to the **same** native coding-agent session and get a streamed
+answer. The operator does not relay text through a terminal. BDD guards, native permissions and human signatures stay
+intact.
 
-Before building the browser UI and HTTP server (`C1`), slice `C0` (`t111-canvas-session-bridge`) must prove the native transport, durable delivery queue, exclusive session ownership, BDD guards, and crash recovery on one installed host. The operator selected Codex CLI `0.171.0`. Claude Code stays unavailable in C0.
+Slice `C0` (`t111-canvas-session-bridge`) proves the control path before the browser UI and HTTP server (`C1`). It
+proves the native transport, the durable queue, exclusive session control, the BDD guards and crash recovery.
 
-## Native host selection
+Round 1 EXECUTE stopped at its first gate. The live probe ([canvas-c0-codex-probe.md](canvas-c0-codex-probe.md))
+showed that a pending native approval lives only as long as the host process that issued it. The round 1 adapter
+started one host process for each CLI call, so it lost every approval when `tick` exited. The human sent the hop back
+and decided that C0 also supports Claude Code (brief SENDBACK, 2026-11-27).
 
-Resolve the executable before probing. The two locally installed Codex binaries expose different protocols.
+This spec replaces round 1. Where it differs from `canvas-spec.md` or `canvas-plan.md` for C0, this spec applies.
 
-| Binary | Verified offline | Decision impact |
+Out of scope: the canvas HTTP server and browser UI (`C1`), a second hidden agent loop or model runtime, attachment to
+an arbitrary terminal or TUI, prompt-hook context changes (`D1` stays unchanged), evidence collection (`C2`), graph
+editing (`C3`), PNG capture and export (`C4`), installation of the `bdd` plugin into a host, and any unsigned BDD hop or
+signature transition.
+
+## Live host facts (probed 2026-11-26/27)
+
+| Gate | Codex CLI `0.171.0` (`codex app-server`, stdio JSON-RPC) | Claude Code `2.1.318` (`claude -p`, stream-json) |
 |---|---|---|
-| `/opt/homebrew/bin/codex` reports `0.45.0` | Its generated request schema uses the legacy conversation API. | Return unavailable for this version. |
-| `/Users/justlogout/.local/bin/codex` reports `0.171.0` | Its `app-server generate-json-schema --experimental` output includes `thread/start`, `thread/resume`, `thread/turns/list`, `turn/start`, `turn/interrupt`, `hooks/list`, `account/read`, and native approval requests with request IDs. | Use this version for C0. The live probe must still demonstrate hook enforcement, approvals, ownership, recovery, and safe stopping. |
-
-The fixture uses the generated `0.171.0` schema. A successful fixture run exercises application behavior. Connected support also requires the constrained live probe.
-
-Out of scope (brief): canvas HTTP server and browser UI (`C1`), a second hidden agent loop or model runtime, arbitrary terminal/TUI attachment, Claude Code runtime support in `C0` (left visibly `unavailable`), prompt-hook context changes (`D1` untouched), evidence collection (`C2`), graph editing (`C3`), PNG capture/export (`C4`), and any unsigned BDD hop or signature transition.
+| One writer for each session | **Native.** A second live process gets `thread <id> already has an active writer`. | **Not native.** A second `claude -p --resume <id>` ran a turn in the same session. Both turns went into one transcript. |
+| Approval kept for a human | Only while the issuing process lives. On client exit the turn becomes `interrupted`. | Only while the process lives. `can_use_tool` reaches the host only with `--permission-prompts host --permission-prompt-tool stdio`. Without it the prompt is denied automatically. |
+| Safe stop | `turn/interrupt` (`turn/completed` with `interrupted`) | `control_request` `interrupt`; pending requests get `control_cancel_request`; result `error_during_execution`; the next turn works. |
+| BDD hooks visible | `hooks/list`. On this machine it lists no BDD guard because the `bdd` plugin is not installed in Codex. | No list API. Project `.claude/settings.json` declares the guards. `SessionStart` emits `hook_started` / `hook_response`. |
+| History for recovery | `thread/turns/list` with `itemsView: "full"` | Session transcript `<config>/projects/<slug>/<session>.jsonl`, with `<config>` = `$CLAUDE_CONFIG_DIR` or `~/.claude` and `<slug>` = the real path with each non-alphanumeric character replaced by `-` |
 
 ## Approaches considered
 
 | Approach | Decision | Reason |
 |---|---|---|
-| A. Spawn one-shot `codex exec` per canvas question | rejected | Creates disconnected turns instead of one bound native session, and loses interactive session continuity and native approval/hook semantics. |
-| B. Drive an uncontrolled terminal tab via PTY/keystroke injection | rejected | Violates `canvas-spec.md` trust boundaries: fragile, no structured input/turn ID acknowledgment, and cannot enforce exclusive ownership or crash reconciliation. |
-| C. `codex app-server` JSON-RPC adapter + SQLite durable outbox/lease (`canvas/`) | Chosen | The installed `0.171.0` schema exposes the proposed native surface. Connected support depends on demonstrating each required behavior. |
-| D. Implement both Codex and Claude Code adapters in C0 | rejected | `canvas-plan.md` requires proving one exact host/version end to end first; leaving `ClaudeCodeAdapter` visibly unavailable prevents partial, unprobed claims. |
+| A. One host process for each CLI call (round 1) | rejected | Measured: the turn becomes interrupted when the call exits, so no human can answer the approval. |
+| B. Host's own listener (`codex app-server --listen unix://`) | rejected | Codex only. On a shared listener a second connection can rejoin the thread and start turns. Claude Code has no listener. |
+| C. **Bridge-owned owner process** that holds the host child's stdio and serves the CLI on a private socket | **chosen** | It works for both hosts. Nothing other than the owner can reach the host child. Approvals live as long as the owner lives. |
+| D. Codex only (round 1 scope) | rejected | Human decision 2026-11-27: Claude Code is in C0, on the same gates. |
 
 ## Before vs after
 
-Before:
-
 ```mermaid
 flowchart LR
-  H["Human in browser or terminal"] -. "no connected bridge" .-> X["Manual relay or ad-hoc new session"]
-  X --> C["No durable outbox, lease, or crash reconciliation"]
-  C --> G["Risk of lost questions, duplicate turns, or detached context"]
+  subgraph Before["Round 1 (measured on 0.171.0)"]
+    T1["canvas tick"] --> H1["host child (stdio)"]
+    H1 -->|"approval request"| T1
+    T1 -. "tick exits" .-> X1["turn interrupted, approval lost"]
+  end
+  subgraph After["Round 2"]
+    CLI["canvas tick / approve / cancel / status"] -->|"0600 owner.sock"| O["BridgeOwner (one per repo, holds bridge.lock)"]
+    O -->|"stdio"| H2["codex app-server  |  claude -p stream-json"]
+    H2 -->|"approval request"| O
+    O -->|"pending until a human runs approve"| CLI
+    O --> Q["SQLite outbox (.cascade/canvas/bridge.db)"]
+  end
 ```
 
-After:
-
-```mermaid
-flowchart LR
-  H["CLI / future UI feedback submit"] --> Q["Durable SQLite outbox + idempotency (canvas/queue.py)"]
-  Q --> B["Exclusive SessionBridge + BDD guard check (canvas/bridge.py)"]
-  B -->|"idle & allowed"| A["CodexAppServerAdapter via codex app-server (canvas/adapters/codex.py)"]
-  B -->|"empty / busy / paused / HALT / awaiting_signature"| W["Zero model calls; explicit state or waiting_blocked"]
-  A -->|"native turn ID, input item, streamed deltas, final reply"| Q
-  A -. "crash before ack" .-> R["Look for exact persisted native evidence; block if delivery is ambiguous"]
-```
-
-| Case | Before | After |
+| Case | Round 1 | Round 2 |
 |---|---|---|
-| Empty queue / polling | No bridge | `tick` / `status` makes **0** native turn calls |
-| Idle bound Codex session | Manual terminal message | Submit persists -> enqueues -> dispatches -> acknowledges (`received` -> `investigating` -> `answered`) in the same `thread_id` |
-| Active turn in flight (`busy`) | Manual wait | Submission stays `queued`; dispatches only after active turn completes (no mid-turn interrupt) |
-| Paused, `awaiting_signature`, or BDD `HALT` | Uncoordinated | Dispatch blocked (`waiting_blocked`); queued requests preserved; resume requires explicit human action |
-| Crash after send before ack | Unknown outcome / manual retry | `reconcile()` recovers only from an exact match in supported native history. Missing or ambiguous evidence yields `delivery_uncertain` and blocks auto-dispatch. |
-| Rapid compatible comments vs mixed context | Unbatched | Compatible same-context comments batch (`300 ms` window, `2 s` max delay) with per-question reply mapping; mixed contexts never share a batch; branch/hop/slice changes mark `needs_rebase` |
-| Unsupported host (`claude-code` in C0) | Unchecked | Visibly `unavailable`; refuses `start` / `connect` without faking support |
+| Native approval during a feedback turn | Lost when `tick` exits | The owner keeps it. `status` shows it. `approve --request <id>` answers it once. |
+| Managed agent tries `canvas approve` on its own request | Not covered | Refused: the caller's process ancestry contains the host child. |
+| Owner crash with a pending approval | Not covered | `reconcile` reports the turn `interrupted` and the approval `lost`. It does not resend. |
+| Another process holds the Codex thread | Not tested against the real host | `connect` fails with the native `active writer` message. |
+| Another process writes to the Claude Code session | Not covered | The owner sees transcript records that it did not get on its stream. Dispatch blocks with `foreign_driver`. |
+| Claude Code host | Visibly unavailable | Supported on the same gates. Connected only with its own live evidence. |
 
 ## Benefits and trade-offs
 
 | Item | Effect | Kind |
 |---|---|---|
-| Exclusive `codex app-server` bridge + SQLite outbox | Deterministic delivery state (`queued` -> `received` -> `investigating` -> `answered`) and crash reconciliation with zero duplicate blind turns | benefit |
-| Strict BDD guard & hook preservation | Never uses `--bare`, approval-bypass flags, or `CASCADE_HUMAN`; `HALT` / pending approvals block dispatch visibly | benefit |
-| Separate `probe` vs `probe --live` | Prevents `--help` or capability discovery from enabling automatic connected mode without a real constrained probe | benefit |
-| Single initial host in C0 | `ClaudeCodeAdapter` remains visibly unavailable until its own probed slice; no silent fallback | trade-off |
-| Local `.cascade/canvas/` derived state | Keeps SQLite outbox/leases/locks local and gitignored; adds `.gitignore` entry for `.cascade/canvas/` in EXECUTE | trade-off |
+| One owner process for each repository | Approvals, active turns and cancellation have one durable driver. | benefit |
+| Host-agnostic owner, small adapters | Both hosts use one queue, one state machine and one recovery path. | benefit |
+| Self-approval refusal by process ancestry | The agent cannot answer its own native approval through the bridge. | benefit |
+| Long-lived background process | `start` must detach. `stop` must end it. A crash needs `connect` + `reconcile`. | trade-off |
+| Claude Code exclusivity is detection, not prevention | The bridge cannot stop a user from resuming the session elsewhere. It detects that and blocks. | trade-off — **human decision needed** (see Ask) |
+| Hook gate needs host setup | Codex needs the `bdd` plugin installed. Live connected mode stays off until then. | trade-off |
 
 ## Module contracts and file boundaries
 
-All C0 runtime modules live under `canvas/` using Python 3 standard library only (`sqlite3`, `json`, `subprocess`, `fcntl`, `hashlib`, `uuid`, `pathlib`). Core BDD scripts (`tests/handover.sh`, `tests/loop.sh`, `tests/doctor.sh`, `.claude/hooks/*.py`, `.githooks/*`) remain runnable with `canvas/` absent.
+All C0 runtime modules live under `canvas/` and use only the Python 3 standard library. Core BDD scripts
+(`tests/handover.sh`, `tests/loop.sh`, `tests/doctor.sh`, `.claude/hooks/*.py`, `.githooks/*`) stay runnable with
+`canvas/` absent. `install.sh` does not ship `canvas/`.
 
-1. `canvas/adapters/base.py`:
-   - `AdapterCapabilities(host: str, version: str, supported: bool, reason: str, supports_stream: bool, supports_interrupt: bool, supports_turn_list: bool, preserves_bdd_hooks: bool)`
-   - `ProbeResult(host: str, version: str, platform: str, capabilities_ok: bool, live_verified: bool, hooks_verified: bool, auth_ok: bool, details: dict)`
-   - `HostAdapter` protocol: `capabilities()`, `probe_capabilities(repo_root)`, `probe_live(repo_root)`, `start_session(repo_root)`, `resume_session(repo_root, session_id)`, `start_turn(session_id, batch_id, prompt, budget_s)`, `interrupt_turn(session_id, turn_id)`, `list_turns(session_id)`, `read_events(session_id, timeout_s)`, `close()`.
-   - Explicit exceptions: `UnsupportedHostError`, `AuthExpiredError`, `ApprovalRequiredError`, `TransportError`.
-2. `canvas/adapters/codex.py`:
-   - `CodexAppServerAdapter`: spawns `codex app-server` (never passes `--bare` or approval-bypass flags; pins `cwd` to canonical `repo_root`).
-   - Use the `0.171.0` schema for handshake, account status, hooks, session, turn, and approval messages. Enable experimental protocol access in `initialize` for experimental requests. Query `thread/turns/list` with `itemsView: "full"` to locate the bridge-generated `[BATCH:<id>]` line in a `userMessage` item from the bound thread, paginating as needed to establish uniqueness. Persist the native turn ID on receipt and the native input item ID when it appears. Agent acknowledgment is structured message text containing `ACK <batch_id>: <space-separated-question-ids>` and per-question `REPLY <id>: <text>` records. Encode untrusted question bodies so they cannot add control records. Require the expected IDs and persist only a native-completed answer.
-   - `probe_capabilities()` inspects the handshake and capabilities. `probe_live()` demonstrates the same-session round trip, actual BDD hook enforcement, native approval handling, safe stop, and restart recovery in a trusted repo.
-   - Connected dispatch requires a successful live probe tied to the executable/version, platform, canonical repository, hook setup, and effective permission configuration. Missing or stale evidence blocks it. Fake adapters are injected only by tests.
-3. `canvas/adapters/claude_code.py`:
-   - `ClaudeCodeAdapter`: `capabilities().supported == False`; all lifecycle calls raise `UnsupportedHostError` with C0 unavailable status.
-4. `canvas/queue.py`:
-   - `FeedbackQueue(db_path: Path)`: SQLite WAL database under `<repo_root>/.cascade/canvas/bridge.db`.
-   - Tables: `messages` (canonical persisted feedback before enqueue), `outbox` (queue items, state, `batch_id`, `payload_hash`, `expected_context_json`, `native_turn_id`, `native_input_id`, `attempt`, `lease_epoch`, `uncertain_reason`), `batches`, `replies` (deduplicated by `(message_id, turn_id)`), `session_binding`, `leases`, `idempotency_keys`.
-   - Enforces `MAX_OUTSTANDING_PER_SLICE = 100` (`QueueOverflowError`), `MAX_BODY_BYTES = 65536` (`PayloadTooLargeError`), `client_request_id` idempotency (`ConflictError` on payload mismatch).
-   - `submit(...)`: persists `messages` row first, then `outbox` row; `reconcile_unenqueued()` inserts missing `outbox` rows after a mid-submit crash.
-   - `dequeue_compatible_batch(repo_id, branch, hop, stage, slice_name, graph_hash, source_hash, batch_window_ms=300, max_delay_ms=2000)`: batches only identical contexts and marks wrong-context items `needs_rebase`. Use the earlier of 300 ms since the latest compatible arrival or 2 s since the first queued item. Before that deadline a tick reports `batch_wait` without dispatch. Persist wall-clock enqueue time and use monotonic deadlines for active native work.
-5. `canvas/bridge.py`:
-   - `SessionBridge(repo_root: Path, adapter: HostAdapter)`:
-   - Acquires an exclusive process lock at `.cascade/canvas/bridge.lock` and SQLite `session_lease` for cooperating dispatchers. `connect` reattaches to the exact registered managed session ID after its previous driver has exited, with native repo identity matching the canonical root and proof of sole control through the supported transport. `turn/start` can append to an active turn, so a status read alone cannot fence other clients. Refuse foreign, uncontrolled, or concurrently driven sessions when ownership cannot be proved.
-   - Reads BDD phase and HALT from the existing hop and decision records. Use current hook/signing evidence for signature blockers, including unresolved entries in Git's existing `cascade-sign-pending` file when present. In Codex, surface an observed protected-edit denial through the existing external human signing path. Historical log entries alone cannot prove a signature is pending.
-   - `tick()`:
-     - Reads current BDD & queue state. If queue is empty -> returns `{"dispatched": False, "reason": "empty_queue", "model_calls": 0}` with **0** adapter turn calls.
-     - Checks paused / halted / awaiting_signature / auth_expired / delivery_uncertain / busy -> blocks dispatch cleanly with explicit `waiting_blocked` or `busy` status.
-     - Revalidates context -> marks mismatched queued items `needs_rebase`.
-     - Dispatches one compatible batch via `adapter.start_turn(...)`, handles streamed deltas, explicit agent payload acknowledgment, and final reply persistence. A native approval request is presented with its request ID for a human response through the supported interaction. A pending BDD signature is a separate condition and uses the existing BDD signing path. Feedback text such as “approved” carries ordinary review intent only.
-     - Enforces phase scope with native permission settings and existing BDD guards. `NONE` and `GENERATE` feedback runs read-only in C0. `EXECUTE` feedback stays inside the signed slice. Protected records and hop changes continue to require human authorization. If the host cannot enforce these restrictions, leave connected dispatch unavailable.
-     - On timeout, request a native stop and block redispatch. Show the actual running or stopped state until native confirmation. In-flight cancellation is a durable request for the active owner to perform the native stop, with the same confirmation rule. Queued cancellation makes zero native turn calls.
-   - `recover()`: reconciles pre-enqueue crashes, post-send pre-ack crashes (via `adapter.list_turns`), and post-ack pre-reply crashes.
-   - `pause()`, `resume()`, `cancel(message_id)`.
-6. `canvas/cli.py` and `canvas/__main__.py`:
-   - Subcommands: `probe`, `start`, `connect`, `status`, `submit`, `tick`, `pause`, `resume`, `cancel`, `reconcile`.
-   - Outputs single JSON object per invocation; preserves nonzero exit codes on errors; never modifies `hop-state.md`, `envelope.md`, `tests/inv/*`, or frozen oracles.
+1. `canvas/adapters/base.py`
+   - `AdapterCapabilities`, `ProbeResult` (as round 1), and the `HostAdapter` protocol:
+     `command()`, `version()`, `probe_capabilities(repo_root)`, `probe_live(repo_root)`, `spawn(repo_root, session_id, resume)`,
+     `start_turn(prompt, batch_id)`, `interrupt(turn_id)`, `answer_approval(request_id, decision)`, `history(session_id)`,
+     `account_ok()`, `events()`.
+   - Exceptions: `UnsupportedHostError`, `AuthExpiredError`, `ApprovalRequiredError`, `TransportError`, `ForeignDriverError`.
+2. `canvas/adapters/codex.py` — `CodexAppServerAdapter`
+   - `command()` returns `["codex", "app-server"]` plus no bypass flag (`--bare`, `--yolo`,
+     `--dangerously-bypass-approvals-and-sandbox`).
+   - It reports `unavailable` for a version whose schema lacks `thread/turns/list` (for example `0.45.0`).
+   - It uses `initialize` with `experimentalApi: true`, `account/read`, `hooks/list`, `thread/start`, `thread/resume`,
+     `thread/turns/list` (`itemsView: "full"`, all pages), `turn/start`, `turn/interrupt`, and the approval server requests.
+   - It reports the native `active writer` error to the caller unchanged.
+3. `canvas/adapters/claude_code.py` — `ClaudeCodeAdapter`
+   - `command()` returns `claude -p --input-format stream-json --output-format stream-json --verbose
+     --permission-prompts host --permission-prompt-tool stdio`, plus `--session-id <uuid>` on start or
+     `--resume <uuid>` on connect. It never adds `--bare`, `--dangerously-skip-permissions`,
+     `--allow-dangerously-skip-permissions` or `--permission-mode bypassPermissions`.
+   - The bridge mints the session UUID. `connect` accepts only a UUID in `session_binding` for this repository.
+   - It sends `initialize` first. It treats a null `account` as `auth_expired`.
+   - It records the `uuid` of every record it sees on its stream. Before each dispatch it reads the transcript. A
+     record with an unknown `uuid` is a foreign write: dispatch stops with `foreign_driver` until a human runs `resume`.
+   - It answers `can_use_tool` with `behavior: allow|deny` (`accept` maps to `allow`, `decline` to `deny`).
+4. `canvas/queue.py` — `FeedbackQueue(db_path)`: as round 1 (tables, caps `MAX_OUTSTANDING_PER_SLICE = 100` and
+   `MAX_BODY_BYTES = 65536`, idempotency, `reconcile_unenqueued()`, batching), plus an `approvals` table
+   (`request_id`, `message_id`, `turn_id`, `host`, `status` = `pending|resolved|lost`, `decision`).
+   - Batching uses the time that the caller sends with the request. Each `submit` stores the caller's wall-clock time.
+     A batch is ready at the earlier of 300 ms after the latest compatible arrival or 2 s after the first queued item.
+5. `canvas/owner.py` — `BridgeOwner`
+   - `start` and `connect` launch the owner as a detached process. The owner closes the caller's stdin, stdout and stderr,
+     writes `.cascade/canvas/owner.pid` and `owner.log`, holds `.cascade/canvas/bridge.lock` (`flock`) for its life, and
+     listens on `.cascade/canvas/owner.sock` with mode `0600`.
+   - The owner is the only process that holds the host child's stdio. It reads host events continuously. It persists
+     replies, approval resolutions and turn ends when they arrive, not only during a `tick`.
+   - It refuses a socket request from a process whose ancestry contains the host child's PID (macOS `LOCAL_PEERPID`,
+     Linux `SO_PEERCRED`). This includes `approve`, `resume` and `cancel` from the managed agent.
+   - If the host child exits, the owner records every unconfirmed batch as `sent_unacked` and stops dispatch until `reconcile`.
+   - `stop` stops the host child, removes `owner.sock` and `owner.pid`, releases the lock and exits.
+   - A stale `owner.sock` or `owner.pid` from a dead owner does not block `connect`.
+6. `canvas/bridge.py` — `SessionBridge` (runs inside the owner)
+   - It reads the BDD phase, HALT records, and `.git/cascade-sign-pending` as in round 1.
+   - `tick(now, budget_s)` checks, in this order: `empty_queue`, `paused`, `halted`, `awaiting_signature`,
+     `delivery_uncertain`, `foreign_driver`, `auth_expired`, `busy`, `budget_exhausted`, `native_approval` pending,
+     context revalidation (`needs_rebase`), `batch_wait`. Each block makes zero native turn and interrupt calls.
+   - A tick that meets a native approval returns `state: waiting_blocked`, `reason: native_approval` and
+     `approval_request_id`. The turn stays active in the owner.
+   - Budget: the owner sends one native stop at the deadline. It waits for native confirmation. It then blocks redispatch
+     with `budget_exhausted` until a human runs `resume`.
+   - Cancellation: a queued message is cancelled with zero native calls. An in-flight message gets one native stop; the
+     waiting `tick` returns the message as `cancelled` after native confirmation.
+   - Phase scope: `NONE` and `GENERATE` feedback turns run with a read-only sandbox (Codex) or without a write
+     permission rule (Claude Code). `EXECUTE` feedback stays inside the signed slice. Feedback text such as "approved"
+     is ordinary review text. If the host cannot enforce these limits, connected dispatch stays unavailable.
+   - `recover()` repairs a missing outbox row, recovers a unique native match after a host crash, marks missing or
+     ambiguous history `delivery_uncertain`, recovers a reply after an ack once, and after an owner crash marks the
+     turn `interrupted` and its approvals `lost`. An `interrupted` turn does not block later dispatch; it is never resent.
+7. `canvas/cli.py` and `canvas/__main__.py`
+   - Subcommands: `probe`, `start`, `connect`, `stop`, `status [--message <id>]`, `submit`, `tick [--budget-seconds]`,
+     `approve --request <id> --decision accept|decline`, `pause`, `resume`, `cancel --message <id>`, `reconcile`.
+   - `submit` writes SQLite directly. All other calls that touch the host go through the owner.
+   - Each call prints one JSON object and keeps nonzero exit codes on errors. No call changes `hop-state.md`,
+     `envelope.md`, `tests/inv/*`, the signature ledger or frozen oracles.
+
+### Live evidence binding
+
+`probe --live` writes `.cascade/canvas/probe-<host>.json` with the executable path, version, platform, canonical
+repository path, hook evidence and effective permission settings. `start` and `connect` refuse with `stale_probe`
+when any of these differ from the current values. The live probe demonstrates, for its host:
+
+1. a same-session round trip;
+2. a native approval routed to the owner and kept until a decision is sent;
+3. a native stop with confirmation;
+4. the BDD guards: Codex `hooks/list` names `hop_guard`, `bash_guard`, `sign_ok`, `stop_guard`, `preserve`, `seam`;
+   Claude Code settings declare the same six and `SessionStart` hooks are observed;
+5. one writer: Codex returns `active writer` to a second process; Claude Code transcript reads match the owner's stream.
+
+Fake hosts are only on `PATH` in tests. The product has no test or session bypass mode.
 
 ## Acceptance criteria mapping (C0: AC-13–AC-16)
 
-- **AC1 (`AC-13`)**: Capability discovery vs live probe gating, `ClaudeCodeAdapter` visibly unavailable, `CodexAppServerAdapter` exclusive session binding, explicit `--session` resume only, BDD hook preservation (`hooks/list`), refusal of `--bare`/approval-bypass flags, auth verification.
-- **AC2 (`AC-14`)**: Idle/busy/paused/`awaiting_signature`/BDD `HALT`/`CURRENT_HOP: NONE` dispatch state machine; zero model calls when queue is empty or dispatch is blocked; active turns finish before next dispatch.
-- **AC3 (`AC-15`)**: Recover missing enqueue and lost replies exactly once. After send before acknowledgment, recover a unique native match and mark missing or ambiguous history `delivery_uncertain` without blind resend. Check idempotency and conflict rejection.
-- **AC4 (`AC-16`)**: Compatible batching (`300 ms` / `2 s`) with per-question reply preservation, mixed-context separation, `needs_rebase` on branch/hop/slice/hash change, budget exhaustion (`turn/interrupt` -> `budget_exhausted`), queue overflow (`100` cap -> `queue_full`) and `64 KiB` body cap, auth expiry, and undispatched vs in-flight cancellation.
-- **AC5 (Core BDD & D1 preservation)**: Core BDD (`tests/handover.sh`, `tests/dsharp_strength.sh`) works with `canvas/` absent; `D1` prompt hook budget stays green (`bash tests/inv/D1_context_budget.sh --grow 400`).
+- **AC1 (`AC-13`)**: discovery vs live probe; evidence bound to version (`stale`); legacy Codex unavailable; one owner
+  for each repository that outlives the CLI call (`0600` socket, same owner on reattach, second start refused,
+  `stop` removes it, held lock reports `busy`); native single writer refused and then accepted after release;
+  foreign and unknown sessions refused; no bypass flags.
+- **AC2 (`AC-14`)**: zero model calls for an empty queue and for every blocker; idle round trip in the bound thread;
+  `NONE` answers without changes to hop state or the signature ledger; a native approval outlives its `tick`, `status`
+  lists it, `approve` answers it once, a second `approve` fails; self-approval by the managed agent is refused.
+- **AC3 (`AC-15`)**: idempotency; repaired enqueue delivered once; host crash recovery (found / missing / ambiguous);
+  reply after ack recovered once; owner crash with a pending approval gives `interrupted` + `lost`, no resend, later
+  dispatch continues.
+- **AC4 (`AC-16`)**: batching on the caller's clock; `needs_rebase`; budget stop confirmed without redispatch; auth
+  expiry; queued and in-flight cancellation; queue and body caps.
+- **AC5**: core BDD works with `canvas/` absent; `install.sh` does not ship it.
+- **AC6 (Claude Code)**: discovery vs live probe with BDD guard evidence; stale version refused; bridge-minted session
+  only; round trip; permission kept until `approve` (`deny` recorded); self-approval refused; foreign transcript write
+  blocks with zero calls; transcript recovery (reply after crash, `delivery_uncertain` after send without reply); no
+  bypass flags.
 
 ---
 
 # Stage 05b — PLAN
 
-## Goal
-
-Implement the C0 adapter, queue, dispatcher, and CLI. Verify the frozen acceptance tests and run a real same-session probe against Codex CLI `0.171.0` in a disposable trusted repository.
-
 ## Oracle coverage
 
-- Use the selected binary's actual request, event, and history shapes. Test exact persisted marker recovery, missing or ambiguous history, and distinct native and agent acknowledgments.
-- Assert both successful connection to a valid managed session and rejection of foreign, missing, and concurrently driven sessions. Assert zero start and interrupt calls for pre-existing busy, signature, pause, and HALT blockers.
-- Test ordinary native approval with a request ID separately from a pre-existing BDD signature blocker. Send approval-like feedback and verify protected files and signing state stay intact. Check attempted writes during read-only feedback and off-scope work during EXECUTE through the actual host probe.
-- Verify one delivery after a repaired enqueue and one durable reply after repeated post-ack reconciliation.
-- Use a controlled clock for the 300 ms batching window and 2 s maximum delay. Test simultaneous mixed contexts and verify each answer maps to its original question. Require stop confirmation and zero redispatch after budget exhaustion. Exercise both queued and in-flight cancellation.
-- Run core BDD commands from a copy of the tracked tree with the optional `canvas/` package unavailable and the source checkout absent from `PYTHONPATH`.
+- `tests/fixtures/t111/fake_codex.py` models the measured 0.171.0 behavior: one writer for each thread across live
+  processes, pending turns interrupted and approvals lost when the client's stdio closes, approvals answered only in
+  the issuing process. A per-call stdio design fails AC2 2h and AC3 3f.
+- `tests/fixtures/t111/fake_claude.py` models the measured 2.1.318 stream-json control protocol, the permission routing
+  flags, interrupt with `control_cancel_request`, the transcript file, and `SessionStart` hook events.
+- The fault mode is read on every request from the state file, so the oracle changes faults on a running owner.
+- `cv` fails a call that does not return in 30 s, so an owner that keeps the caller's pipes open fails.
+- The `self_approve` mode makes the fake host run `python3 -m canvas approve` as its own child.
 
 ## In scope this execute
 
-- [ ] Run frozen oracle (`bash tests/ac/t111_canvas_session_bridge.sh`) first and confirm pre-implementation failures.
-- [ ] Probe the transport gates first in a disposable trusted repository. In particular, confirm how the managed client retains the native approval request until the human resolves it, and how it proves exclusive control of the thread. If either is unsupported, record the evidence and stop the build before adding the queue.
-- [ ] Add `.cascade/canvas/` to `.gitignore`.
-- [ ] Implement `canvas/adapters/base.py`, `canvas/adapters/codex.py`, `canvas/adapters/claude_code.py` -> tested by AC1, AC2, AC3, AC4.
-- [ ] Implement `canvas/queue.py` and `canvas/bridge.py` -> SQLite durable outbox, leases, idempotency, batching, state machine, crash recovery, budget/pause/cancel.
-- [ ] Implement `canvas/cli.py` and `canvas/__main__.py` -> stable JSON envelopes and nonzero exit codes.
-- [ ] Run the end-to-end real constrained probe against the approved binary. Record the exact version, platform, effective permissions, hook and signing evidence, restart reconciliation, stopped-turn confirmation, and same-session round-trip result in `docs/cascade/canvas-c0-codex-probe.md`. Stop if the host cannot preserve the required controls.
-- [ ] Run `bash tests/loop.sh` with the frozen oracle (`bash tests/ac/t111_canvas_session_bridge.sh` + `bash tests/mutants.sh`) and standing `D1` check (`bash tests/inv/D1_context_budget.sh --grow 400`).
+1. Run the frozen oracle (`bash tests/ac/t111_canvas_session_bridge.sh`) and confirm the failures before you write code.
+2. Add `.cascade/canvas/` to `.gitignore`.
+3. Implement `canvas/queue.py` with the `approvals` table. Test AC4f first.
+4. Implement `canvas/owner.py` (detach, lock, socket, peer ancestry check, stop). Test AC1e–1f.
+5. Implement `canvas/adapters/codex.py` and `canvas/bridge.py`. Test AC1, AC2, AC3, AC4.
+6. Implement `canvas/adapters/claude_code.py`. Test AC6.
+7. Implement `canvas/cli.py` and `canvas/__main__.py` with stable JSON and nonzero exit codes.
+8. Run the live probe for each host in a disposable trusted repository. Record the results in
+   `docs/cascade/canvas-c0-codex-probe.md` (rename its title to cover both hosts). A host whose gate fails stays
+   `unavailable` and the report says which gate failed.
+9. Run `bash tests/loop.sh`.
 
 ## Out of scope this execute
 
-- Browser UI, static assets, HTTP server (`canvas/server.py`, `C1`).
-- Enabling `ClaudeCodeAdapter` or claiming multi-host support.
-- Editing `docs/cascade/hop-state.md`, `docs/cascade/envelope.md`, `docs/cascade/laws/*`, `tests/inv/*`, or frozen oracle files.
-- Editing `.claude/hooks/seam.py` or changing `D1`.
-- Starting `C1` (`canvas-review`) or adding new `D#` laws.
+- The browser UI, static assets and HTTP server (`C1`).
+- Installation of the `bdd` plugin into Codex or any change to a user's host configuration.
+- Edits to `docs/cascade/hop-state.md`, `docs/cascade/envelope.md`, `docs/cascade/laws/*`, `tests/inv/*`, the frozen
+  oracle files, `.claude/hooks/*` or the `D1` budget.
 
 ## Definition of done
 
-1. `bash tests/loop.sh` prints `LOOP n/n` with:
-   - `VALIDATOR: bash tests/ac/t111_canvas_session_bridge.sh` passing (`AC1`–`AC5`).
-   - `VALIDATOR: bash tests/mutants.sh` passing (`MUTANTS k/n killed` with no unanswered survivors).
-   - `VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400` passing (`# standing`).
-2. `docs/cascade/canvas-c0-codex-probe.md` documents the observed probe results for the exact approved binary and platform. Connected mode requires positive evidence for every live gate.
-3. `git diff` is clean of any edits to `tests/inv/*`, law shards, human-owned cascade lines, or frozen oracle files.
+1. `bash tests/loop.sh` prints `LOOP n/n`, with `bash tests/ac/t111_canvas_session_bridge.sh` (AC1–AC6),
+   `bash tests/mutants.sh` and `bash tests/inv/D1_context_budget.sh --grow 400` passing.
+2. The probe record shows the live result of each gate for each host. Connected mode is enabled only for a host with
+   positive evidence for every gate.
+3. `git diff` has no change to `tests/inv/*`, law shards, human-owned cascade lines or frozen oracle files.
 
 ## What the user can do when this slice is done
 
-- Run `python3 -m canvas probe --repo <path> --host codex --live` to verify `codex app-server` transport, auth, and BDD hook compatibility on a trusted repository.
-- Run `python3 -m canvas start --repo <path> --host codex` (or `connect --session <id>`), submit an anchored review question via `submit`, advance/reconcile delivery via `tick` / `reconcile`, pause/resume/cancel, and inspect durable state without touching BDD authority or spawning a second model runtime.
+- Run `python3 -m canvas probe --repo <path> --host codex|claude-code --live`.
+- Run `python3 -m canvas start --repo <path> --host codex|claude-code`, submit a question, `tick`, see a pending native
+  approval in `status`, answer it with `approve`, and `stop` the owner.
+
+## Files likely touched
+
+`canvas/__init__.py`, `canvas/__main__.py`, `canvas/cli.py`, `canvas/owner.py`, `canvas/bridge.py`, `canvas/queue.py`,
+`canvas/adapters/{__init__,base,codex,claude_code}.py`, `.gitignore`, `docs/cascade/canvas-c0-codex-probe.md`.
 
 ## What the agent must not touch
 
-- `docs/cascade/hop-state.md`, `docs/cascade/envelope.md`, `docs/cascade/laws/*`, `tests/inv/*`, `docs/cascade/05b-t111-canvas-session-bridge.oracle`, and `tests/ac/t111_canvas_session_bridge.sh` during EXECUTE.
-- `.claude/hooks/seam.py` or any prompt-hook byte budget.
+- `docs/cascade/hop-state.md`, `docs/cascade/envelope.md`, `docs/cascade/laws/*`, `tests/inv/*`.
+- `docs/cascade/05b-t111-canvas-session-bridge.oracle`, `tests/ac/t111_canvas_session_bridge.sh`,
+  `tests/fixtures/t111/fake_codex.py`, `tests/fixtures/t111/fake_claude.py` during EXECUTE.
+- `.claude/hooks/*` or any prompt-hook byte budget.
 
 ## D# IDs this slice can break
 
-- `D1` (`docs/cascade/laws/context.md`): the prompt hook MUST NOT add more than 400 bytes per prompt over release 3.5.6 — validator `bash tests/inv/D1_context_budget.sh --grow 400` (must be included in `/goal` on EXECUTE).
+- `D1` (`docs/cascade/laws/context.md`): the prompt hook MUST NOT add more than 400 bytes per prompt over release
+  3.5.6 — validator `bash tests/inv/D1_context_budget.sh --grow 400` (in `/goal` on EXECUTE).
 
 ## Risks / UNKNOWNs that still block
 
-The constrained live probe must demonstrate runtime hook enforcement, sole ownership, native permission routing, safe stopping, and durable correlation after restart. Start with these transport checks in EXECUTE. Leave connected mode unavailable and report any unmet requirement before investing in the remaining bridge work.
+1. Codex hook gate: the `bdd` plugin is not installed in Codex on this machine. Codex connected mode stays off until
+   the human installs it. The oracle does not need it.
+2. Claude Code single writer: detection only. See Ask 1.
+3. Codex `turn/interrupt` was not probed live. EXECUTE step 8 probes it.
+4. No prototype proves this oracle can be passed. The fixtures were smoke-tested alone. An independent critique of
+   this round is not done yet.
 
 ## Ask of you
 
-Review this spec, the plan, and the revised frozen oracle. Approve EXECUTE or send back this stage.
+1. **Claude Code exclusivity.** Claude Code has no native single writer. This spec accepts **detection**: a foreign
+   transcript write stops dispatch with `foreign_driver`. The alternative is to keep Claude Code `unavailable` until a
+   native fence exists. Accept detection, or keep it unavailable?
+2. Review the spec, plan and re-pinned oracle. Approve EXECUTE, or send back.
 
 ## Invariants this hop
 
-- Handover run with `bash tests/handover.sh --as Codex/GPT-6`.
-- /goal set to: n/a (GENERATE hop; `/goal` is set at EXECUTE start)
-- Model: Codex/GPT-6.
-- Plan recorded inline under `# Stage 05b — PLAN`.
-- INVARIANTS I1–I18: held
-- reads: manifest for this stage — loaded as written (`envelope.md`, `hop-state.md`, `05b-briefs.md`, `laws/context.md`, `doc_parts.sh` ranges for `GENERATE 05b`)
+- Handover: `bash tests/handover.sh --as claude-code/claude-opus-5-5`.
+- `/goal`: n/a (GENERATE; set at EXECUTE start).
+- Model: claude-code/claude-opus-5-5.
+- Plan inline under `# Stage 05b — PLAN`.
+- INVARIANTS I1–I18: held.
+- Reads: `envelope.md`, `hop-state.md`, `05b-briefs.md`, `laws/context.md`, the live probe record.

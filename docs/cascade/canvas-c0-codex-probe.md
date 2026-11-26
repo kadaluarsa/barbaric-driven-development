@@ -87,6 +87,23 @@ EXECUTE, and a wrong oracle is a send-back to GENERATE.
 5. Hook gate: the human installs the `bdd` plugin in Codex (or the slice defines project-level Codex hooks). Then
    the live probe must show the BDD guards in `hooks/list` and one denied protected edit.
 
+## Claude Code 2.1.318 (GENERATE round 2, 2026-11-27)
+
+Executable `/Users/justlogout/.nvm/versions/node/v24.13.1/bin/claude`, `2.1.318 (Claude Code)`, model `haiku`,
+disposable repository with one project `PreToolUse` hook on `Bash`. Six small turns, about $0.02 in total.
+
+| Gate | Step | Observed |
+|---|---|---|
+| One writer | A holds `claude -p --input-format stream-json ... --session-id <U>` open; B runs `claude -p --resume <U> "Reply PROBE-B-OK"` | B: exit 0, `PROBE-B-OK`, same session id. The session file holds both turns. **No native single writer.** |
+| Approval routing | `--permission-prompts host` without `--permission-prompt-tool stdio` | `touch` was denied automatically (`permission_denied`). No request reached the host. |
+| Approval routing | with `--permission-prompt-tool stdio` | `control_request` `can_use_tool` with a `request_id`. Still pending after 3 s with the process alive. `deny` resolved it; the file was not created. |
+| Safe stop | `interrupt` while the request was pending | `control_cancel_request` for the request; result `error_during_execution`; the next turn in the same process answered `AFTER-STOP-OK`. |
+| Hooks | project `PreToolUse` hook | It ran in print mode (`hook.log` written). In this repository `SessionStart:startup` hooks emit `hook_started` / `hook_response`. There is no hook list API. |
+| Auth | `initialize` response | Has an `account` key. |
+
+Like Codex, a pending request lives only in the process that holds it. Unlike Codex, nothing stops a second process
+from driving the same session. A bridge can only detect that from the transcript.
+
 ## Reproduce
 
 The probe scripts were kept in the session scratchpad (`rpc.py`, `wsrpc.py`, `exclusive.py`, `gates.py`,

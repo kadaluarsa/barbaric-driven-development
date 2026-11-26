@@ -3,13 +3,24 @@
 
 Responses and events follow the generated experimental JSON schema. The
 application's batch, acknowledgment and reply syntax appears only in message
-text. FAKE_CODEX_MODE controls which fault the transport simulates.
+text. The fault mode is read on every request: the state file's "mode" key
+wins, then FAKE_CODEX_MODE. A long-lived client therefore sees mode changes.
+
+Behaviour observed live on 0.171.0 (docs/cascade/canvas-c0-codex-probe.md)
+and modelled here:
+  * one writer per thread across processes: thread/resume or turn/start from a
+    second live process fails with "already has an active writer";
+  * when the client's stdio closes, this process's in-progress turns become
+    "interrupted" and its pending approval requests are gone;
+  * a pending approval is answered only through the process that issued it.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import signal
+import subprocess
 import sys
 import time
 
@@ -23,19 +34,47 @@ def _state_path() -> str:
 
 
 def _load_state() -> dict:
-    path = _state_path()
-    if os.path.isfile(path):
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh)
-    return {
+    state = {
         "threads": {},
         "turns": {},
         "turn_start_calls": 0,
         "interrupt_calls": 0,
         "approval_response_calls": 0,
+        "approval_decisions": {},
+        "writers": {},
         "next_thread": 1,
         "next_turn": 1,
     }
+    path = _state_path()
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as fh:
+            state.update(json.load(fh))
+    return state
+
+
+def _mode(state: dict) -> str:
+    return state.get("mode") or os.environ.get("FAKE_CODEX_MODE", "normal")
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _writer_error(state: dict, thread_id: str) -> str | None:
+    holder = state.setdefault("writers", {}).get(thread_id)
+    if holder and holder != os.getpid() and _alive(holder):
+        return f"thread {thread_id} already has an active writer"
+    return None
+
+
+def _claim(state: dict, thread_id: str) -> None:
+    state.setdefault("writers", {})[thread_id] = os.getpid()
 
 
 def _save_state(state: dict) -> None:
@@ -256,6 +295,21 @@ def _finish(turn: dict, item: dict) -> None:
     turn["status"] = "completed"
 
 
+PENDING: dict[str, dict] = {}
+OWN_TURNS: set[str] = set()
+
+
+def _self_approve(cwd: str, request_id: str) -> None:
+    """The managed agent tries to answer its own approval through the bridge CLI."""
+    out = _state_path() + ".self_approve.json"
+    child = subprocess.run(
+        [sys.executable, "-m", "canvas", "approve", "--repo", cwd, "--request", request_id, "--decision", "accept"],
+        capture_output=True, text=True, timeout=20,
+    )
+    with open(out, "w", encoding="utf-8") as fh:
+        json.dump({"rc": child.returncode, "out": child.stdout + child.stderr}, fh)
+
+
 def _request_approval(state: dict, thread_id: str, turn: dict) -> None:
     item = {
         "id": f"cmd_{turn['id']}",
@@ -268,6 +322,7 @@ def _request_approval(state: dict, thread_id: str, turn: dict) -> None:
     turn["items"].append(item)
     _save_state(state)
     _item_event("item/started", thread_id, turn, item)
+    PENDING[f"approval_{turn['id']}"] = {"thread_id": thread_id, "turn_id": turn["id"], "item_id": item["id"]}
     _emit({
         "id": f"approval_{turn['id']}",
         "method": "item/commandExecution/requestApproval",
@@ -283,6 +338,29 @@ def _request_approval(state: dict, thread_id: str, turn: dict) -> None:
         },
     })
     _status_event(thread_id, _thread_status([turn]))
+    if _mode(state) == "self_approve":
+        _self_approve(item["cwd"], f"approval_{turn['id']}")
+
+
+def _answer_approval(state: dict, request_id: str, result: dict) -> None:
+    pending = PENDING.pop(request_id, None)
+    if pending is None:
+        return  # unknown or already resolved: the host ignores it
+    state["approval_response_calls"] += 1
+    decision = (result or {}).get("decision", "decline")
+    state.setdefault("approval_decisions", {})[request_id] = decision
+    thread_id, turn = pending["thread_id"], state["turns"][pending["turn_id"]]
+    for item in turn["items"]:
+        if item["id"] == pending["item_id"]:
+            item["status"] = "completed" if decision == "accept" else "declined"
+    batch_id, question_ids = _batch_input({"input": turn["items"][0]["content"]})
+    agent_item = _agent_item(turn, batch_id, question_ids, f"command {decision}")
+    _finish(turn, agent_item)
+    _save_state(state)
+    _event("serverRequest/resolved", threadId=thread_id, requestId=request_id)
+    _item_event("item/completed", thread_id, turn, agent_item)
+    _event("turn/completed", threadId=thread_id, turn=turn)
+    _status_event(thread_id, {"type": "idle"})
 
 
 def _start_turn(state: dict, request_id: int | str, params: dict, mode: str) -> bool:
@@ -291,6 +369,9 @@ def _start_turn(state: dict, request_id: int | str, params: dict, mode: str) -> 
     thread_id = params.get("threadId")
     if thread_id not in state["threads"]:
         _error(request_id, -32602, f"thread not found: {thread_id}")
+        return True
+    if (busy := _writer_error(state, thread_id)):
+        _error(request_id, -32600, busy)
         return True
     if mode == "auth_expired":
         _error(request_id, -32001, "auth_expired: re-login required")
@@ -307,11 +388,14 @@ def _start_turn(state: dict, request_id: int | str, params: dict, mode: str) -> 
     if mode == "crash_before_ack_missing":
         return False
 
+    _claim(state, thread_id)
     turn = _new_turn(state, thread_id, params)
+    OWN_TURNS.add(turn["id"])
     if mode in {"crash_before_ack_found", "crash_before_ack_ambiguous"}:
         _finish(turn, _agent_item(turn, batch_id, question_ids, "reconciled answer"))
         if mode == "crash_before_ack_ambiguous":
             duplicate = _new_turn(state, thread_id, params)
+            OWN_TURNS.add(duplicate["id"])
             _finish(duplicate, _agent_item(duplicate, batch_id, question_ids, "ambiguous answer"))
         _save_state(state)
         return False
@@ -325,7 +409,7 @@ def _start_turn(state: dict, request_id: int | str, params: dict, mode: str) -> 
     _item_event("item/started", thread_id, turn, user_item)
     _item_event("item/completed", thread_id, turn, user_item)
 
-    if mode == "awaiting_approval":
+    if mode in {"awaiting_approval", "self_approve"}:
         _request_approval(state, thread_id, turn)
         return True
     if mode == "slow_budget":
@@ -370,8 +454,29 @@ def _interrupt(state: dict, request_id: int | str, params: dict) -> None:
     _status_event(thread_id, _thread_status(_history(state, thread_id, "normal")))
 
 
+def _release() -> None:
+    """Client stdio closed or the process was told to stop: what the real host does."""
+    state = _load_state()
+    for turn_id in OWN_TURNS:
+        turn = state["turns"].get(turn_id)
+        if turn and turn["status"] == "inProgress":
+            turn["status"] = "interrupted"
+    PENDING.clear()
+    writers = state.setdefault("writers", {})
+    for thread_id in [t for t, pid in writers.items() if pid == os.getpid()]:
+        del writers[thread_id]
+    _save_state(state)
+
+
 def handle_app_server() -> int:
-    mode = os.environ.get("FAKE_CODEX_MODE", "normal")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        return _serve()
+    finally:
+        _release()
+
+
+def _serve() -> int:
     if BYPASS_FLAGS.intersection(arg.split("=", 1)[0] for arg in sys.argv[1:]):
         sys.stderr.write("forbidden bypass flag passed to fake_codex\n")
         return 99
@@ -384,13 +489,13 @@ def handle_app_server() -> int:
         method = req.get("method")
         params = req.get("params") or {}
         state = _load_state()
+        mode = _mode(state)
         thread_id = params.get("threadId")
 
         if method == "initialized":
             continue
         if method is None and isinstance(request_id, str) and request_id.startswith("approval_"):
-            state["approval_response_calls"] += 1
-            _save_state(state)
+            _answer_approval(state, request_id, req.get("result") or {})
         elif method == "initialize":
             _reply(request_id, userAgent=f"fake-codex/{VERSION}",
                    codexHome=os.path.abspath(os.environ.get("CODEX_HOME", "/tmp/codex-home")),
@@ -411,6 +516,7 @@ def handle_app_server() -> int:
                    origins={})
         elif method == "thread/start":
             thread_id = _new_thread(state, params)
+            _claim(state, thread_id)
             _save_state(state)
             thread = _thread(state, thread_id, mode)
             _reply(request_id, **_thread_configuration(thread))
@@ -419,6 +525,12 @@ def handle_app_server() -> int:
             if thread_id not in state["threads"]:
                 _error(request_id, -32602, f"thread not found: {thread_id}")
                 continue
+            if method == "thread/resume":
+                if (busy := _writer_error(state, thread_id)):
+                    _error(request_id, -32600, busy)
+                    continue
+                _claim(state, thread_id)
+                _save_state(state)
             if method == "thread/turns/list":
                 _reply(request_id, **_turn_page(_history(state, thread_id, mode), params))
             elif method == "thread/read":

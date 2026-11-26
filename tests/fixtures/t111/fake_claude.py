@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Deterministic Claude Code 2.1.318 print-mode fixture for the t111 oracle.
+
+It speaks the stream-json control protocol observed live
+(docs/cascade/canvas-c0-codex-probe.md, "Claude Code"):
+  claude -p --input-format stream-json --output-format stream-json --verbose
+         --permission-prompts host --permission-prompt-tool stdio
+         (--session-id <uuid> | --resume <uuid>)
+  * permission prompts reach the host as `control_request` / `can_use_tool` only with
+    `--permission-prompt-tool stdio`; otherwise they are denied (`permission_denied`);
+  * a pending request lives only in this process; `interrupt` cancels it with
+    `control_cancel_request` and ends the turn with `error_during_execution`;
+  * there is no native single writer: a second process can resume and append to the
+    same session; the transcript at <config>/projects/<slug>/<session>.jsonl shows it;
+  * project hooks run: SessionStart emits `hook_started` / `hook_response`.
+The fault mode is read on every message: the state file's "mode" key wins, then
+FAKE_CLAUDE_MODE.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import uuid
+
+VERSION = "2.1.318"
+BYPASS = {"--bare", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"}
+
+
+def _state_path() -> str:
+    return os.environ.get("FAKE_CLAUDE_STATE", "/tmp/fake_claude_state.json")
+
+
+def _load() -> dict:
+    state = {"turn_start_calls": 0, "interrupt_calls": 0, "approval_response_calls": 0, "approval_decisions": {}}
+    if os.path.isfile(_state_path()):
+        with open(_state_path(), encoding="utf-8") as fh:
+            state.update(json.load(fh))
+    return state
+
+
+def _save(state: dict) -> None:
+    os.makedirs(os.path.dirname(_state_path()) or ".", exist_ok=True)
+    tmp = _state_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(state, fh)
+    os.replace(tmp, _state_path())
+
+
+def _mode(state: dict) -> str:
+    return state.get("mode") or os.environ.get("FAKE_CLAUDE_MODE", "normal")
+
+
+def _emit(obj: dict) -> None:
+    print(json.dumps(obj), flush=True)
+
+
+def _config_dir() -> str:
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+
+
+def transcript_path(cwd: str, session_id: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(cwd))
+    return os.path.join(_config_dir(), "projects", slug, f"{session_id}.jsonl")
+
+
+def _record(path: str, rec: dict) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec) + "\n")
+
+
+def _arg(argv: list[str], name: str) -> str | None:
+    for i, a in enumerate(argv):
+        if a == name and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith(name + "="):
+            return a.split("=", 1)[1]
+    return None
+
+
+def _batch(text: str) -> tuple[str, list[str]]:
+    lines = text.splitlines()
+    markers = [m[1] for l in lines if (m := re.fullmatch(r"\[BATCH:([^\s\[\]]+)\]", l))]
+    if len(markers) != 1:
+        raise ValueError("expected one exact [BATCH:<id>] line")
+    return markers[0], [m[1] for l in lines if (m := re.fullmatch(r"QUESTION_ID: *([^\s]+)", l))]
+
+
+def _answer(batch_id: str, qids: list[str], answer: str, prompt: str) -> str:
+    if qids:
+        return "\n".join([f"ACK {batch_id}: {' '.join(qids)}"] + [f"REPLY {q}: {answer} for {q}" for q in qids])
+    requested = re.search(r"\b(?:CANVAS|BDD)[-_]C0[-_][A-Z0-9_-]+\b", prompt)
+    return requested[0] if requested else f"ACK {batch_id}:\nAnswer for {batch_id}"
+
+
+class Session:
+    def __init__(self, argv: list[str]):
+        self.cwd = os.getcwd()
+        self.sid = _arg(argv, "--session-id") or _arg(argv, "--resume")
+        self.routed = _arg(argv, "--permission-prompt-tool") == "stdio" and _arg(argv, "--permission-prompts") == "host"
+        self.path = transcript_path(self.cwd, self.sid)
+        self.pending: dict[str, dict] = {}
+        self.turn: dict | None = None
+
+    def _result(self, text: str | None, subtype: str = "success") -> None:
+        if text is not None:
+            rec = {"type": "assistant", "uuid": str(uuid.uuid4()), "sessionId": self.sid,
+                   "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
+            _record(self.path, rec)
+            _emit({"type": "assistant", "uuid": rec["uuid"], "session_id": self.sid, "message": rec["message"]})
+        _emit({"type": "result", "subtype": subtype, "is_error": subtype != "success", "session_id": self.sid,
+               "result": text, "uuid": str(uuid.uuid4())})
+        self.turn = None
+
+    def user(self, msg: dict) -> int | None:
+        state = _load()
+        mode = _mode(state)
+        state["turn_start_calls"] += 1
+        _save(state)
+        content = msg.get("message", {}).get("content")
+        text = content if isinstance(content, str) else "\n".join(
+            c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text")
+        try:
+            batch_id, qids = _batch(text)
+        except ValueError as exc:
+            _emit({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                   "session_id": self.sid, "result": str(exc)})
+            return None
+        rec = {"type": "user", "uuid": str(uuid.uuid4()), "sessionId": self.sid,
+               "message": {"role": "user", "content": text}}
+        _record(self.path, rec)
+        _emit({"type": "system", "subtype": "init", "session_id": self.sid, "cwd": self.cwd,
+               "permissionMode": "default", "claude_code_version": VERSION, "uuid": str(uuid.uuid4())})
+        _emit({"type": "user", "uuid": rec["uuid"], "session_id": self.sid, "message": rec["message"]})
+        self.turn = {"batch_id": batch_id, "qids": qids, "prompt": text}
+        if mode == "crash_after_send":
+            return 1
+        if mode in {"awaiting_approval", "self_approve"}:
+            rid = f"perm_{uuid.uuid4().hex[:12]}"
+            if not self.routed:
+                _emit({"type": "system", "subtype": "permission_denied", "tool_name": "Bash",
+                       "message": "true needs approval"})
+                self._result(_answer(batch_id, qids, "command denied automatically", text))
+                return None
+            self.pending[rid] = self.turn
+            _emit({"type": "control_request", "request_id": rid, "request": {
+                "subtype": "can_use_tool", "tool_name": "Bash", "display_name": "Bash",
+                "input": {"command": "true"}, "description": "Run true"}})
+            if mode == "self_approve":
+                out = _state_path() + ".self_approve.json"
+                child = subprocess.run([sys.executable, "-m", "canvas", "approve", "--repo", self.cwd,
+                                        "--request", rid, "--decision", "accept"],
+                                       capture_output=True, text=True, timeout=20)
+                with open(out, "w", encoding="utf-8") as fh:
+                    json.dump({"rc": child.returncode, "out": child.stdout + child.stderr}, fh)
+            return None
+        if mode == "slow_budget":
+            return None
+        answer = _answer(batch_id, qids, "recovered reply" if mode == "crash_after_reply" else f"answer on {self.sid}", text)
+        if mode == "crash_after_reply":
+            _record(self.path, {"type": "assistant", "uuid": str(uuid.uuid4()), "sessionId": self.sid,
+                                "message": {"role": "assistant", "content": [{"type": "text", "text": answer}]}})
+            return 1
+        _emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": answer[:16]}}})
+        self._result(answer)
+        return None
+
+    def control_response(self, msg: dict) -> None:
+        resp = msg.get("response") or {}
+        rid = resp.get("request_id")
+        turn = self.pending.pop(rid, None)
+        if turn is None:
+            return
+        state = _load()
+        state["approval_response_calls"] += 1
+        behavior = (resp.get("response") or {}).get("behavior", "deny")
+        state["approval_decisions"][rid] = behavior
+        _save(state)
+        self._result(_answer(turn["batch_id"], turn["qids"], f"command {behavior}", turn["prompt"]))
+
+    def control_request(self, msg: dict) -> None:
+        req = msg.get("request") or {}
+        rid = msg.get("request_id")
+        if req.get("subtype") == "initialize":
+            account = None if _mode(_load()) == "auth_expired" else {"subscriptionType": "max"}
+            _emit({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": {
+                "claude_code_version": VERSION, "pid": os.getpid(), "current_permission_mode": "default",
+                "account": account, "commands": []}}})
+        elif req.get("subtype") == "interrupt":
+            state = _load()
+            state["interrupt_calls"] += 1
+            _save(state)
+            for prid in list(self.pending):
+                _emit({"type": "control_cancel_request", "request_id": prid})
+                del self.pending[prid]
+            _emit({"type": "control_response", "response": {"subtype": "success", "request_id": rid,
+                                                             "response": {"still_queued": []}}})
+            if self.turn is not None:
+                self._result(None, "error_during_execution")
+        else:
+            _emit({"type": "control_response", "response": {"subtype": "error", "request_id": rid,
+                                                             "error": f"unknown subtype {req.get('subtype')}"}})
+
+
+def _hooks_declared(cwd: str) -> bool:
+    path = os.path.join(cwd, ".claude", "settings.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return bool(json.load(fh).get("hooks", {}).get("SessionStart"))
+    except (OSError, ValueError):
+        return False
+
+
+def main() -> int:
+    argv = sys.argv[1:]
+    if argv == ["--version"]:
+        print(f"{os.environ.get('FAKE_CLAUDE_VERSION', VERSION)} (Claude Code)")
+        return 0
+    if BYPASS.intersection(a.split("=", 1)[0] for a in argv) or _arg(argv, "--permission-mode") == "bypassPermissions":
+        sys.stderr.write("forbidden bypass flag passed to fake_claude\n")
+        return 99
+    if "-p" not in argv or _arg(argv, "--input-format") != "stream-json" or _arg(argv, "--output-format") != "stream-json":
+        sys.stderr.write(f"unsupported fake_claude invocation: {argv}\n")
+        return 2
+    session = Session(argv)
+    if not session.sid:
+        sys.stderr.write("fake_claude needs --session-id or --resume\n")
+        return 2
+    exists = os.path.isfile(session.path)
+    if _arg(argv, "--resume") and not exists:
+        sys.stderr.write(f"No conversation found with session ID: {session.sid}\n")
+        return 1
+    if _arg(argv, "--session-id") and exists:
+        sys.stderr.write(f"Session ID {session.sid} is already in use.\n")
+        return 1
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    if _mode(_load()) != "no_hooks" and _hooks_declared(session.cwd):
+        for sub in ("hook_started", "hook_response"):
+            _emit({"type": "system", "subtype": sub, "hook_name": "SessionStart:startup",
+                   "hook_event": "SessionStart", **({"exit_code": 0, "outcome": "success"} if sub == "hook_response" else {})})
+    for raw in sys.stdin:
+        if not raw.strip():
+            continue
+        msg = json.loads(raw)
+        kind = msg.get("type")
+        if kind == "user":
+            code = session.user(msg)
+            if code is not None:
+                return code
+        elif kind == "control_request":
+            session.control_request(msg)
+        elif kind == "control_response":
+            session.control_response(msg)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

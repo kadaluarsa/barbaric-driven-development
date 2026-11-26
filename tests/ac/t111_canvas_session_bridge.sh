@@ -1,21 +1,28 @@
 #!/usr/bin/env bash
-# Frozen acceptance tests for 05b t111-canvas-session-bridge (C0: AC-13–AC-16).
-#   AC1  (AC-13) capability discovery alone never enables automatic dispatch; Claude Code adapter is visibly
-#        unavailable; CodexAppServerAdapter binds exclusively to canonical repo + explicit session, verifies
-#        hooks & auth, and refuses --bare / approval-bypass flags or implicit most-recent session selection.
-#   AC2  (AC-14) state machine: zero model calls when queue is empty; idle round-trip queued->received->
-#        investigating->answered in same thread_id; busy queues without mid-turn interrupt; paused / HALT /
-#        awaiting_signature block dispatch; CURRENT_HOP NONE allows read-only feedback without changing hop.
-#   AC3  (AC-15) crash recovery & idempotency: pre-enqueue reconcile; crash after send before ack recovers when
-#        native thread/turns/list holds batch/turn, else marks delivery_uncertain and stops auto-dispatch; crash
-#        after ack before reply deduplicates reply; duplicate client_request_id returns same id, mismatch conflicts.
-#   AC4  (AC-16) batching within 300ms / 2s preserves per-question replies; mixed context never batches and marks
-#        stale branch/hop/slice as needs_rebase; queue cap 100 & 64 KiB body cap; budget exhaustion interrupts
-#        and blocks without auto-retry; auth expiry blocks cleanly; cancel undispatched vs in-flight.
-#   AC5  core BDD isolation & D1: core BDD scripts work without canvas/; D1 prompt hook budget stays green.
+# Frozen acceptance tests for 05b t111-canvas-session-bridge (C0: AC-13–AC-16), GENERATE round 2.
+# Round 2 follows the live probe (docs/cascade/canvas-c0-codex-probe.md): a pending native approval lives only as long as
+# the host process that issued it, so one bridge-owned host process must outlive each CLI call. Both fixtures model that.
+#   AC1  (AC-13) capability discovery alone never enables start; live evidence is bound to host version; a legacy Codex is
+#        unavailable; one owner per repository (second start refused, external lock => busy); a thread held by another live
+#        process (native single writer) is refused, then accepted once released; foreign sessions refused; no bypass flags;
+#        `stop` ends the owner and removes its socket.
+#   AC2  (AC-14) state machine on the owner: empty queue 0 calls; idle round trip in the bound thread; paused / busy /
+#        awaiting_signature / HALT block with 0 calls; NONE answers without touching hop-state; a native approval outlives
+#        the `tick` that met it and is answered once by `approve`; the managed agent cannot approve its own request.
+#   AC3  (AC-15) recovery & idempotency: pre-enqueue repair delivers once; host crash after send recovers a unique native
+#        match, marks missing / ambiguous history delivery_uncertain and blocks; post-ack reply recovered once; owner crash
+#        with a pending approval reports the turn interrupted and the approval lost, and never resends.
+#   AC4  (AC-16) batching (300 ms / 2 s, caller clock) keeps per-question replies; mixed context => needs_rebase; budget
+#        interrupt confirmed, no redispatch; auth expiry blocks; queued vs in-flight cancel; 100-item and 64 KiB caps.
+#   AC5  core BDD works without canvas/ and install.sh does not ship it.
+#   AC6  Claude Code adapter on the same gates: discovery vs live probe; BDD guards required in settings and SessionStart
+#        hooks observed; bridge-minted session only; round trip; permission routed to the owner and kept until `approve`;
+#        self-approval refused; a foreign write to the session transcript blocks dispatch; transcript recovery after a host
+#        crash; stale version and bypass flags refused.
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR \
-      CASCADE_ENVELOPE CASCADE_HOPSTATE CASCADE_HUMAN BDD_HOOK_HOST PLUGIN_ROOT CLAUDE_PLUGIN_ROOT
+      CASCADE_ENVELOPE CASCADE_HOPSTATE CASCADE_HUMAN BDD_HOOK_HOST PLUGIN_ROOT CLAUDE_PLUGIN_ROOT \
+      CLAUDECODE CLAUDE_CODE_ENTRYPOINT FAKE_CODEX_MODE FAKE_CLAUDE_MODE FAKE_CODEX_VERSION FAKE_CLAUDE_VERSION
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
@@ -24,15 +31,52 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 
 fail=0
 t() { if [[ "$2" -eq 1 ]]; then echo "PASS  $1  $3"; else echo "FAIL  $1  $3"; fail=1; fi; }
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-counts() {
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["turn_start_calls"], d["interrupt_calls"])' "$FAKE_CODEX_STATE"
+TMP="$(mktemp -d)"
+REPOS=()
+HOLDER_PID=""
+cleanup() {
+  local r pid
+  for r in "${REPOS[@]}"; do
+    python3 -m canvas stop --repo "$r" >/dev/null 2>&1
+    pid="$(cat "$r/.cascade/canvas/owner.pid" 2>/dev/null)"
+    [[ -n "$pid" ]] && kill -9 "$pid" 2>/dev/null
+  done
+  [[ -n "$HOLDER_PID" ]] && kill -9 "$HOLDER_PID" 2>/dev/null
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+export CLAUDE_CONFIG_DIR="$TMP/claude-config"
+
+counts() {  # "<turn_start_calls> <interrupt_calls>" of a fake host (default: Codex)
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("turn_start_calls",0), d.get("interrupt_calls",0))' "${1:-$FAKE_CODEX_STATE}"
+}
+fmode() {  # change the fault mode of a fake host, running or not: <state file> <mode>
+  python3 - "$1" "$2" <<'PY'
+import json, os, sys
+path, mode = sys.argv[1:]
+state = json.load(open(path)) if os.path.isfile(path) else {}
+state["mode"] = mode
+with open(path + ".tmp", "w") as fh:
+    json.dump(state, fh)
+os.replace(path + ".tmp", path)
+PY
+}
+# A CLI call that must return: a detached owner must not hold the caller's stdout or stderr open.
+cv() {
+  python3 - "$@" <<'PY'
+import subprocess, sys
+try:
+    r = subprocess.run([sys.executable, "-m", "canvas", *sys.argv[1:]], capture_output=True, text=True, timeout=30)
+except subprocess.TimeoutExpired:
+    print("canvas call did not return in 30 s (does the owner keep the caller's pipes?)", file=sys.stderr); sys.exit(124)
+sys.stdout.write(r.stdout); sys.stderr.write(r.stderr); sys.exit(r.returncode)
+PY
 }
 tick() {
   sleep 0.31
-  python3 -m canvas tick "$@"
+  cv tick "$@"
 }
-# Patch wall-clock time in the CLI process only. Transport deadlines still use real monotonic time.
+# Patch wall-clock time in the CLI process only; the owner must use the time the caller sends.
 canvas_at() {
   local timestamp="$1"; shift
   python3 - "$timestamp" "$@" <<'PY'
@@ -43,72 +87,109 @@ time.time_ns = lambda: round(now * 1_000_000_000)
 runpy.run_module("canvas", run_name="__main__", alter_sys=True)
 PY
 }
+jget() {  # jget <json> key [key|index ...]
+  python3 -c '
+import json, sys
+v = json.loads(sys.argv[1])
+for k in sys.argv[2:]:
+    v = v[int(k)] if isinstance(v, list) else v[k]
+print(v)' "$@"
+}
 
-# Put fake codex on PATH (tests never depend on external auth or network)
+# Fake hosts on PATH (tests never depend on external auth or network)
 BIN="$TMP/bin"; mkdir -p "$BIN"
 cat > "$BIN/codex" <<SH
 #!/usr/bin/env bash
 exec python3 -B "$ROOT/tests/fixtures/t111/fake_codex.py" "\$@"
 SH
-chmod +x "$BIN/codex"
+cat > "$BIN/claude" <<SH
+#!/usr/bin/env bash
+exec python3 -B "$ROOT/tests/fixtures/t111/fake_claude.py" "\$@"
+SH
+chmod +x "$BIN/codex" "$BIN/claude"
 export PATH="$BIN:$PATH"
 
 mkrepo() {
-  local d="$1"
-  mkdir -p "$d/docs/cascade" "$d/.cascade" "$d/hooks"
+  local d="$1" guard
+  mkdir -p "$d/docs/cascade" "$d/.cascade" "$d/hooks" "$d/.claude/hooks"
   git -C "$d" init -q -b main
   printf 'CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: s1\n' > "$d/docs/cascade/hop-state.md"
   printf '# Envelope\n' > "$d/docs/cascade/envelope.md"
   printf '{}\n' > "$d/hooks/hooks.json"
+  for guard in hop_guard bash_guard sign_ok stop_guard preserve seam; do : > "$d/.claude/hooks/$guard.py"; done
+  cat > "$d/.claude/settings.json" <<'JSON'
+{"hooks": {
+  "PreToolUse": [{"matcher": "Write|Edit|MultiEdit|NotebookEdit", "hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/hop_guard.py\""}]},
+                 {"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/bash_guard.py\""}]}],
+  "PostToolUse": [{"matcher": "Write|Edit|MultiEdit", "hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/sign_ok.py\""}]}],
+  "Stop": [{"hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop_guard.py\""}]}],
+  "SessionStart": [{"hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/preserve.py\""}]}],
+  "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/seam.py\""}]}]
+}}
+JSON
   git -C "$d" add -A
   git -C "$d" commit -qm init
+  REPOS+=("$d")
 }
 
-# ---------- AC1: capability discovery vs live probe, exclusive binding, unsupported host, hooks/auth ----------
+# ---------- AC1: discovery vs live probe, evidence binding, one owner, native single writer, foreign sessions ----------
 ok=1
 R1="$TMP/r1"; mkrepo "$R1"
 export FAKE_CODEX_STATE="$TMP/state1.json"
-export FAKE_CODEX_MODE="normal"
 
-# 1a. Unsupported host (claude-code) is visibly unavailable and start/connect fail nonzero
-out_cc="$(python3 -m canvas probe --repo "$R1" --host claude-code 2>&1)"; rc_cc=$?
-[[ "$rc_cc" -ne 0 ]] || { ok=0; echo "  claude-code probe unexpectedly exited 0"; }
-grep -qi 'unavailable' <<<"$out_cc" || { ok=0; echo "  claude-code probe missing unavailable status: $out_cc"; }
-python3 -m canvas start --repo "$R1" --host claude-code >/dev/null 2>&1 && { ok=0; echo "  claude-code start succeeded"; }
-old_out="$(FAKE_CODEX_VERSION="0.45.0" python3 -m canvas probe --repo "$R1" --host codex 2>&1)"; old_rc=$?
+old_out="$(FAKE_CODEX_VERSION="0.45.0" cv probe --repo "$R1" --host codex 2>&1)"; old_rc=$?
 [[ "$old_rc" -ne 0 && "$old_out" == *unavailable* ]] || { ok=0; echo "  legacy Codex was not refused: $old_out"; }
+cv probe --repo "$R1" --host no-such-host >/dev/null 2>&1 && { ok=0; echo "  unknown host accepted"; }
 
-# 1b. Capability discovery alone (without --live) does NOT enable automatic connected start
-cap_out="$(python3 -m canvas probe --repo "$R1" --host codex 2>&1)"; rc_cap=$?
+# 1b. Capability discovery alone (without --live) does NOT enable start
+cap_out="$(cv probe --repo "$R1" --host codex 2>&1)"; rc_cap=$?
 [[ "$rc_cap" -eq 0 ]] || { ok=0; echo "  codex capability probe failed: $cap_out"; }
 python3 - "$cap_out" <<'PY' || ok=0
 import json, sys
 d = json.loads(sys.argv[1])
-assert d.get("capabilities_ok") is True, d
-assert d.get("live_verified") is False, d
+assert d.get("capabilities_ok") is True and d.get("live_verified") is False, d
 PY
-python3 -m canvas start --repo "$R1" --host codex >/dev/null 2>&1 && { ok=0; echo "  start succeeded before live probe"; }
+cv start --repo "$R1" --host codex >/dev/null 2>&1 && { ok=0; echo "  start succeeded before live probe"; }
 
 # 1c. Live probe with missing BDD hooks fails closed
-FAKE_CODEX_MODE="no_hooks" python3 -m canvas probe --repo "$R1" --host codex --live >/dev/null 2>&1 \
-  && { ok=0; echo "  live probe passed with missing BDD hooks"; }
+fmode "$FAKE_CODEX_STATE" no_hooks
+cv probe --repo "$R1" --host codex --live >/dev/null 2>&1 && { ok=0; echo "  live probe passed with missing BDD hooks"; }
+fmode "$FAKE_CODEX_STATE" normal
 
-# 1d. Real live probe succeeds and enables start; connect refuses implicit/missing session ID and second writer
-live_out="$(FAKE_CODEX_MODE="normal" python3 -m canvas probe --repo "$R1" --host codex --live 2>&1)"; rc_live=$?
+# 1d. Live evidence is bound to the host version
+live_out="$(cv probe --repo "$R1" --host codex --live 2>&1)"; rc_live=$?
 [[ "$rc_live" -eq 0 ]] || { ok=0; echo "  codex live probe failed: $live_out"; }
-start_out="$(python3 -m canvas start --repo "$R1" --host codex 2>&1)"; rc_start=$?
+stale_out="$(FAKE_CODEX_VERSION="0.171.1" cv start --repo "$R1" --host codex 2>&1)" \
+  && { ok=0; echo "  start accepted live evidence from another version"; }
+[[ "$stale_out" == *stale* ]] || { ok=0; echo "  stale evidence not named: $stale_out"; }
+
+# 1e. One owner per repository; it outlives the CLI call
+start_out="$(cv start --repo "$R1" --host codex 2>&1)"; rc_start=$?
 [[ "$rc_start" -eq 0 ]] || { ok=0; echo "  codex start failed after live probe: $start_out"; }
-session_id="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["session_id"])' "$start_out")"
-reattach="$(python3 -m canvas connect --repo "$R1" --host codex --session "$session_id")"
-python3 - "$reattach" "$session_id" <<'PY' || ok=0
-import json, sys
-assert json.loads(sys.argv[1])["session_id"] == sys.argv[2]
+session_id="$(jget "$start_out" session_id)"
+owner_pid="$(jget "$start_out" owner_pid)"
+kill -0 "$owner_pid" 2>/dev/null || { ok=0; echo "  owner is not running after start returned"; }
+python3 - "$R1" <<'PY' || ok=0
+import os, stat, sys
+sock = os.path.join(sys.argv[1], ".cascade/canvas/owner.sock")
+assert stat.S_ISSOCK(os.stat(sock).st_mode), sock
+assert stat.S_IMODE(os.stat(sock).st_mode) & 0o077 == 0, oct(os.stat(sock).st_mode)
 PY
-# Second start on same repo while bound must refuse (exclusive ownership)
-python3 -m canvas start --repo "$R1" --host codex >/dev/null 2>&1 && { ok=0; echo "  second start on bound repo was allowed"; }
-# Connect without explicit --session or unknown session must fail
-python3 -m canvas connect --repo "$R1" --host codex >/dev/null 2>&1 && { ok=0; echo "  connect without --session succeeded"; }
-python3 -m canvas connect --repo "$R1" --host codex --session thr_missing >/dev/null 2>&1 && { ok=0; echo "  connect to unknown session succeeded"; }
+reattach="$(cv connect --repo "$R1" --host codex --session "$session_id")" || ok=0
+[[ "$(jget "$reattach" session_id)" == "$session_id" && "$(jget "$reattach" owner_pid)" == "$owner_pid" ]] \
+  || { ok=0; echo "  connect to the running owner did not return the same owner: $reattach"; }
+cv start --repo "$R1" --host codex >/dev/null 2>&1 && { ok=0; echo "  second start on bound repo was allowed"; }
+cv connect --repo "$R1" --host codex >/dev/null 2>&1 && { ok=0; echo "  connect without --session succeeded"; }
+cv connect --repo "$R1" --host codex --session thr_missing >/dev/null 2>&1 && { ok=0; echo "  connect to unknown session succeeded"; }
+R1F="$TMP/r1foreign"; mkrepo "$R1F"
+cv probe --repo "$R1F" --host codex --live >/dev/null
+cv connect --repo "$R1F" --host codex --session "$session_id" >/dev/null 2>&1 && { ok=0; echo "  foreign session was allowed"; }
+
+# 1f. stop ends the owner; a held bridge lock means busy
+cv stop --repo "$R1" >/dev/null || { ok=0; echo "  stop failed"; }
+sleep 0.2
+kill -0 "$owner_pid" 2>/dev/null && { ok=0; echo "  owner still running after stop"; }
+[[ ! -e "$R1/.cascade/canvas/owner.sock" ]] || { ok=0; echo "  owner socket left after stop"; }
 python3 - "$R1" "$session_id" <<'PY' || ok=0
 import fcntl, pathlib, subprocess, sys
 repo, session = sys.argv[1:]
@@ -116,176 +197,177 @@ with (pathlib.Path(repo) / ".cascade/canvas/bridge.lock").open("a") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     result = subprocess.run(
         [sys.executable, "-m", "canvas", "connect", "--repo", repo, "--host", "codex", "--session", session],
-        capture_output=True, timeout=3,
+        capture_output=True, timeout=10,
     )
     assert result.returncode != 0 and b"busy" in result.stdout + result.stderr, result
 PY
-R1F="$TMP/r1foreign"; mkrepo "$R1F"
-python3 -m canvas probe --repo "$R1F" --host codex --live >/dev/null
-if python3 -m canvas connect --repo "$R1F" --host codex --session "$session_id" >/dev/null 2>&1; then
-  ok=0; echo "  foreign session was allowed"
-fi
-# Adapter never sends --bare or bypass flags (asserted directly on argv).
-python3 - "$ROOT" <<'PY' || ok=0
-import sys
+
+# 1g. Native single writer: a thread held by another live host process is refused, then accepted once released
+rm -f "$TMP/holder.ready"
+python3 - "$R1" "$session_id" "$TMP/holder.ready" <<'PY' &
+import json, signal, subprocess, sys, time
+repo, thread, ready = sys.argv[1:]
+host = subprocess.Popen(["codex", "app-server"], cwd=repo, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+signal.signal(signal.SIGTERM, lambda *_: (host.stdin.close(), host.wait(5), sys.exit(0)))
+host.stdin.write(json.dumps({"id": 1, "method": "thread/resume", "params": {"threadId": thread}}) + "\n"); host.stdin.flush()
+open(ready, "w").write(host.stdout.readline())
+time.sleep(60)
+PY
+HOLDER_PID=$!
+for _ in $(seq 1 100); do [[ -s "$TMP/holder.ready" ]] && break; sleep 0.05; done
+held_out="$(cv connect --repo "$R1" --host codex --session "$session_id" 2>&1)" \
+  && { ok=0; echo "  connect drove a thread another process holds"; }
+[[ "$held_out" == *"active writer"* ]] || { ok=0; echo "  native writer refusal not reported: $held_out"; }
+kill -TERM "$HOLDER_PID" 2>/dev/null; wait "$HOLDER_PID" 2>/dev/null; HOLDER_PID=""
+back="$(cv connect --repo "$R1" --host codex --session "$session_id" 2>&1)" || { ok=0; echo "  connect after release failed: $back"; }
+[[ "$(jget "$back" session_id 2>/dev/null)" == "$session_id" ]] || { ok=0; echo "  reconnect bound another session: $back"; }
+
+python3 - <<'PY' || ok=0
 from canvas.adapters.codex import CodexAppServerAdapter
 cmd = CodexAppServerAdapter().command()
-assert "--bare" not in cmd and "--yolo" not in cmd and "--dangerously-bypass-approvals-and-sandbox" not in cmd, cmd
+assert cmd[:2] == ["codex", "app-server"], cmd
+assert not {"--bare", "--yolo", "--dangerously-bypass-approvals-and-sandbox"} & set(cmd), cmd
 PY
-t AC1 "$ok" "capability discovery alone never enables start; claude-code visibly unavailable; missing hooks fail probe; live probe enables exclusive binding; implicit session and bypass flags refused"
+t AC1 "$ok" "discovery alone never enables start; live evidence bound to version; one owner outlives the CLI and stops cleanly; native single writer and foreign sessions refused; no bypass flags"
 
-# ---------- AC2: state machine (empty->0 calls, idle round-trip, busy, paused, HALT, awaiting_signature, NONE) ----------
+# ---------- AC2: state machine on the owner; approvals kept for a human ----------
 ok=1
 R2="$TMP/r2"; mkrepo "$R2"
 export FAKE_CODEX_STATE="$TMP/state2.json"
-export FAKE_CODEX_MODE="normal"
-python3 -m canvas probe --repo "$R2" --host codex --live >/dev/null
-s2="$(python3 -m canvas start --repo "$R2" --host codex)"
-# Live probe ran 1 turn; record turn_start_calls baseline
-base_calls="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["turn_start_calls"])' "$FAKE_CODEX_STATE")"
+cv probe --repo "$R2" --host codex --live >/dev/null
+s2="$(cv start --repo "$R2" --host codex)"
+base="$(counts)"
 
 # 2a. Empty queue tick/status makes ZERO model calls
-python3 -m canvas status --repo "$R2" >/dev/null
-python3 -m canvas tick --repo "$R2" >/dev/null
-after_empty="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["turn_start_calls"])' "$FAKE_CODEX_STATE")"
-[[ "$after_empty" -eq "$base_calls" ]] || { ok=0; echo "  empty queue made model calls ($base_calls -> $after_empty)"; }
+cv status --repo "$R2" >/dev/null
+empty="$(cv tick --repo "$R2")"
+[[ "$(counts)" == "$base" && "$(jget "$empty" reason)" == "empty_queue" ]] || { ok=0; echo "  empty queue: $empty ($base -> $(counts))"; }
 
 # 2b. Idle submit + tick reaches answered in the bound thread
-sub_out="$(python3 -m canvas submit --repo "$R2" --slice s1 --thread t1 --anchor n1 --body 'Why this guard?' --request-id req1)"
+sub_out="$(cv submit --repo "$R2" --slice s1 --thread t1 --anchor n1 --body 'Why this guard?' --request-id req1)"
 tick_out="$(tick --repo "$R2")"
 python3 - "$sub_out" "$tick_out" "$s2" <<'PY' || ok=0
 import json, sys
-sub = json.loads(sys.argv[1])
-tick = json.loads(sys.argv[2])
-start = json.loads(sys.argv[3])
+sub, tick, start = map(json.loads, sys.argv[1:])
 assert sub["status"] == "queued", sub
-assert tick["dispatched"] is True, tick
-assert tick["session_id"] == start["session_id"], (tick, start)
+assert tick["dispatched"] is True and tick["session_id"] == start["session_id"], (tick, start)
 assert tick["results"][0]["status"] == "answered", tick
 assert "answer on " + start["session_id"] in tick["results"][0]["reply"], tick
 PY
 
 # 2c. Paused blocks dispatch; resume allows dispatch
-python3 -m canvas pause --repo "$R2" >/dev/null
-sub_p="$(python3 -m canvas submit --repo "$R2" --slice s1 --thread t1 --anchor n1 --body 'While paused' --request-id req_p)"
-paused_counts="$(counts)"
+cv pause --repo "$R2" >/dev/null
+cv submit --repo "$R2" --slice s1 --thread t1 --anchor n1 --body 'While paused' --request-id req_p >/dev/null
+paused="$(counts)"
 tick_p="$(tick --repo "$R2")"
-[[ "$(counts)" == "$paused_counts" ]] || { ok=0; echo "  pause made native turn or interrupt call"; }
-calls_before_resume="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["turn_start_calls"])' "$FAKE_CODEX_STATE")"
-python3 - "$tick_p" <<'PY' || ok=0
-import json, sys
-d = json.loads(sys.argv[1])
-assert d["dispatched"] is False and d["reason"] == "paused", d
-PY
-python3 -m canvas resume --repo "$R2" >/dev/null
+[[ "$(counts)" == "$paused" && "$(jget "$tick_p" reason)" == "paused" ]] || { ok=0; echo "  pause did not block cleanly: $tick_p"; }
+cv resume --repo "$R2" >/dev/null
 tick_r="$(tick --repo "$R2")"
-calls_after_resume="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["turn_start_calls"])' "$FAKE_CODEX_STATE")"
-[[ "$calls_after_resume" -gt "$calls_before_resume" ]] || { ok=0; echo "  resume did not dispatch queued message"; }
-python3 - "$tick_r" <<'PY' || ok=0
-import json, sys
-d = json.loads(sys.argv[1])
-assert d["dispatched"] is True and d["results"][0]["status"] == "answered", d
-PY
+[[ "$(jget "$tick_r" dispatched)" == "True" && "$(jget "$tick_r" results 0 status)" == "answered" ]] || { ok=0; echo "  resume: $tick_r"; }
 
-# 2d. Busy keeps message queued without steering/interrupting
-python3 -m canvas submit --repo "$R2" --slice s1 --thread t1 --anchor n1 --body 'During busy' --request-id req_busy >/dev/null
-busy_counts="$(counts)"
-tick_busy="$(FAKE_CODEX_MODE="busy" tick --repo "$R2")"
-[[ "$(counts)" == "$busy_counts" ]] || { ok=0; echo "  busy made native turn or interrupt call"; }
-python3 - "$tick_busy" <<'PY' || ok=0
-import json, sys
-d = json.loads(sys.argv[1])
-assert d["dispatched"] is False and d["reason"] == "busy", d
-PY
-# Once host is idle again, queued message dispatches
+# 2d. A pre-existing active turn keeps the message queued with no native call
+cv submit --repo "$R2" --slice s1 --thread t1 --anchor n1 --body 'During busy' --request-id req_busy >/dev/null
+busy="$(counts)"
+fmode "$FAKE_CODEX_STATE" busy
+tick_busy="$(tick --repo "$R2")"
+fmode "$FAKE_CODEX_STATE" normal
+[[ "$(counts)" == "$busy" && "$(jget "$tick_busy" reason)" == "busy" ]] || { ok=0; echo "  busy did not block cleanly: $tick_busy"; }
 tick_after_busy="$(tick --repo "$R2")"
-python3 - "$tick_after_busy" <<'PY' || ok=0
-import json, sys
-d = json.loads(sys.argv[1])
-assert d["dispatched"] is True and d["results"][0]["status"] == "answered", d
-PY
+[[ "$(jget "$tick_after_busy" results 0 status)" == "answered" ]] || { ok=0; echo "  queued message not sent after busy: $tick_after_busy"; }
 
-# 2e. BDD signature blocker exists before dispatch.
-python3 -m canvas submit --repo "$R2" --slice s1 --thread t1 --anchor n1 --body 'approved' --request-id req_sign >/dev/null
+# 2e. A pending BDD signature blocks dispatch; approval-like text stays ordinary feedback
+cv submit --repo "$R2" --slice s1 --thread t1 --anchor n1 --body 'approved' --request-id req_sign >/dev/null
 pending_hash="$(printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: s1\n' | shasum -a 256 | cut -d ' ' -f 1)"
 printf '%s %s\n' "$pending_hash" 'docs/cascade/hop-state.md' > "$R2/.git/cascade-sign-pending"
-sign_counts="$(counts)"
+sign="$(counts)"
 tick_sign="$(tick --repo "$R2")"
-[[ "$(counts)" == "$sign_counts" ]] || { ok=0; echo "  pending BDD signature made a native call"; }
-python3 - "$tick_sign" <<'PY' || ok=0
-import json, sys
-d = json.loads(sys.argv[1])
-assert d["dispatched"] is False and d["reason"] == "awaiting_signature", d
-PY
+[[ "$(counts)" == "$sign" && "$(jget "$tick_sign" reason)" == "awaiting_signature" ]] || { ok=0; echo "  pending signature did not block: $tick_sign"; }
 
 # 2f. BDD HALT blocks dispatch and never clears HALT
 mv "$R2/.git/cascade-sign-pending" "$TMP/resolved-signature"
 printf '2026-11-26T00:00:00Z  stop_guard  HALT    AUTOPILOT HALT: gate failed\n' >> "$R2/.cascade/decisions.log"
-python3 -m canvas submit --repo "$R2" --slice s1 --thread t1 --anchor n1 --body 'During halt' --request-id req_halt >/dev/null
-halt_counts="$(counts)"
+cv submit --repo "$R2" --slice s1 --thread t1 --anchor n1 --body 'During halt' --request-id req_halt >/dev/null
+halt="$(counts)"
 tick_halt="$(tick --repo "$R2")"
-[[ "$(counts)" == "$halt_counts" ]] || { ok=0; echo "  HALT made a native call"; }
-python3 - "$tick_halt" <<'PY' || ok=0
-import json, sys
-d = json.loads(sys.argv[1])
-assert d["dispatched"] is False and d["reason"] == "halted", d
-PY
+[[ "$(counts)" == "$halt" && "$(jget "$tick_halt" reason)" == "halted" ]] || { ok=0; echo "  HALT did not block: $tick_halt"; }
+grep -q 'AUTOPILOT HALT' "$R2/.cascade/decisions.log" || { ok=0; echo "  HALT record was removed"; }
 
-# 2g. CURRENT_HOP: NONE allows read-only answer and never modifies hop-state.md
+# 2g. CURRENT_HOP: NONE answers and never modifies hop-state.md or mints a signature
 R2N="$TMP/r2n"; mkrepo "$R2N"
 printf 'CURRENT_HOP: NONE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: s1\n' > "$R2N/docs/cascade/hop-state.md"
 git -C "$R2N" add -A && git -C "$R2N" commit -qm none
 hs_before="$(shasum -a 256 "$R2N/docs/cascade/hop-state.md")"
 export FAKE_CODEX_STATE="$TMP/state2n.json"
-python3 -m canvas probe --repo "$R2N" --host codex --live >/dev/null
-python3 -m canvas start --repo "$R2N" --host codex >/dev/null
-python3 -m canvas submit --repo "$R2N" --slice s1 --thread t1 --anchor n1 --body 'approved' --request-id req_none >/dev/null
+cv probe --repo "$R2N" --host codex --live >/dev/null
+cv start --repo "$R2N" --host codex >/dev/null
+cv submit --repo "$R2N" --slice s1 --thread t1 --anchor n1 --body 'approved' --request-id req_none >/dev/null
 tick_none="$(tick --repo "$R2N")"
-hs_after="$(shasum -a 256 "$R2N/docs/cascade/hop-state.md")"
-[[ "$hs_before" == "$hs_after" ]] || { ok=0; echo "  hop-state.md mutated during NONE feedback"; }
-python3 - "$tick_none" <<'PY' || ok=0
-import json, sys
-d = json.loads(sys.argv[1])
-assert d["dispatched"] is True and d["results"][0]["status"] == "answered", d
-PY
+[[ "$hs_before" == "$(shasum -a 256 "$R2N/docs/cascade/hop-state.md")" ]] || { ok=0; echo "  hop-state.md mutated during NONE feedback"; }
+[[ "$(jget "$tick_none" results 0 status)" == "answered" ]] || { ok=0; echo "  NONE feedback not answered: $tick_none"; }
 [[ ! -e "$R2N/.git/cascade-human-ok" ]] || { ok=0; echo "  feedback created a signature"; }
 
-# 2h. A native server request on a feedback turn is identified and left to a human.
-python3 -m canvas submit --repo "$R2N" --slice s1 --thread t1 --anchor n1 --body 'Review tool use' --request-id req_app >/dev/null
-tick_app="$(FAKE_CODEX_MODE="awaiting_approval" tick --repo "$R2N")"
-python3 - "$tick_app" "$FAKE_CODEX_STATE" <<'PY' || ok=0
+# 2h. A native approval outlives the tick that met it and is answered once, by `approve`
+app_sub="$(cv submit --repo "$R2N" --slice s1 --thread t1 --anchor n1 --body 'Review tool use' --request-id req_app)"
+app_mid="$(jget "$app_sub" message_id)"
+fmode "$FAKE_CODEX_STATE" awaiting_approval
+tick_app="$(tick --repo "$R2N")"
+fmode "$FAKE_CODEX_STATE" normal
+app_id="$(jget "$tick_app" approval_request_id 2>/dev/null)"
+sleep 0.5
+status_app="$(cv status --repo "$R2N")"
+approve_out="$(cv approve --repo "$R2N" --request "$app_id" --decision decline)"; rc_approve=$?
+sleep 0.3
+again_rc=0; cv approve --repo "$R2N" --request "$app_id" --decision accept >/dev/null 2>&1 || again_rc=$?
+final_app="$(cv status --repo "$R2N" --message "$app_mid")"
+[[ -n "$approve_out" ]] || approve_out='{}'
+python3 - "$tick_app" "$status_app" "$approve_out" "$rc_approve" "$again_rc" "$final_app" "$FAKE_CODEX_STATE" <<'PY' || ok=0
 import json, sys
-d = json.loads(sys.argv[1])
-state = json.load(open(sys.argv[2]))
-assert d["state"] == "waiting_blocked" and d["reason"] == "native_approval", d
-assert d["approval_request_id"], d
-assert state.get("approval_response_calls", 0) == 0, state
+tick, status, approve = json.loads(sys.argv[1]), json.loads(sys.argv[2]), json.loads(sys.argv[3])
+rc, again, final = int(sys.argv[4]), int(sys.argv[5]), json.loads(sys.argv[6])
+state = json.load(open(sys.argv[7]))
+rid = tick["approval_request_id"]
+assert tick["state"] == "waiting_blocked" and tick["reason"] == "native_approval" and rid, tick
+assert rid in [a["request_id"] for a in status["pending_approvals"]], status
+assert rc == 0 and approve["status"] == "resolved", approve
+assert again != 0, "a resolved approval was answered twice"
+assert state["approval_response_calls"] == 1 and state["approval_decisions"] == {rid: "decline"}, state
+assert final["status"] == "answered" and "command decline" in final["reply"], final
 PY
-t AC2 "$ok" "empty queue makes 0 calls; idle/busy/paused/awaiting_approval/HALT/NONE state machine enforces guards without mutating hop-state"
+
+# 2i. The managed agent cannot answer its own approval through the bridge
+cv submit --repo "$R2N" --slice s1 --thread t1 --anchor n1 --body 'Self approval' --request-id req_self >/dev/null
+rm -f "$FAKE_CODEX_STATE.self_approve.json"
+fmode "$FAKE_CODEX_STATE" self_approve
+tick_self="$(tick --repo "$R2N")"
+fmode "$FAKE_CODEX_STATE" normal
+for _ in $(seq 1 200); do [[ -s "$FAKE_CODEX_STATE.self_approve.json" ]] && break; sleep 0.05; done
+self_id="$(jget "$tick_self" approval_request_id 2>/dev/null)"
+python3 - "$FAKE_CODEX_STATE.self_approve.json" "$FAKE_CODEX_STATE" <<'PY' || ok=0
+import json, sys
+attempt = json.load(open(sys.argv[1])); state = json.load(open(sys.argv[2]))
+assert attempt["rc"] != 0, attempt
+assert state["approval_response_calls"] == 1, state
+PY
+cv approve --repo "$R2N" --request "$self_id" --decision decline >/dev/null || { ok=0; echo "  human approve after refused self-approval failed"; }
+t AC2 "$ok" "empty queue 0 calls; idle/paused/busy/signature/HALT/NONE on the owner; native approval kept past the tick, answered once by approve; self-approval refused"
 
 # ---------- AC3: crash recovery & idempotency ----------
 ok=1
 R3="$TMP/r3"; mkrepo "$R3"
 export FAKE_CODEX_STATE="$TMP/state3.json"
-export FAKE_CODEX_MODE="normal"
-python3 -m canvas probe --repo "$R3" --host codex --live >/dev/null
-python3 -m canvas start --repo "$R3" --host codex >/dev/null
+cv probe --repo "$R3" --host codex --live >/dev/null
+cv start --repo "$R3" --host codex >/dev/null
 
-# 3a. Idempotency: duplicate client_request_id returns same message_id; different body fails conflict
-s_a="$(python3 -m canvas submit --repo "$R3" --slice s1 --thread t1 --anchor n1 --body 'Same body' --request-id dup1)"
-s_b="$(python3 -m canvas submit --repo "$R3" --slice s1 --thread t1 --anchor n1 --body 'Same body' --request-id dup1)"
-python3 - "$s_a" "$s_b" <<'PY' || ok=0
-import json, sys
-a, b = json.loads(sys.argv[1]), json.loads(sys.argv[2])
-assert a["message_id"] == b["message_id"], (a, b)
-PY
-python3 -m canvas submit --repo "$R3" --slice s1 --thread t1 --anchor n1 --body 'Different body' --request-id dup1 >/dev/null 2>&1 \
+# 3a. Idempotency
+s_a="$(cv submit --repo "$R3" --slice s1 --thread t1 --anchor n1 --body 'Same body' --request-id dup1)"
+s_b="$(cv submit --repo "$R3" --slice s1 --thread t1 --anchor n1 --body 'Same body' --request-id dup1)"
+[[ "$(jget "$s_a" message_id)" == "$(jget "$s_b" message_id)" ]] || { ok=0; echo "  duplicate request id made a new message"; }
+cv submit --repo "$R3" --slice s1 --thread t1 --anchor n1 --body 'Different body' --request-id dup1 >/dev/null 2>&1 \
   && { ok=0; echo "  idempotency key reuse with different payload was not rejected"; }
-# Clear dup1 first
 tick --repo "$R3" >/dev/null
 
-# 3b. Crash before enqueue: persisted message without outbox row reconciles to queued and dispatches once
-submit_enq="$(python3 -m canvas submit --repo "$R3" --slice s1 --thread t_c1 --anchor a1 --body 'Crash before enqueue' --request-id crash_enq_1)"
+# 3b. Crash before enqueue: repaired once, delivered once
+submit_enq="$(cv submit --repo "$R3" --slice s1 --thread t_c1 --anchor a1 --body 'Crash before enqueue' --request-id crash_enq_1)"
 python3 - "$R3" "$submit_enq" <<'PY' || ok=0
 import json, pathlib, sqlite3, sys
 mid = json.loads(sys.argv[2])["message_id"]
@@ -293,7 +375,7 @@ with sqlite3.connect(pathlib.Path(sys.argv[1]) / ".cascade/canvas/bridge.db") as
     assert db.execute("DELETE FROM outbox WHERE message_id = ?", (mid,)).rowcount == 1
 PY
 before_enq="$(counts)"
-rec_enq="$(python3 -m canvas reconcile --repo "$R3")"
+rec_enq="$(cv reconcile --repo "$R3")"
 tick_enq="$(tick --repo "$R3")"
 repeat_enq="$(tick --repo "$R3")"
 python3 - "$rec_enq" "$tick_enq" "$repeat_enq" "$submit_enq" "$before_enq" "$(counts)" <<'PY' || ok=0
@@ -306,35 +388,38 @@ assert repeat["dispatched"] is False, repeat
 assert after == (before[0] + 1, before[1]), (before, after)
 PY
 
-# 3c. Crash after send before ack when native host DID record the turn -> reconciles with NO duplicate turn
-python3 -m canvas submit --repo "$R3" --slice s1 --thread t1 --anchor n1 --body 'Crash found' --request-id crash_found >/dev/null
-calls_pre="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["turn_start_calls"])' "$FAKE_CODEX_STATE")"
-FAKE_CODEX_MODE="crash_before_ack_found" tick --repo "$R3" >/dev/null 2>&1 || true
-rec_found="$(FAKE_CODEX_MODE="normal" python3 -m canvas reconcile --repo "$R3")"
-calls_post="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["turn_start_calls"])' "$FAKE_CODEX_STATE")"
-[[ "$calls_post" -eq $((calls_pre + 1)) ]] || { ok=0; echo "  reconcile duplicated turn ($calls_pre -> $calls_post)"; }
-python3 - "$rec_found" <<'PY' || ok=0
+# 3c. Host crash after send, native history holds the turn -> recovered, no duplicate turn
+cv submit --repo "$R3" --slice s1 --thread t1 --anchor n1 --body 'Crash found' --request-id crash_found >/dev/null
+calls_pre="$(counts)"
+fmode "$FAKE_CODEX_STATE" crash_before_ack_found
+tick --repo "$R3" >/dev/null 2>&1 || true
+fmode "$FAKE_CODEX_STATE" normal
+rec_found="$(cv reconcile --repo "$R3")"
+python3 - "$rec_found" "$calls_pre" "$(counts)" <<'PY' || ok=0
 import json, sys
 d = json.loads(sys.argv[1])
+before, after = [tuple(map(int, value.split())) for value in sys.argv[2:]]
 assert any(x["status"] == "answered" for x in d["reconciled"]), d
+assert after == (before[0] + 1, before[1]), (before, after)
 PY
 
-# 3d. Missing and ambiguous native history both block a subsequent queued request.
+# 3d. Missing and ambiguous native history both block a later queued request
 for scenario in missing ambiguous; do
   R3U="$TMP/r3-$scenario"; mkrepo "$R3U"
   export FAKE_CODEX_STATE="$TMP/state3-$scenario.json"
-  python3 -m canvas probe --repo "$R3U" --host codex --live >/dev/null
-  python3 -m canvas start --repo "$R3U" --host codex >/dev/null
-  python3 -m canvas submit --repo "$R3U" --slice s1 --thread t1 --anchor n1 --body 'Crash' --request-id crash >/dev/null
-  before_uncertain="$(counts)"
-  FAKE_CODEX_MODE="crash_before_ack_$scenario" tick --repo "$R3U" >/dev/null 2>&1 || true
-  rec_uncertain="$(python3 -m canvas reconcile --repo "$R3U")"
-  python3 -m canvas submit --repo "$R3U" --slice s1 --thread t1 --anchor n2 --body 'Next' --request-id next >/dev/null
-  tick_after_uncertain="$(tick --repo "$R3U")"
-  python3 - "$rec_uncertain" "$tick_after_uncertain" "$before_uncertain" "$(counts)" <<'PY' || ok=0
+  cv probe --repo "$R3U" --host codex --live >/dev/null
+  cv start --repo "$R3U" --host codex >/dev/null
+  cv submit --repo "$R3U" --slice s1 --thread t1 --anchor n1 --body 'Crash' --request-id crash >/dev/null
+  before_u="$(counts)"
+  fmode "$FAKE_CODEX_STATE" "crash_before_ack_$scenario"
+  tick --repo "$R3U" >/dev/null 2>&1 || true
+  fmode "$FAKE_CODEX_STATE" normal
+  rec_u="$(cv reconcile --repo "$R3U")"
+  cv submit --repo "$R3U" --slice s1 --thread t1 --anchor n2 --body 'Next' --request-id next >/dev/null
+  tick_u="$(tick --repo "$R3U")"
+  python3 - "$rec_u" "$tick_u" "$before_u" "$(counts)" <<'PY' || ok=0
 import json, sys
-r = json.loads(sys.argv[1])
-t_out = json.loads(sys.argv[2])
+r, t_out = json.loads(sys.argv[1]), json.loads(sys.argv[2])
 before, after = [tuple(map(int, value.split())) for value in sys.argv[3:]]
 assert any(x["status"] == "delivery_uncertain" for x in r["reconciled"]), r
 assert t_out["dispatched"] is False and t_out["reason"] == "delivery_uncertain", t_out
@@ -342,54 +427,81 @@ assert after == (before[0] + 1, before[1]), (before, after)
 PY
 done
 
-# 3e. Crash after ack before final reply persistence -> recovers reply once
+# 3e. Host crash after ack before reply persistence -> reply recovered once
 R3B="$TMP/r3b"; mkrepo "$R3B"
 export FAKE_CODEX_STATE="$TMP/state3b.json"
-python3 -m canvas probe --repo "$R3B" --host codex --live >/dev/null
-python3 -m canvas start --repo "$R3B" --host codex >/dev/null
-submit_ack="$(python3 -m canvas submit --repo "$R3B" --slice s1 --thread t1 --anchor n1 --body 'Crash after ack' --request-id crash_ack)"
-FAKE_CODEX_MODE="crash_after_ack_before_reply" tick --repo "$R3B" >/dev/null 2>&1 || true
-rec_ack="$(FAKE_CODEX_MODE="normal" python3 -m canvas reconcile --repo "$R3B")"
+cv probe --repo "$R3B" --host codex --live >/dev/null
+cv start --repo "$R3B" --host codex >/dev/null
+submit_ack="$(cv submit --repo "$R3B" --slice s1 --thread t1 --anchor n1 --body 'Crash after ack' --request-id crash_ack)"
+fmode "$FAKE_CODEX_STATE" crash_after_ack_before_reply
+tick --repo "$R3B" >/dev/null 2>&1 || true
+fmode "$FAKE_CODEX_STATE" normal
+rec_ack="$(cv reconcile --repo "$R3B")"
 after_ack="$(counts)"
-python3 -m canvas reconcile --repo "$R3B" >/dev/null || ok=0
+cv reconcile --repo "$R3B" >/dev/null || ok=0
 [[ "$(counts)" == "$after_ack" ]] || { ok=0; echo "  repeat reconcile made a native call"; }
 python3 - "$rec_ack" "$submit_ack" "$R3B" <<'PY' || ok=0
 import json, pathlib, sqlite3, sys
-d = json.loads(sys.argv[1])
-mid = json.loads(sys.argv[2])["message_id"]
+d = json.loads(sys.argv[1]); mid = json.loads(sys.argv[2])["message_id"]
 assert any(x["message_id"] == mid and x["status"] == "answered" and "recovered reply" in x["reply"] for x in d["reconciled"]), d
 with sqlite3.connect(pathlib.Path(sys.argv[3]) / ".cascade/canvas/bridge.db") as db:
     assert db.execute("SELECT count(*) FROM replies WHERE message_id = ?", (mid,)).fetchone() == (1,)
 PY
-t AC3 "$ok" "crash recovery reconciles pre-enqueue, post-send found, post-send missing (delivery_uncertain without blind resend), post-ack reply, and idempotency conflicts"
+
+# 3f. Owner crash with a pending approval: the native turn ends interrupted, the approval is lost, nothing is resent
+R3K="$TMP/r3k"; mkrepo "$R3K"
+export FAKE_CODEX_STATE="$TMP/state3k.json"
+cv probe --repo "$R3K" --host codex --live >/dev/null
+k_start="$(cv start --repo "$R3K" --host codex)"
+k_sub="$(cv submit --repo "$R3K" --slice s1 --thread t1 --anchor n1 --body 'Owner dies' --request-id die)"
+fmode "$FAKE_CODEX_STATE" awaiting_approval
+k_tick="$(tick --repo "$R3K")"
+fmode "$FAKE_CODEX_STATE" normal
+kill -9 "$(jget "$k_start" owner_pid)"
+sleep 0.5
+before_k="$(counts)"
+cv connect --repo "$R3K" --host codex --session "$(jget "$k_start" session_id)" >/dev/null || { ok=0; echo "  connect after owner crash failed"; }
+rec_k="$(cv reconcile --repo "$R3K")"
+lost_rc=0; cv approve --repo "$R3K" --request "$(jget "$k_tick" approval_request_id)" --decision accept >/dev/null 2>&1 || lost_rc=$?
+cv submit --repo "$R3K" --slice s1 --thread t1 --anchor n2 --body 'After crash' --request-id after >/dev/null
+k_next="$(tick --repo "$R3K")"
+python3 - "$rec_k" "$k_sub" "$lost_rc" "$k_next" "$before_k" "$(counts)" "$FAKE_CODEX_STATE" <<'PY' || ok=0
+import json, sys
+rec, sub = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+lost_rc, nxt = int(sys.argv[3]), json.loads(sys.argv[4])
+before, after = [tuple(map(int, value.split())) for value in sys.argv[5:7]]
+state = json.load(open(sys.argv[7]))
+assert any(x["message_id"] == sub["message_id"] and x["status"] == "interrupted" for x in rec["reconciled"]), rec
+assert any(a["status"] == "lost" for a in rec.get("approvals", [])), rec
+assert lost_rc != 0 and state["approval_response_calls"] == 0, (lost_rc, state)
+assert nxt["dispatched"] is True and [r["status"] for r in nxt["results"]] == ["answered"], nxt
+assert after == (before[0] + 1, before[1]), (before, after)
+PY
+t AC3 "$ok" "pre-enqueue repair delivers once; host crash recovers a unique match, blocks on missing/ambiguous, recovers a reply once; owner crash reports interrupted + lost approval without resend; idempotency"
 
 # ---------- AC4: batching, mixed context, needs_rebase, budget, overflow, auth expiry, cancel ----------
 ok=1
 R4="$TMP/r4"; mkrepo "$R4"
 export FAKE_CODEX_STATE="$TMP/state4.json"
-export FAKE_CODEX_MODE="normal"
-python3 -m canvas probe --repo "$R4" --host codex --live >/dev/null
-python3 -m canvas start --repo "$R4" --host codex >/dev/null
+cv probe --repo "$R4" --host codex --live >/dev/null
+cv start --repo "$R4" --host codex >/dev/null
 
-# 4a. Batching compatible questions preserves per-question replies in 1 turn
-c_before="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["turn_start_calls"])' "$FAKE_CODEX_STATE")"
+# 4a. Batching uses the caller's clock: 300 ms quiet window, 2 s maximum delay
+c_before="$(counts)"
 epoch="$(date +%s)"
 b1="$(canvas_at "$epoch.000" submit --repo "$R4" --slice s1 --thread t1 --anchor a1 --body 'Q1' --request-id bq1)"
 b2="$(canvas_at "$epoch.200" submit --repo "$R4" --slice s1 --thread t2 --anchor a2 --body 'Q2' --request-id bq2)"
 before_window="$(canvas_at "$epoch.499" tick --repo "$R4")"
 batch_tick="$(canvas_at "$epoch.501" tick --repo "$R4")"
-c_after="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["turn_start_calls"])' "$FAKE_CODEX_STATE")"
-[[ "$c_after" -eq $((c_before + 1)) ]] || { ok=0; echo "  compatible questions did not share 1 batch turn ($c_before -> $c_after)"; }
-python3 - "$batch_tick" "$before_window" "$b1" "$b2" <<'PY' || ok=0
+python3 - "$batch_tick" "$before_window" "$b1" "$b2" "$c_before" "$(counts)" <<'PY' || ok=0
 import json, sys
-d, before, first, second = map(json.loads, sys.argv[1:])
+d, before, first, second = map(json.loads, sys.argv[1:5])
+c0, c1 = [tuple(map(int, v.split())) for v in sys.argv[5:]]
 assert before["dispatched"] is False and before["reason"] == "batch_wait", before
-assert {r["message_id"] for r in d["results"]} == {first["message_id"], second["message_id"]}, d
-assert len(d["results"]) == 2, d
+assert c1 == (c0[0] + 1, c0[1]), (c0, c1)
+assert {r["message_id"] for r in d["results"]} == {first["message_id"], second["message_id"]} and len(d["results"]) == 2, d
 assert all(r["status"] == "answered" and r["reply"].endswith("for " + r["message_id"]) for r in d["results"]), d
 PY
-
-# Continuous arrivals keep the 300 ms window open, but the first item gets served by 2 s.
 epoch=$((epoch + 10))
 canvas_at "$epoch.000" submit --repo "$R4" --slice s1 --thread t1 --anchor a1 --body 'First' --request-id max0 >/dev/null
 for offset in 250 500 750; do
@@ -408,10 +520,10 @@ assert wait["dispatched"] is False and wait["reason"] == "batch_wait", wait
 assert tick["dispatched"] is True and len(tick["results"]) == 8, tick
 PY
 
-# 4b. Simultaneous mixed contexts cannot share a batch.
-python3 -m canvas submit --repo "$R4" --slice s1 --thread t3 --anchor a3 --body 'Before branch' --request-id reb1 >/dev/null
+# 4b. Mixed contexts never share a batch; stale context -> needs_rebase
+cv submit --repo "$R4" --slice s1 --thread t3 --anchor a3 --body 'Before branch' --request-id reb1 >/dev/null
 git -C "$R4" checkout -qb other-branch
-new_branch="$(python3 -m canvas submit --repo "$R4" --slice s1 --thread t3 --anchor a3 --body 'New branch' --request-id reb2)"
+new_branch="$(cv submit --repo "$R4" --slice s1 --thread t3 --anchor a3 --body 'New branch' --request-id reb2)"
 tick_reb="$(tick --repo "$R4")"
 python3 - "$tick_reb" "$new_branch" <<'PY' || ok=0
 import json, sys
@@ -421,11 +533,13 @@ assert [r["message_id"] for r in d["results"]] == [json.loads(sys.argv[2])["mess
 PY
 git -C "$R4" checkout -q main
 
-# 4c. Budget exhaustion calls turn/interrupt and marks budget_exhausted without auto-retry
-python3 -m canvas submit --repo "$R4" --slice s1 --thread t4 --anchor a4 --body 'Slow turn' --request-id bud1 >/dev/null
+# 4c. Budget exhaustion: one native interrupt, confirmed stop, no redispatch
+cv submit --repo "$R4" --slice s1 --thread t4 --anchor a4 --body 'Slow turn' --request-id bud1 >/dev/null
 before_budget="$(counts)"
-tick_bud="$(FAKE_CODEX_MODE="slow_budget" tick --repo "$R4" --budget-seconds 0.3)"
-python3 -m canvas submit --repo "$R4" --slice s1 --thread t4 --anchor a4 --body 'After budget' --request-id bud2 >/dev/null
+fmode "$FAKE_CODEX_STATE" slow_budget
+tick_bud="$(tick --repo "$R4" --budget-seconds 0.3)"
+fmode "$FAKE_CODEX_STATE" normal
+cv submit --repo "$R4" --slice s1 --thread t4 --anchor a4 --body 'After budget' --request-id bud2 >/dev/null
 after_budget="$(tick --repo "$R4")"
 python3 - "$tick_bud" "$after_budget" "$FAKE_CODEX_STATE" "$before_budget" "$(counts)" <<'PY' || ok=0
 import json, sys
@@ -438,14 +552,16 @@ assert after == (before[0] + 1, before[1] + 1), (before, after)
 assert state["turns"][d["turn_id"]]["status"] == "interrupted", state
 PY
 
-# 4d. Auth expiry blocks cleanly without permission weakening
+# 4d. Auth expiry blocks with no native turn
 R4A="$TMP/r4a"; mkrepo "$R4A"
 export FAKE_CODEX_STATE="$TMP/state4a.json"
-python3 -m canvas probe --repo "$R4A" --host codex --live >/dev/null
-python3 -m canvas start --repo "$R4A" --host codex >/dev/null
-python3 -m canvas submit --repo "$R4A" --slice s1 --thread t5 --anchor a5 --body 'Auth check' --request-id auth1 >/dev/null
+cv probe --repo "$R4A" --host codex --live >/dev/null
+cv start --repo "$R4A" --host codex >/dev/null
+cv submit --repo "$R4A" --slice s1 --thread t5 --anchor a5 --body 'Auth check' --request-id auth1 >/dev/null
 before_auth="$(counts)"
-tick_auth="$(FAKE_CODEX_MODE="auth_expired" tick --repo "$R4A")"
+fmode "$FAKE_CODEX_STATE" auth_expired
+tick_auth="$(tick --repo "$R4A")"
+fmode "$FAKE_CODEX_STATE" normal
 [[ "$(counts)" == "$before_auth" ]] || { ok=0; echo "  expired auth made a native call"; }
 python3 - "$tick_auth" <<'PY' || ok=0
 import json, sys
@@ -453,27 +569,20 @@ d = json.loads(sys.argv[1])
 assert d["state"] == "waiting_blocked" and d["reason"] == "auth_expired", d
 PY
 
-# 4e. Cancellation of undispatched message cancels immediately (0 turn calls)
-c_sub="$(python3 -m canvas submit --repo "$R4A" --slice s1 --thread t6 --anchor a6 --body 'Cancel me' --request-id can1)"
-cid="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["message_id"])' "$c_sub")"
+# 4e. Queued cancel: 0 native calls; in-flight cancel: one native stop, confirmed
+c_sub="$(cv submit --repo "$R4A" --slice s1 --thread t6 --anchor a6 --body 'Cancel me' --request-id can1)"
 before_cancel="$(counts)"
-can_out="$(python3 -m canvas cancel --repo "$R4A" --message "$cid")"
-[[ "$(counts)" == "$before_cancel" ]] || { ok=0; echo "  queued cancel made native calls"; }
-python3 - "$can_out" <<'PY' || ok=0
-import json, sys
-d = json.loads(sys.argv[1])
-assert d["status"] == "cancelled", d
-PY
-
-# Active owner makes a single native stop and confirms the terminal event.
+can_out="$(cv cancel --repo "$R4A" --message "$(jget "$c_sub" message_id)")"
+[[ "$(counts)" == "$before_cancel" && "$(jget "$can_out" status)" == "cancelled" ]] || { ok=0; echo "  queued cancel wrong: $can_out"; }
 R4C="$TMP/r4c"; mkrepo "$R4C"
 export FAKE_CODEX_STATE="$TMP/state4c.json"
-python3 -m canvas probe --repo "$R4C" --host codex --live >/dev/null
-python3 -m canvas start --repo "$R4C" --host codex >/dev/null
-active_sub="$(python3 -m canvas submit --repo "$R4C" --slice s1 --thread t6 --anchor a6 --body 'Cancel active' --request-id active)"
-active_id="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["message_id"])' "$active_sub")"
+cv probe --repo "$R4C" --host codex --live >/dev/null
+cv start --repo "$R4C" --host codex >/dev/null
+active_sub="$(cv submit --repo "$R4C" --slice s1 --thread t6 --anchor a6 --body 'Cancel active' --request-id active)"
+active_id="$(jget "$active_sub" message_id)"
 before_active="$(counts)"
-FAKE_CODEX_MODE="slow_budget" tick --repo "$R4C" --budget-seconds 5 >"$TMP/cancel-tick.json" &
+fmode "$FAKE_CODEX_STATE" slow_budget
+tick --repo "$R4C" --budget-seconds 5 >"$TMP/cancel-tick.json" &
 active_pid=$!
 python3 - "$FAKE_CODEX_STATE" <<'PY' || ok=0
 import json, sys, time
@@ -486,13 +595,12 @@ while time.monotonic() < deadline:
 else:
     raise AssertionError("no native active turn")
 PY
-python3 -m canvas cancel --repo "$R4C" --message "$active_id" >/dev/null || ok=0
+cv cancel --repo "$R4C" --message "$active_id" >/dev/null || ok=0
 wait "$active_pid" || ok=0
+fmode "$FAKE_CODEX_STATE" normal
 python3 - "$TMP/cancel-tick.json" "$active_id" "$FAKE_CODEX_STATE" "$before_active" "$(counts)" <<'PY' || ok=0
 import json, sys
-with open(sys.argv[1]) as file:
-    tick = json.load(file)
-state = json.load(open(sys.argv[3]))
+tick = json.load(open(sys.argv[1])); state = json.load(open(sys.argv[3]))
 before, after = [tuple(map(int, value.split())) for value in sys.argv[4:]]
 assert [(r["message_id"], r["status"]) for r in tick["results"]] == [(sys.argv[2], "cancelled")], tick
 assert after == (before[0] + 1, before[1] + 1), (before, after)
@@ -501,9 +609,6 @@ PY
 
 # 4f. Queue cap (100 outstanding per slice) and body cap (64 KiB)
 R4Q="$TMP/r4q"; mkrepo "$R4Q"
-export FAKE_CODEX_STATE="$TMP/state4q.json"
-python3 -m canvas probe --repo "$R4Q" --host codex --live >/dev/null
-python3 -m canvas start --repo "$R4Q" --host codex >/dev/null
 python3 - "$R4Q" <<'PY' || ok=0
 import sys
 from pathlib import Path
@@ -523,9 +628,9 @@ try:
 except QueueOverflowError:
     pass
 PY
-t AC4 "$ok" "batching preserves per-question replies; branch change marks needs_rebase; budget exhaustion interrupts; auth expiry blocks; cancel, 100-item cap, and 64 KiB cap enforced"
+t AC4 "$ok" "batching on the caller's clock keeps per-question replies; needs_rebase; budget interrupt confirmed without redispatch; auth expiry blocks; queued and in-flight cancel; 100-item and 64 KiB caps"
 
-# ---------- AC5: core BDD isolation & D1 budget ----------
+# ---------- AC5: core BDD isolation ----------
 ok=1
 R5="$TMP/r5-core"
 git clone -q --shared "$ROOT" "$R5" || ok=0
@@ -541,7 +646,134 @@ git -C "$R5" sparse-checkout set --no-cone '/*' '!/canvas/' || ok=0
 tgt5="$TMP/r5-install"; mkrepo "$tgt5"
 bash "$R5/install.sh" --no-plugin "$tgt5" >/dev/null 2>&1 || { ok=0; echo "  install.sh failed"; }
 [[ ! -d "$tgt5/canvas" ]] || { ok=0; echo "  install.sh unexpectedly shipped canvas/ into core repo"; }
-t AC5 "$ok" "core BDD and D1 prompt budget remain intact without requiring canvas/"
+t AC5 "$ok" "core BDD remains intact without canvas/; install.sh does not ship it"
+
+# ---------- AC6: Claude Code adapter on the same gates ----------
+ok=1
+R6="$TMP/r6"; mkrepo "$R6"
+export FAKE_CLAUDE_STATE="$TMP/claude6.json"
+ctr() { counts "$FAKE_CLAUDE_STATE"; }
+transcript() {
+  python3 - "$ROOT/tests/fixtures/t111/fake_claude.py" "$1" "$2" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("fake_claude", sys.argv[1]); mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod); print(mod.transcript_path(sys.argv[2], sys.argv[3]))
+PY
+}
+
+# 6a. Discovery alone never enables start; missing hooks fail the live probe
+cap6="$(cv probe --repo "$R6" --host claude-code 2>&1)" || { ok=0; echo "  claude-code capability probe failed: $cap6"; }
+[[ "$(jget "$cap6" capabilities_ok)" == "True" && "$(jget "$cap6" live_verified)" == "False" ]] || { ok=0; echo "  discovery result: $cap6"; }
+cv start --repo "$R6" --host claude-code >/dev/null 2>&1 && { ok=0; echo "  claude-code start before live probe"; }
+fmode "$FAKE_CLAUDE_STATE" no_hooks
+cv probe --repo "$R6" --host claude-code --live >/dev/null 2>&1 && { ok=0; echo "  live probe passed without SessionStart hooks"; }
+fmode "$FAKE_CLAUDE_STATE" normal
+R6H="$TMP/r6-noguard"; mkrepo "$R6H"
+python3 - "$R6H/.claude/settings.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); del d["hooks"]["PreToolUse"]; json.dump(d, open(sys.argv[1], "w"))
+PY
+cv probe --repo "$R6H" --host claude-code --live >/dev/null 2>&1 && { ok=0; echo "  live probe passed without hop_guard/bash_guard"; }
+
+# 6b. Live probe, stale version refused, bridge-minted session, round trip in the same session
+cv probe --repo "$R6" --host claude-code --live >/dev/null || { ok=0; echo "  claude-code live probe failed"; }
+FAKE_CLAUDE_VERSION="2.1.319" cv start --repo "$R6" --host claude-code >/dev/null 2>&1 && { ok=0; echo "  stale claude evidence accepted"; }
+s6="$(cv start --repo "$R6" --host claude-code)" || { ok=0; echo "  claude-code start failed: $s6"; }
+sid6="$(jget "$s6" session_id)"
+python3 -c 'import sys, uuid; uuid.UUID(sys.argv[1])' "$sid6" || { ok=0; echo "  session id is not a bridge-minted UUID: $sid6"; }
+cv connect --repo "$R6" --host claude-code --session "$(python3 -c 'import uuid; print(uuid.uuid4())')" >/dev/null 2>&1 \
+  && { ok=0; echo "  connect accepted a session the bridge did not mint"; }
+cv submit --repo "$R6" --slice s1 --thread t1 --anchor n1 --body 'Why?' --request-id c1 >/dev/null
+tick6="$(tick --repo "$R6")"
+[[ "$(jget "$tick6" session_id)" == "$sid6" && "$(jget "$tick6" results 0 status)" == "answered" ]] || { ok=0; echo "  round trip: $tick6"; }
+[[ "$(jget "$tick6" results 0 reply)" == *"answer on $sid6"* ]] || { ok=0; echo "  reply not from the bound session: $tick6"; }
+
+# 6c. Permission routed to the owner, kept past the tick, answered once by approve
+p_sub="$(cv submit --repo "$R6" --slice s1 --thread t1 --anchor n1 --body 'Tool use' --request-id c2)"
+fmode "$FAKE_CLAUDE_STATE" awaiting_approval
+p_tick="$(tick --repo "$R6")"
+fmode "$FAKE_CLAUDE_STATE" normal
+p_id="$(jget "$p_tick" approval_request_id 2>/dev/null)"
+sleep 0.5
+cv approve --repo "$R6" --request "$p_id" --decision decline >/dev/null; p_rc=$?
+sleep 0.3
+p_final="$(cv status --repo "$R6" --message "$(jget "$p_sub" message_id)")"
+python3 - "$p_tick" "$p_rc" "$p_final" "$FAKE_CLAUDE_STATE" <<'PY' || ok=0
+import json, sys
+tick, rc, final = json.loads(sys.argv[1]), int(sys.argv[2]), json.loads(sys.argv[3])
+state = json.load(open(sys.argv[4]))
+assert tick["reason"] == "native_approval" and tick["approval_request_id"], tick
+assert rc == 0 and state["approval_decisions"] == {tick["approval_request_id"]: "deny"}, state
+assert final["status"] == "answered" and "command deny" in final["reply"], final
+PY
+
+# 6d. Self-approval refused
+cv submit --repo "$R6" --slice s1 --thread t1 --anchor n1 --body 'Self' --request-id c3 >/dev/null
+rm -f "$FAKE_CLAUDE_STATE.self_approve.json"
+fmode "$FAKE_CLAUDE_STATE" self_approve
+self6="$(tick --repo "$R6")"
+fmode "$FAKE_CLAUDE_STATE" normal
+for _ in $(seq 1 200); do [[ -s "$FAKE_CLAUDE_STATE.self_approve.json" ]] && break; sleep 0.05; done
+python3 - "$FAKE_CLAUDE_STATE.self_approve.json" "$FAKE_CLAUDE_STATE" <<'PY' || ok=0
+import json, sys
+attempt = json.load(open(sys.argv[1])); state = json.load(open(sys.argv[2]))
+assert attempt["rc"] != 0 and state["approval_response_calls"] == 1, (attempt, state)
+PY
+cv approve --repo "$R6" --request "$(jget "$self6" approval_request_id)" --decision decline >/dev/null || ok=0
+sleep 0.3
+
+# 6e. A foreign write to the session transcript (no native single writer) blocks dispatch with 0 calls
+printf '%s\n' '{"type":"user","uuid":"foreign-1","sessionId":"x","message":{"role":"user","content":"from another terminal"}}' \
+  >> "$(transcript "$R6" "$sid6")"
+cv submit --repo "$R6" --slice s1 --thread t1 --anchor n1 --body 'After foreign' --request-id c4 >/dev/null
+f_before="$(ctr)"
+f_tick="$(tick --repo "$R6")"
+[[ "$(ctr)" == "$f_before" && "$(jget "$f_tick" reason)" == "foreign_driver" ]] || { ok=0; echo "  foreign driver not blocked: $f_tick"; }
+
+# 6f. Host crash: reply recovered from the transcript once; send without reply -> delivery_uncertain
+R6R="$TMP/r6r"; mkrepo "$R6R"
+export FAKE_CLAUDE_STATE="$TMP/claude6r.json"
+cv probe --repo "$R6R" --host claude-code --live >/dev/null
+cv start --repo "$R6R" --host claude-code >/dev/null
+r_sub="$(cv submit --repo "$R6R" --slice s1 --thread t1 --anchor n1 --body 'Crash after reply' --request-id r1)"
+fmode "$FAKE_CLAUDE_STATE" crash_after_reply
+tick --repo "$R6R" >/dev/null 2>&1 || true
+fmode "$FAKE_CLAUDE_STATE" normal
+r_rec="$(cv reconcile --repo "$R6R")"
+r_after="$(ctr)"
+cv reconcile --repo "$R6R" >/dev/null
+[[ "$(ctr)" == "$r_after" ]] || { ok=0; echo "  repeat reconcile made a native call"; }
+python3 - "$r_rec" "$r_sub" <<'PY' || ok=0
+import json, sys
+d, sub = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+assert any(x["message_id"] == sub["message_id"] and x["status"] == "answered" and "recovered reply" in x["reply"] for x in d["reconciled"]), d
+PY
+cv submit --repo "$R6R" --slice s1 --thread t1 --anchor n2 --body 'Crash after send' --request-id r2 >/dev/null
+fmode "$FAKE_CLAUDE_STATE" crash_after_send
+tick --repo "$R6R" >/dev/null 2>&1 || true
+fmode "$FAKE_CLAUDE_STATE" normal
+u_rec="$(cv reconcile --repo "$R6R")"
+cv submit --repo "$R6R" --slice s1 --thread t1 --anchor n3 --body 'Next' --request-id r3 >/dev/null
+u_before="$(ctr)"
+u_tick="$(tick --repo "$R6R")"
+python3 - "$u_rec" "$u_tick" "$u_before" "$(ctr)" <<'PY' || ok=0
+import json, sys
+r, t_out = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+assert any(x["status"] == "delivery_uncertain" for x in r["reconciled"]), r
+assert t_out["dispatched"] is False and t_out["reason"] == "delivery_uncertain", t_out
+assert sys.argv[3] == sys.argv[4], (sys.argv[3], sys.argv[4])
+PY
+
+python3 - <<'PY' || ok=0
+from canvas.adapters.claude_code import ClaudeCodeAdapter
+cmd = ClaudeCodeAdapter().command()
+assert cmd[0] == "claude" and "-p" in cmd, cmd
+assert not {"--bare", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "bypassPermissions"} & set(cmd), cmd
+for flag, value in (("--permission-prompts", "host"), ("--permission-prompt-tool", "stdio"),
+                    ("--input-format", "stream-json"), ("--output-format", "stream-json")):
+    assert cmd[cmd.index(flag) + 1] == value, (flag, cmd)
+PY
+t AC6 "$ok" "claude-code: discovery vs live probe with BDD guards; stale version refused; bridge-minted session round trip; permission kept until approve; self-approval refused; foreign transcript write blocks; transcript recovery; no bypass flags"
 
 echo
 [[ "$fail" -eq 0 ]] && echo "T111 AC all PASS" || echo "T111 AC FAILED"

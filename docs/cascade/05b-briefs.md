@@ -102,3 +102,13 @@
   as specified, and crash recovery never blindly duplicates a turn. Capability discovery alone is insufficient. Out of
   scope: canvas UI, a second agent runtime, arbitrary terminal attachment, hook context growth, and unsigned BDD
   transitions. Design: docs/cascade/canvas-spec.md, C0 and AC-13–AC-16; docs/cascade/plans/canvas-plan.md.
+  SENDBACK (human, 2026-11-27, EXECUTE 1): the live probe (docs/cascade/canvas-c0-codex-probe.md) gave LOOP 5/6 with
+  no product code. Codex 0.171.0 keeps one writer for each thread across processes, but a pending native approval
+  lives only as long as the app-server that issued it: when a stdio client exits, the turn is interrupted. The spec's
+  stdio adapter, one process for each CLI call, cannot keep an approval for a human, and the stdio-only fixture hides
+  the loss. `hooks/list` showed no BDD guard on this machine (the `bdd` plugin is not installed in Codex). GENERATE
+  again: a long-lived bridge-owned host process on a private socket, an `approve` path, foreign-turn detection, and a
+  fixture that fails a per-call stdio design; re-pin. Decision (human, 2026-11-27): make C0 compatible with Claude
+  Code too. Add a `ClaudeCodeAdapter` probed on the same gates (one writer, approval kept until a human answers,
+  safe stop, hooks, restart recovery). Each host gets connected mode only with its own live evidence; a host whose
+  gate fails stays visibly unavailable.

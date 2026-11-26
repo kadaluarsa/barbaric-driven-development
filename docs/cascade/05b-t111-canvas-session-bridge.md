@@ -43,20 +43,24 @@ signature transition.
 
 ## Before vs after
 
+Before (round 1, measured on Codex 0.171.0):
+
 ```mermaid
 flowchart LR
-  subgraph Before["Round 1 (measured on 0.171.0)"]
-    T1["canvas tick"] --> H1["host child (stdio)"]
-    H1 -->|"approval request"| T1
-    T1 -. "tick exits" .-> X1["turn interrupted, approval lost"]
-  end
-  subgraph After["Round 2"]
-    CLI["canvas tick / approve / cancel / status"] -->|"0600 owner.sock"| O["BridgeOwner (one per repo, holds bridge.lock)"]
-    O -->|"stdio"| H2["codex app-server  |  claude -p stream-json"]
-    H2 -->|"approval request"| O
-    O -->|"pending until a human runs approve"| CLI
-    O --> Q["SQLite outbox (.cascade/canvas/bridge.db)"]
-  end
+  T1["canvas tick (one process per call)"] --> H1["host child over stdio"]
+  H1 -->|"approval request"| T1
+  T1 -. "tick exits" .-> X1["turn interrupted, approval lost"]
+```
+
+After (round 2):
+
+```mermaid
+flowchart LR
+  CLI["canvas tick / approve / cancel / status"] -->|"0600 owner.sock"| O["BridgeOwner (one per repo, holds bridge.lock)"]
+  O -->|"stdio"| H2["codex app-server or claude -p stream-json"]
+  H2 -->|"approval request"| O
+  O -->|"pending until a human runs approve"| CLI
+  O --> Q["SQLite outbox (.cascade/canvas/bridge.db)"]
 ```
 
 | Case | Round 1 | Round 2 |

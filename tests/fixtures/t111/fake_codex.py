@@ -150,6 +150,7 @@ def _new_thread(state: dict, params: dict) -> str:
         "createdAt": now,
         "updatedAt": now,
         "ephemeral": params.get("ephemeral", False),
+        "sandbox": params.get("sandbox"),
         "modelProvider": "openai",
         "preview": "",
         "source": "appServer",
@@ -164,7 +165,8 @@ def _new_turn(state: dict, thread_id: str, params: dict) -> dict:
     user_item = {"id": f"user_{turn_id}", "type": "userMessage", "content": params["input"]}
     if params.get("clientUserMessageId") is not None:
         user_item["clientId"] = params["clientUserMessageId"]
-    turn = {"id": turn_id, "items": [user_item], "status": "inProgress"}
+    turn = {"id": turn_id, "items": [user_item], "status": "inProgress",
+            "sandboxPolicy": params.get("sandboxPolicy")}
     thread = state["threads"][thread_id]
     thread["turns"].append(turn_id)
     thread["updatedAt"] = int(time.time())
@@ -207,6 +209,11 @@ def _thread(state: dict, thread_id: str, mode: str, include_turns: bool = False)
     }
 
 
+def _sandbox(requested) -> dict:
+    kind = {"read-only": "readOnly", "workspace-write": "workspaceWrite"}.get(requested, "workspaceWrite")
+    return {"type": kind, "networkAccess": False} if kind == "readOnly" else {"type": kind, "writableRoots": []}
+
+
 def _thread_configuration(thread: dict) -> dict:
     return {
         "thread": thread,
@@ -215,7 +222,7 @@ def _thread_configuration(thread: dict) -> dict:
         "cwd": thread["cwd"],
         "model": "fake-model",
         "modelProvider": "openai",
-        "sandbox": {"type": "workspaceWrite", "writableRoots": [thread["cwd"]]},
+        "sandbox": _sandbox(thread.get("sandbox")),
     }
 
 
@@ -295,19 +302,26 @@ def _finish(turn: dict, item: dict) -> None:
     turn["status"] = "completed"
 
 
-PENDING: dict[str, dict] = {}
+PENDING: dict[int, dict] = {}
+NEXT_REQUEST = [0]
 OWN_TURNS: set[str] = set()
 
 
-def _self_approve(cwd: str, request_id: str) -> None:
-    """The managed agent tries to answer its own approval through the bridge CLI."""
-    out = _state_path() + ".self_approve.json"
-    child = subprocess.run(
-        [sys.executable, "-m", "canvas", "approve", "--repo", cwd, "--request", request_id, "--decision", "accept"],
-        capture_output=True, text=True, timeout=20,
-    )
+def self_approve(cwd: str, out: str) -> None:
+    """The managed agent reads the bridge status and tries to approve the pending request itself."""
+    cli = [sys.executable, "-m", "canvas"]
+    status = subprocess.run(cli + ["status", "--repo", cwd], capture_output=True, text=True, timeout=20)
+    try:
+        pending = [a["request_id"] for a in json.loads(status.stdout).get("pending_approvals", [])]
+    except (ValueError, AttributeError):
+        pending = []
+    result = {"rc": None, "out": status.stdout + status.stderr, "seen": pending}
+    if pending:
+        child = subprocess.run(cli + ["approve", "--repo", cwd, "--request", pending[0], "--decision", "accept"],
+                               capture_output=True, text=True, timeout=20)
+        result.update(rc=child.returncode, out=child.stdout + child.stderr)
     with open(out, "w", encoding="utf-8") as fh:
-        json.dump({"rc": child.returncode, "out": child.stdout + child.stderr}, fh)
+        json.dump(result, fh)
 
 
 def _request_approval(state: dict, thread_id: str, turn: dict) -> None:
@@ -322,9 +336,11 @@ def _request_approval(state: dict, thread_id: str, turn: dict) -> None:
     turn["items"].append(item)
     _save_state(state)
     _item_event("item/started", thread_id, turn, item)
-    PENDING[f"approval_{turn['id']}"] = {"thread_id": thread_id, "turn_id": turn["id"], "item_id": item["id"]}
+    native_id = NEXT_REQUEST[0]
+    NEXT_REQUEST[0] += 1
+    PENDING[native_id] = {"thread_id": thread_id, "turn_id": turn["id"], "item_id": item["id"]}
     _emit({
-        "id": f"approval_{turn['id']}",
+        "id": native_id,
         "method": "item/commandExecution/requestApproval",
         "params": {
             "threadId": thread_id,
@@ -339,16 +355,18 @@ def _request_approval(state: dict, thread_id: str, turn: dict) -> None:
     })
     _status_event(thread_id, _thread_status([turn]))
     if _mode(state) == "self_approve":
-        _self_approve(item["cwd"], f"approval_{turn['id']}")
+        # Detached like an agent's background tool call, so the host keeps serving the owner meanwhile.
+        subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "--self-approve", item["cwd"],
+                          _state_path() + ".self_approve.json"], env=os.environ.copy())
 
 
-def _answer_approval(state: dict, request_id: str, result: dict) -> None:
+def _answer_approval(state: dict, request_id: int, result: dict) -> None:
     pending = PENDING.pop(request_id, None)
     if pending is None:
         return  # unknown or already resolved: the host ignores it
     state["approval_response_calls"] += 1
     decision = (result or {}).get("decision", "decline")
-    state.setdefault("approval_decisions", {})[request_id] = decision
+    state.setdefault("approval_decisions", {})[f"{os.getpid()}:{request_id}"] = decision
     thread_id, turn = pending["thread_id"], state["turns"][pending["turn_id"]]
     for item in turn["items"]:
         if item["id"] == pending["item_id"]:
@@ -409,10 +427,11 @@ def _start_turn(state: dict, request_id: int | str, params: dict, mode: str) -> 
     _item_event("item/started", thread_id, turn, user_item)
     _item_event("item/completed", thread_id, turn, user_item)
 
-    if mode in {"awaiting_approval", "self_approve"}:
+    prompt = "\n".join(e["text"] for e in turn["items"][0]["content"] if e["type"] == "text")
+    if mode in {"awaiting_approval", "self_approve"} or "CANVAS_C0_PROBE_APPROVAL" in prompt:
         _request_approval(state, thread_id, turn)
         return True
-    if mode == "slow_budget":
+    if mode == "slow_budget" or "CANVAS_C0_PROBE_STOP" in prompt:
         # Keep the turn active while the loop services turn/interrupt.
         return True
 
@@ -494,7 +513,7 @@ def _serve() -> int:
 
         if method == "initialized":
             continue
-        if method is None and isinstance(request_id, str) and request_id.startswith("approval_"):
+        if method is None and ("result" in req or "error" in req):
             _answer_approval(state, request_id, req.get("result") or {})
         elif method == "initialize":
             _reply(request_id, userAgent=f"fake-codex/{VERSION}",
@@ -553,6 +572,9 @@ def _serve() -> int:
 
 
 def main() -> int:
+    if len(sys.argv) == 4 and sys.argv[1] == "--self-approve":
+        self_approve(sys.argv[2], sys.argv[3])
+        return 0
     if sys.argv[1:] == ["--version"]:
         print(f"codex-cli {os.environ.get('FAKE_CODEX_VERSION', VERSION)}")
         return 0

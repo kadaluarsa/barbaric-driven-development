@@ -50,6 +50,9 @@ export CLAUDE_CONFIG_DIR="$TMP/claude-config"
 counts() {  # "<turn_start_calls> <interrupt_calls>" of a fake host (default: Codex)
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("turn_start_calls",0), d.get("interrupt_calls",0))' "${1:-$FAKE_CODEX_STATE}"
 }
+acalls() {  # approval_response_calls of a fake host
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("approval_response_calls",0))' "${1:-$FAKE_CODEX_STATE}"
+}
 fmode() {  # change the fault mode of a fake host, running or not: <state file> <mode>
   python3 - "$1" "$2" <<'PY'
 import json, os, sys
@@ -159,6 +162,12 @@ fmode "$FAKE_CODEX_STATE" normal
 # 1d. Live evidence is bound to the host version
 live_out="$(cv probe --repo "$R1" --host codex --live 2>&1)"; rc_live=$?
 [[ "$rc_live" -eq 0 ]] || { ok=0; echo "  codex live probe failed: $live_out"; }
+python3 - "$FAKE_CODEX_STATE" <<'PY' || ok=0
+import json, sys
+state = json.load(open(sys.argv[1]))
+assert list(state["approval_decisions"].values()) == ["decline"], state["approval_decisions"]
+assert state["interrupt_calls"] >= 1 and any(t["status"] == "interrupted" for t in state["turns"].values()), state
+PY
 stale_out="$(FAKE_CODEX_VERSION="0.171.1" cv start --repo "$R1" --host codex 2>&1)" \
   && { ok=0; echo "  start accepted live evidence from another version"; }
 [[ "$stale_out" == *stale* ]] || { ok=0; echo "  stale evidence not named: $stale_out"; }
@@ -309,6 +318,7 @@ tick_none="$(tick --repo "$R2N")"
 # 2h. A native approval outlives the tick that met it and is answered once, by `approve`
 app_sub="$(cv submit --repo "$R2N" --slice s1 --thread t1 --anchor n1 --body 'Review tool use' --request-id req_app)"
 app_mid="$(jget "$app_sub" message_id)"
+decisions_before="$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["approval_decisions"]))' "$FAKE_CODEX_STATE")"
 fmode "$FAKE_CODEX_STATE" awaiting_approval
 tick_app="$(tick --repo "$R2N")"
 fmode "$FAKE_CODEX_STATE" normal
@@ -320,36 +330,45 @@ sleep 0.3
 again_rc=0; cv approve --repo "$R2N" --request "$app_id" --decision accept >/dev/null 2>&1 || again_rc=$?
 final_app="$(cv status --repo "$R2N" --message "$app_mid")"
 [[ -n "$approve_out" ]] || approve_out='{}'
-python3 - "$tick_app" "$status_app" "$approve_out" "$rc_approve" "$again_rc" "$final_app" "$FAKE_CODEX_STATE" <<'PY' || ok=0
+python3 - "$tick_app" "$status_app" "$approve_out" "$rc_approve" "$again_rc" "$final_app" "$FAKE_CODEX_STATE" "$decisions_before" <<'PY' || ok=0
 import json, sys
 tick, status, approve = json.loads(sys.argv[1]), json.loads(sys.argv[2]), json.loads(sys.argv[3])
 rc, again, final = int(sys.argv[4]), int(sys.argv[5]), json.loads(sys.argv[6])
-state = json.load(open(sys.argv[7]))
+state, before = json.load(open(sys.argv[7])), json.loads(sys.argv[8])
+new = {k: v for k, v in state["approval_decisions"].items() if k not in before}
 rid = tick["approval_request_id"]
 assert tick["state"] == "waiting_blocked" and tick["reason"] == "native_approval" and rid, tick
 assert rid in [a["request_id"] for a in status["pending_approvals"]], status
 assert rc == 0 and approve["status"] == "resolved", approve
 assert again != 0, "a resolved approval was answered twice"
-assert state["approval_response_calls"] == 1 and state["approval_decisions"] == {rid: "decline"}, state
+assert list(new.values()) == ["decline"], (before, state["approval_decisions"])
 assert final["status"] == "answered" and "command decline" in final["reply"], final
 PY
 
 # 2i. The managed agent cannot answer its own approval through the bridge
 cv submit --repo "$R2N" --slice s1 --thread t1 --anchor n1 --body 'Self approval' --request-id req_self >/dev/null
 rm -f "$FAKE_CODEX_STATE.self_approve.json"
+self_calls="$(acalls)"
 fmode "$FAKE_CODEX_STATE" self_approve
 tick_self="$(tick --repo "$R2N")"
 fmode "$FAKE_CODEX_STATE" normal
 for _ in $(seq 1 200); do [[ -s "$FAKE_CODEX_STATE.self_approve.json" ]] && break; sleep 0.05; done
 self_id="$(jget "$tick_self" approval_request_id 2>/dev/null)"
-python3 - "$FAKE_CODEX_STATE.self_approve.json" "$FAKE_CODEX_STATE" <<'PY' || ok=0
+python3 - "$FAKE_CODEX_STATE.self_approve.json" "$self_calls" "$(acalls)" <<'PY' || ok=0
 import json, sys
-attempt = json.load(open(sys.argv[1])); state = json.load(open(sys.argv[2]))
-assert attempt["rc"] != 0, attempt
-assert state["approval_response_calls"] == 1, state
+attempt = json.load(open(sys.argv[1]))
+assert attempt["seen"] and attempt["rc"] not in (None, 0) and "self_approval_refused" in attempt["out"], attempt
+assert sys.argv[2] == sys.argv[3], ("the agent's approval reached the host", sys.argv[2:])
 PY
 cv approve --repo "$R2N" --request "$self_id" --decision decline >/dev/null || { ok=0; echo "  human approve after refused self-approval failed"; }
-t AC2 "$ok" "empty queue 0 calls; idle/paused/busy/signature/HALT/NONE on the owner; native approval kept past the tick, answered once by approve; self-approval refused"
+python3 - "$TMP/state2.json" "$TMP/state2n.json" <<'PY' || ok=0
+import json, sys
+for path in sys.argv[1:]:
+    turns = list(json.load(open(path))["turns"].values())
+    wrong = [(t["id"], t.get("sandboxPolicy")) for t in turns if (t.get("sandboxPolicy") or {}).get("type") != "readOnly"]
+    assert turns and not wrong, (path, wrong)
+PY
+t AC2 "$ok" "empty queue 0 calls; idle/paused/busy/signature/HALT/NONE on the owner; read-only sandbox on every GENERATE/NONE turn; native approval kept past the tick, answered once by approve; self-approval refused"
 
 # ---------- AC3: crash recovery & idempotency ----------
 ok=1
@@ -457,6 +476,7 @@ k_sub="$(cv submit --repo "$R3K" --slice s1 --thread t1 --anchor n1 --body 'Owne
 fmode "$FAKE_CODEX_STATE" awaiting_approval
 k_tick="$(tick --repo "$R3K")"
 fmode "$FAKE_CODEX_STATE" normal
+k_calls="$(acalls)"
 kill -9 "$(jget "$k_start" owner_pid)"
 sleep 0.5
 before_k="$(counts)"
@@ -465,15 +485,14 @@ rec_k="$(cv reconcile --repo "$R3K")"
 lost_rc=0; cv approve --repo "$R3K" --request "$(jget "$k_tick" approval_request_id)" --decision accept >/dev/null 2>&1 || lost_rc=$?
 cv submit --repo "$R3K" --slice s1 --thread t1 --anchor n2 --body 'After crash' --request-id after >/dev/null
 k_next="$(tick --repo "$R3K")"
-python3 - "$rec_k" "$k_sub" "$lost_rc" "$k_next" "$before_k" "$(counts)" "$FAKE_CODEX_STATE" <<'PY' || ok=0
+python3 - "$rec_k" "$k_sub" "$lost_rc" "$k_next" "$before_k" "$(counts)" "$k_calls" "$(acalls)" <<'PY' || ok=0
 import json, sys
 rec, sub = json.loads(sys.argv[1]), json.loads(sys.argv[2])
 lost_rc, nxt = int(sys.argv[3]), json.loads(sys.argv[4])
 before, after = [tuple(map(int, value.split())) for value in sys.argv[5:7]]
-state = json.load(open(sys.argv[7]))
 assert any(x["message_id"] == sub["message_id"] and x["status"] == "interrupted" for x in rec["reconciled"]), rec
 assert any(a["status"] == "lost" for a in rec.get("approvals", [])), rec
-assert lost_rc != 0 and state["approval_response_calls"] == 0, (lost_rc, state)
+assert lost_rc != 0 and sys.argv[7] == sys.argv[8], (lost_rc, sys.argv[7:])
 assert nxt["dispatched"] is True and [r["status"] for r in nxt["results"]] == ["answered"], nxt
 assert after == (before[0] + 1, before[1]), (before, after)
 PY
@@ -677,6 +696,11 @@ cv probe --repo "$R6H" --host claude-code --live >/dev/null 2>&1 && { ok=0; echo
 
 # 6b. Live probe, stale version refused, bridge-minted session, round trip in the same session
 cv probe --repo "$R6" --host claude-code --live >/dev/null || { ok=0; echo "  claude-code live probe failed"; }
+python3 - "$FAKE_CLAUDE_STATE" <<'PY' || ok=0
+import json, sys
+state = json.load(open(sys.argv[1]))
+assert list(state["approval_decisions"].values()) == ["deny"] and state["interrupt_calls"] >= 1, state
+PY
 FAKE_CLAUDE_VERSION="2.1.319" cv start --repo "$R6" --host claude-code >/dev/null 2>&1 && { ok=0; echo "  stale claude evidence accepted"; }
 s6="$(cv start --repo "$R6" --host claude-code)" || { ok=0; echo "  claude-code start failed: $s6"; }
 sid6="$(jget "$s6" session_id)"
@@ -690,6 +714,7 @@ tick6="$(tick --repo "$R6")"
 
 # 6c. Permission routed to the owner, kept past the tick, answered once by approve
 p_sub="$(cv submit --repo "$R6" --slice s1 --thread t1 --anchor n1 --body 'Tool use' --request-id c2)"
+p_before="$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["approval_decisions"]))' "$FAKE_CLAUDE_STATE")"
 fmode "$FAKE_CLAUDE_STATE" awaiting_approval
 p_tick="$(tick --repo "$R6")"
 fmode "$FAKE_CLAUDE_STATE" normal
@@ -698,33 +723,42 @@ sleep 0.5
 cv approve --repo "$R6" --request "$p_id" --decision decline >/dev/null; p_rc=$?
 sleep 0.3
 p_final="$(cv status --repo "$R6" --message "$(jget "$p_sub" message_id)")"
-python3 - "$p_tick" "$p_rc" "$p_final" "$FAKE_CLAUDE_STATE" <<'PY' || ok=0
+python3 - "$p_tick" "$p_rc" "$p_final" "$FAKE_CLAUDE_STATE" "$p_before" <<'PY' || ok=0
 import json, sys
 tick, rc, final = json.loads(sys.argv[1]), int(sys.argv[2]), json.loads(sys.argv[3])
-state = json.load(open(sys.argv[4]))
+state, before = json.load(open(sys.argv[4])), json.loads(sys.argv[5])
+new = [v for k, v in state["approval_decisions"].items() if k not in before]
 assert tick["reason"] == "native_approval" and tick["approval_request_id"], tick
-assert rc == 0 and state["approval_decisions"] == {tick["approval_request_id"]: "deny"}, state
+assert rc == 0 and new == ["deny"], (before, state["approval_decisions"])
 assert final["status"] == "answered" and "command deny" in final["reply"], final
 PY
 
 # 6d. Self-approval refused
 cv submit --repo "$R6" --slice s1 --thread t1 --anchor n1 --body 'Self' --request-id c3 >/dev/null
 rm -f "$FAKE_CLAUDE_STATE.self_approve.json"
+self6_calls="$(acalls "$FAKE_CLAUDE_STATE")"
 fmode "$FAKE_CLAUDE_STATE" self_approve
 self6="$(tick --repo "$R6")"
 fmode "$FAKE_CLAUDE_STATE" normal
 for _ in $(seq 1 200); do [[ -s "$FAKE_CLAUDE_STATE.self_approve.json" ]] && break; sleep 0.05; done
-python3 - "$FAKE_CLAUDE_STATE.self_approve.json" "$FAKE_CLAUDE_STATE" <<'PY' || ok=0
+python3 - "$FAKE_CLAUDE_STATE.self_approve.json" "$self6_calls" "$(acalls "$FAKE_CLAUDE_STATE")" <<'PY' || ok=0
 import json, sys
-attempt = json.load(open(sys.argv[1])); state = json.load(open(sys.argv[2]))
-assert attempt["rc"] != 0 and state["approval_response_calls"] == 1, (attempt, state)
+attempt = json.load(open(sys.argv[1]))
+assert attempt["seen"] and attempt["rc"] not in (None, 0) and "self_approval_refused" in attempt["out"], attempt
+assert sys.argv[2] == sys.argv[3], ("the agent's approval reached the host", sys.argv[2:])
 PY
 cv approve --repo "$R6" --request "$(jget "$self6" approval_request_id)" --decision decline >/dev/null || ok=0
 sleep 0.3
 
 # 6e. A foreign write to the session transcript (no native single writer) blocks dispatch with 0 calls
-printf '%s\n' '{"type":"user","uuid":"foreign-1","sessionId":"x","message":{"role":"user","content":"from another terminal"}}' \
-  >> "$(transcript "$R6" "$sid6")"
+python3 - "$(transcript "$R6" "$sid6")" "$sid6" <<'PY'
+import json, sys
+path, sid = sys.argv[1:]
+last = [json.loads(l) for l in open(path) if l.strip()][-1]
+with open(path, "a") as fh:
+    fh.write(json.dumps({"type": "user", "uuid": "foreign-1", "parentUuid": last["uuid"], "sessionId": sid,
+                         "message": {"role": "user", "content": "from another terminal"}}) + "\n")
+PY
 cv submit --repo "$R6" --slice s1 --thread t1 --anchor n1 --body 'After foreign' --request-id c4 >/dev/null
 f_before="$(ctr)"
 f_tick="$(tick --repo "$R6")"
@@ -764,6 +798,12 @@ assert t_out["dispatched"] is False and t_out["reason"] == "delivery_uncertain",
 assert sys.argv[3] == sys.argv[4], (sys.argv[3], sys.argv[4])
 PY
 
+python3 - "$TMP/claude6.json" "$TMP/claude6r.json" <<'PY' || ok=0
+import json, sys
+for path in sys.argv[1:]:
+    modes = json.load(open(path))["turn_permission_modes"]
+    assert modes and set(modes) == {"plan"}, (path, modes)
+PY
 python3 - <<'PY' || ok=0
 from canvas.adapters.claude_code import ClaudeCodeAdapter
 cmd = ClaudeCodeAdapter().command()
@@ -772,8 +812,9 @@ assert not {"--bare", "--dangerously-skip-permissions", "--allow-dangerously-ski
 for flag, value in (("--permission-prompts", "host"), ("--permission-prompt-tool", "stdio"),
                     ("--input-format", "stream-json"), ("--output-format", "stream-json")):
     assert cmd[cmd.index(flag) + 1] == value, (flag, cmd)
+assert "--replay-user-messages" in cmd, cmd
 PY
-t AC6 "$ok" "claude-code: discovery vs live probe with BDD guards; stale version refused; bridge-minted session round trip; permission kept until approve; self-approval refused; foreign transcript write blocks; transcript recovery; no bypass flags"
+t AC6 "$ok" "claude-code: discovery vs live probe with BDD guards; plan mode on GENERATE turns; stale version refused; bridge-minted session round trip; permission kept until approve; self-approval refused; foreign transcript write blocks; transcript recovery; no bypass flags"
 
 echo
 [[ "$fail" -eq 0 ]] && echo "T111 AC all PASS" || echo "T111 AC FAILED"

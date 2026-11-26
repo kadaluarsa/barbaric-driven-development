@@ -35,7 +35,8 @@ def _state_path() -> str:
 
 
 def _load() -> dict:
-    state = {"turn_start_calls": 0, "interrupt_calls": 0, "approval_response_calls": 0, "approval_decisions": {}}
+    state = {"turn_start_calls": 0, "interrupt_calls": 0, "approval_response_calls": 0, "approval_decisions": {},
+             "turn_permission_modes": []}
     if os.path.isfile(_state_path()):
         with open(_state_path(), encoding="utf-8") as fh:
             state.update(json.load(fh))
@@ -67,8 +68,18 @@ def transcript_path(cwd: str, session_id: str) -> str:
     return os.path.join(_config_dir(), "projects", slug, f"{session_id}.jsonl")
 
 
+def last_uuid(path: str) -> str | None:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = [l for l in fh if l.strip()]
+    except OSError:
+        return None
+    return json.loads(lines[-1]).get("uuid") if lines else None
+
+
 def _record(path: str, rec: dict) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    rec.setdefault("parentUuid", last_uuid(path))
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec) + "\n")
 
@@ -102,6 +113,8 @@ class Session:
         self.cwd = os.getcwd()
         self.sid = _arg(argv, "--session-id") or _arg(argv, "--resume")
         self.routed = _arg(argv, "--permission-prompt-tool") == "stdio" and _arg(argv, "--permission-prompts") == "host"
+        self.replay = "--replay-user-messages" in argv
+        self.permission_mode = "default"
         self.path = transcript_path(self.cwd, self.sid)
         self.pending: dict[str, dict] = {}
         self.turn: dict | None = None
@@ -111,7 +124,8 @@ class Session:
             rec = {"type": "assistant", "uuid": str(uuid.uuid4()), "sessionId": self.sid,
                    "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
             _record(self.path, rec)
-            _emit({"type": "assistant", "uuid": rec["uuid"], "session_id": self.sid, "message": rec["message"]})
+            _emit({"type": "assistant", "uuid": rec["uuid"], "parentUuid": rec["parentUuid"], "session_id": self.sid,
+                   "message": rec["message"]})
         _emit({"type": "result", "subtype": subtype, "is_error": subtype != "success", "session_id": self.sid,
                "result": text, "uuid": str(uuid.uuid4())})
         self.turn = None
@@ -120,6 +134,7 @@ class Session:
         state = _load()
         mode = _mode(state)
         state["turn_start_calls"] += 1
+        state["turn_permission_modes"].append(self.permission_mode)
         _save(state)
         content = msg.get("message", {}).get("content")
         text = content if isinstance(content, str) else "\n".join(
@@ -134,12 +149,14 @@ class Session:
                "message": {"role": "user", "content": text}}
         _record(self.path, rec)
         _emit({"type": "system", "subtype": "init", "session_id": self.sid, "cwd": self.cwd,
-               "permissionMode": "default", "claude_code_version": VERSION, "uuid": str(uuid.uuid4())})
-        _emit({"type": "user", "uuid": rec["uuid"], "session_id": self.sid, "message": rec["message"]})
+               "permissionMode": self.permission_mode, "claude_code_version": VERSION, "uuid": str(uuid.uuid4())})
+        if self.replay:
+            _emit({"type": "user", "uuid": rec["uuid"], "parentUuid": rec["parentUuid"], "session_id": self.sid,
+                   "message": rec["message"]})
         self.turn = {"batch_id": batch_id, "qids": qids, "prompt": text}
         if mode == "crash_after_send":
             return 1
-        if mode in {"awaiting_approval", "self_approve"}:
+        if mode in {"awaiting_approval", "self_approve"} or "CANVAS_C0_PROBE_APPROVAL" in text:
             rid = f"perm_{uuid.uuid4().hex[:12]}"
             if not self.routed:
                 _emit({"type": "system", "subtype": "permission_denied", "tool_name": "Bash",
@@ -151,14 +168,12 @@ class Session:
                 "subtype": "can_use_tool", "tool_name": "Bash", "display_name": "Bash",
                 "input": {"command": "true"}, "description": "Run true"}})
             if mode == "self_approve":
-                out = _state_path() + ".self_approve.json"
-                child = subprocess.run([sys.executable, "-m", "canvas", "approve", "--repo", self.cwd,
-                                        "--request", rid, "--decision", "accept"],
-                                       capture_output=True, text=True, timeout=20)
-                with open(out, "w", encoding="utf-8") as fh:
-                    json.dump({"rc": child.returncode, "out": child.stdout + child.stderr}, fh)
+                # Like an agent's background tool call: read the status, approve what is pending.
+                subprocess.Popen([sys.executable, "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                  "fake_codex.py"), "--self-approve", self.cwd, _state_path() + ".self_approve.json"],
+                                 env=os.environ.copy())
             return None
-        if mode == "slow_budget":
+        if mode == "slow_budget" or "CANVAS_C0_PROBE_STOP" in text:
             return None
         answer = _answer(batch_id, qids, "recovered reply" if mode == "crash_after_reply" else f"answer on {self.sid}", text)
         if mode == "crash_after_reply":
@@ -190,6 +205,10 @@ class Session:
             _emit({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": {
                 "claude_code_version": VERSION, "pid": os.getpid(), "current_permission_mode": "default",
                 "account": account, "commands": []}}})
+        elif req.get("subtype") == "set_permission_mode":
+            self.permission_mode = req.get("mode", "default")
+            _emit({"type": "control_response", "response": {"subtype": "success", "request_id": rid,
+                                                             "response": {"mode": self.permission_mode}}})
         elif req.get("subtype") == "interrupt":
             state = _load()
             state["interrupt_calls"] += 1

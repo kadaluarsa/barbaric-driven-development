@@ -17,3 +17,18 @@
 | C8 | medium | The crash tests leave two advertised guarantees unverified. Pre-enqueue recovery only checks the count of repaired rows, then discards `tick` output without proving the recovered message was delivered once. Post-ack recovery checks one returned reply and never repeats reconciliation or checks durable reply cardinality. | `tests/ac/t111_canvas_session_bridge.sh:221–239,270–283`, `docs/cascade/05b-t111-canvas-session-bridge.md:89–90,110`. |
 | C9 | medium | The oracle can pass with incorrect batching or request control. It neither controls the clock nor checks the 300 ms window or 2 s limit, verifies two distinct IDs without verifying each answer belongs to its original question, and never exercises simultaneous mixed contexts or in-flight cancellation. Its budget check records an interrupt request but does not prove a confirmed stop or absence of automatic redispatch. | `tests/ac/t111_canvas_session_bridge.sh:293–347`, `docs/cascade/05b-t111-canvas-session-bridge.md:90,99–101,111`, `docs/cascade/canvas-spec.md:293–299`. |
 | C10 | low | The oracle’s core-isolation case runs handover in the source checkout and checks installation into a target without `canvas/`. It never runs the promised core command set with `canvas/` unavailable, so regressions that make existing commands import the optional package can evade the test. | `tests/ac/t111_canvas_session_bridge.sh:375–384`, `docs/cascade/05b-t111-canvas-session-bridge.md:71,112`. |
+
+## Dispositions
+
+| C# | Disposition |
+|---|---|
+| C1 | human Choose the 0.171.0 candidate or retain 0.45.0 and establish equivalent legacy capabilities. See Host decision required in the stage spec. |
+| C2 | fixed in the conditional adapter contract and native-history oracle requirements. Fixture implementation awaits the host decision. |
+| C3 | fixed in the bridge, probe, and oracle requirements for distinct native approvals and human BDD signatures. Fixture implementation awaits the host decision. |
+| C4 | fixed in the exclusive ownership contract and positive and negative connect requirements. Fixture implementation awaits the host decision. |
+| C5 | fixed in the phase-specific permissions and negative live probe requirements. |
+| C6 | fixed in the live evidence binding and test-only adapter injection contract. |
+| C7 | fixed in the pre-existing blocker and native call-count oracle requirements. Fixture implementation awaits the host decision. |
+| C8 | fixed in the exactly-one delivery and durable reply oracle requirements. Fixture implementation awaits the host decision. |
+| C9 | fixed in the controlled-clock, reply identity, stop confirmation, mixed context, and cancellation oracle requirements. Fixture implementation awaits the host decision. |
+| C10 | fixed in the installed fixture oracle requirement. The draft oracle remains pending as a set. |

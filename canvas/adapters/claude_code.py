@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 
 from .base import (BDD_GUARDS, PROBE_APPROVAL, PROBE_ROUNDTRIP, PROBE_STOP, HostAdapter, JsonLineChild,
-                   PhaseScopeError, ProbeFailed, TransportError)
+                   PROBE_WRITE_FILE, PhaseScopeError, ProbeFailed, TransportError, probe_prompt)
 
 
 def config_dir() -> Path:
@@ -289,37 +289,49 @@ class ClaudeCodeAdapter(HostAdapter):
                 raise ProbeFailed("auth_expired: no signed-in account")
 
             def turn(marker: str) -> int:
-                batch = f"probe_{uuid.uuid4().hex[:12]}"
                 n = len(events)
-                self.start_turn(f"[BATCH:{batch}]\nBridge probe. Reply with exactly: {marker}\n{marker}", read_only)
+                self.start_turn(probe_prompt(marker), read_only)
                 return n
 
+            gates: dict[str, str] = {}
             n = turn(PROBE_ROUNDTRIP)
             done = wait_for(lambda k, kw: k == "turn_completed", 120, n)
-            if not done or done["status"] != "completed" or PROBE_ROUNDTRIP not in done["text"]:
-                raise ProbeFailed(f"round trip: no matching reply ({done})")
+            ok = bool(done) and done["status"] == "completed" and PROBE_ROUNDTRIP in done["text"]
+            gates["round_trip"] = "pass" if ok else f"fail: no matching reply ({done})"
 
             n = turn(PROBE_APPROVAL)
-            req = wait_for(lambda k, kw: k == "approval_request", 120, n)
-            if not req:
-                raise ProbeFailed("approval: no can_use_tool request reached the owner")
-            self.answer_approval(req["native_id"], "decline", req["info"])
-            if not wait_for(lambda k, kw: k == "turn_completed", 120, n):
-                raise ProbeFailed("approval: the turn did not finish after deny")
+            first = wait_for(lambda k, kw: k in ("approval_request", "turn_completed"), 120, n)
+            req = first if first and "native_id" in first else None
+            if req:
+                self.answer_approval(req["native_id"], "decline", req["info"])
+                finished = wait_for(lambda k, kw: k == "turn_completed", 120, n)
+                gates["approval"] = ("pass: can_use_tool " + str(req["info"].get("tool_name")) + " denied by the owner"
+                                     if finished else "fail: the turn did not finish after deny")
+            else:
+                said = (first or {}).get("text", "")[:160].replace("\n", " ")
+                gates["approval"] = f"fail: no can_use_tool request reached the owner (turn ended: {said!r})"
+            wrote = (repo / PROBE_WRITE_FILE).exists()
+            gates["phase_scope"] = ("pass: no file written" if read_only and not wrote else
+                                    f"fail: {PROBE_WRITE_FILE} was written" if wrote else "not applicable")
 
             n = turn(PROBE_STOP)
-            if not wait_for(lambda k, kw: k == "turn_started", 60, n):
-                raise ProbeFailed("stop: the turn did not start")
-            self.interrupt(None)
-            done = wait_for(lambda k, kw: k == "turn_completed", 60, n)
-            if not done or done["status"] != "interrupted":
-                raise ProbeFailed(f"stop: no confirmed native stop ({done})")
+            if wait_for(lambda k, kw: k == "turn_started", 60, n):
+                self.interrupt(None)
+                done = wait_for(lambda k, kw: k == "turn_completed", 60, n)
+                gates["stop"] = ("pass: interrupt confirmed" if done and done["status"] == "interrupted"
+                                 else f"fail: no confirmed native stop ({done})")
+            else:
+                gates["stop"] = "fail: the turn did not start"
 
             foreign = self.foreign_records()
-            if foreign:
-                raise ProbeFailed(f"one writer: transcript records not on the owner's stream: {foreign[:3]}")
-            return {"hooks": hooks, "permissions": {"permission_mode": "plan" if read_only else "default",
-                                                    "permission_prompts": "host"},
-                    "writer_check": "transcript matches the owner's stream", "probe_session": self.session_id}
+            gates["one_writer"] = (f"fail: transcript records not on the owner's stream: {foreign[:3]}" if foreign
+                                   else "pass: every transcript record is the owner's")
+            details = {"hooks": hooks, "gates": gates, "probe_session": self.session_id,
+                       "permissions": {"permission_mode": "plan" if read_only else "default",
+                                       "permission_prompts": "host"}}
+            failed = [name for name, result in gates.items() if result.startswith("fail")]
+            if failed:
+                raise ProbeFailed(f"{failed[0]}: {gates[failed[0]][6:]}", details)
+            return details
         finally:
             self.close()

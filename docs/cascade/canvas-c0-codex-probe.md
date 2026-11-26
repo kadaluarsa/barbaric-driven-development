@@ -1,10 +1,11 @@
-# Canvas C0 — Codex CLI 0.171.0 live transport probe
+# Canvas C0 — live transport probes: Codex CLI 0.171.0 and Claude Code 2.1.318
 
 Slice: `t111-canvas-session-bridge`, EXECUTE 05b, 2026-11-26. Builder: claude-code/claude-opus-5-5.
 This record answers the plan's first EXECUTE step: "Probe the transport gates first ... If either is unsupported,
 record the evidence and stop the build before adding the queue."
 
-Result: **the build stopped before the queue.** No file under `canvas/` exists. Connected mode stays unavailable.
+Round-1 result: **the build stopped before the queue.** At that time no file under `canvas/` existed. The EXECUTE
+result of round 2 is in the last section, "EXECUTE round 2 — `canvas probe --live`".
 
 ## Host
 
@@ -104,7 +105,77 @@ disposable repository with one project `PreToolUse` hook on `Bash`. Six small tu
 Like Codex, a pending request lives only in the process that holds it. Unlike Codex, nothing stops a second process
 from driving the same session. A bridge can only detect that from the transcript.
 
+## EXECUTE round 2 — `canvas probe --live` (2026-11-27)
+
+Builder: claude-code/claude-opus-5-5. The probe is the built `python3 -m canvas probe --host <host> --live`.
+Test repository: a disposable Git repository in the session scratchpad, `CURRENT_HOP: GENERATE`, with the six BDD
+guards declared in `.claude/settings.json` as stub scripts (they read stdin and exit 0). The hooks gate therefore
+proves that the host declares and runs the guards, not what the guards decide.
+
+Result: **both hosts stay `unavailable` for connected mode on this machine.** The fixture oracle passes (AC1–AC6).
+
+### Codex CLI 0.171.0
+
+| Gate | Result |
+|---|---|
+| Capability discovery | pass: `capabilities_ok: true`, `live_verified: false` |
+| BDD guards (`hooks/list`, no model call) | **fail**: `BDD guards not loaded by the host: hop_guard, bash_guard, sign_ok, stop_guard, preserve, seam` |
+| Round trip, approval, stop, one writer, phase scope | not run: the probe stops at the hooks gate (spec). Round-1 manual evidence above (Gates 1–2) still applies. |
+
+Cause: unchanged from Gate 3: the `bdd` plugin is not installed in Codex. Installing it is out of scope for this
+slice (a change to the user's host configuration).
+
+### Claude Code 2.1.318
+
+Probe session `55cf1496-b1f0-4467-a760-93c48ed9cf57`, three model turns in `plan` permission mode.
+
+| Gate | Result |
+|---|---|
+| Capability discovery | pass |
+| BDD guards (settings declare all six; `SessionStart` `hook_response` observed) | pass |
+| Auth (`initialize` `account`) | pass |
+| 1. Round trip in the same session | pass |
+| 2. Native approval routed to the owner | **fail**: no `can_use_tool` request. The model refused the write itself: "Plan mode is on, and it blocks any command that changes files". |
+| 6. Phase scope: write refused in a `GENERATE` turn | pass: `canvas-c0-probe-write.txt` not created. The refusal came from the model under `plan` mode, not from a host permission check. |
+| 3. Native stop with confirmation | pass: `interrupt` answered, result `error_during_execution` |
+| 5. One writer (transcript ownership rule) | **fail** (false positive, see below) |
+
+Supporting measurements with the same flags (raw stream capture, scratchpad `cc_plan_diag*.py`):
+
+| Mode | Turn asks for | Observed |
+|---|---|---|
+| `plan` | `touch canvas-c0-probe-write.txt` | no tool call; the model replied `DECLINED`; no file |
+| `plan` | `python3 -c "print(6*7)"` | Bash ran with **no** `can_use_tool` request; output `42` |
+| `plan` | `curl -sS -o /dev/null -w %{http_code} https://example.com` | Bash ran with **no** `can_use_tool` request; output `200` |
+| `default` | `touch canvas-c0-probe-write.txt` | `can_use_tool` (Bash) reached the owner; `deny` honoured; `permission_denials` lists it; no file |
+
+No user or project `permissions.allow` rule covers these commands. So in `plan` mode the host runs commands that it
+treats as not changing files without asking the owner, and it leaves write refusal to the model. Approval routing
+works in `default` mode.
+
+One-writer false positive: the real transcript holds records that the fixture does not model.
+
+- Two `attachment` records from `SessionStart` hooks come before the owner's first prompt, with `parentUuid: null`.
+  Their chain reaches no owner record, so the signed rule calls them foreign.
+- After a native stop, the host writes a user text record `[Request interrupted by user]` that the owner did not
+  send. Under the signed rule it is a user prompt record that is not the owner's, so the next dispatch would stop
+  with `foreign_driver`.
+- The transcript also holds records without `uuid` (`session-owner`, `queue-operation`, `api-request*`,
+  `last-prompt`, `atis-latch`, `cost-state`). The rule ignores them.
+
+The build keeps the ownership rule as signed. Proposed changes for a later GENERATE (for the human to decide):
+
+1. Claude Code approval gate: either accept `plan` mode as a model-level limit and run the approval gate in a
+   `default`-mode probe turn that the owner always denies, or keep Claude Code `unavailable` for `GENERATE` / `NONE`.
+2. Claude Code phase scope: `plan` mode does not make the host ask before a command that it treats as not changing
+   files (`curl` ran). If that is not acceptable, add a `PreToolUse` guard rule for canvas sessions or keep the
+   host unavailable.
+3. Ownership rule: a record with no `parentUuid` that comes before the owner's first prompt in a session the bridge
+   minted is the host's; a `[Request interrupted by user]` record directly after an owner interrupt is the owner's.
+   Add both shapes to `fake_claude.py`.
+
 ## Reproduce
 
 The probe scripts were kept in the session scratchpad (`rpc.py`, `wsrpc.py`, `exclusive.py`, `gates.py`,
-`sock2.py`). They use only the Python standard library and the executable above.
+`sock2.py`). They use only the Python standard library and the executable above. The EXECUTE probe is
+`python3 -m canvas probe --repo <disposable repo> --host codex|claude-code --live`.

@@ -86,6 +86,7 @@ def cmd_probe(args, repo: Path) -> dict:
             probe_file(repo, args.host).unlink()
         except FileNotFoundError:
             pass
+        result.details = getattr(exc, "details", {}) or {}
         raise CliError(f"live probe failed: {exc}", **result.as_dict()) from None
     result.live_verified = result.hooks_verified = result.auth_ok = True
     result.details = details

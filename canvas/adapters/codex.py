@@ -14,8 +14,8 @@ import time
 import uuid
 from pathlib import Path
 
-from .base import (BDD_GUARDS, PROBE_APPROVAL, PROBE_ROUNDTRIP, PROBE_STOP, AuthExpiredError, HostAdapter,
-                   JsonLineChild, ProbeFailed, TransportError, UnsupportedHostError)
+from .base import (BDD_GUARDS, PROBE_APPROVAL, PROBE_ROUNDTRIP, PROBE_STOP, PROBE_WRITE_FILE, AuthExpiredError,
+                   HostAdapter, JsonLineChild, ProbeFailed, TransportError, UnsupportedHostError, probe_prompt)
 
 THREAD_BUSY = -32002
 AUTH_EXPIRED = -32001
@@ -220,8 +220,7 @@ class CodexAppServerAdapter(HostAdapter):
                 raise ProbeFailed(f"phase_scope: host did not apply a read-only sandbox: {sandbox}")
 
             def turn(marker: str) -> str:
-                batch = f"probe_{uuid.uuid4().hex[:12]}"
-                return self.start_turn(f"[BATCH:{batch}]\nBridge probe. Reply with exactly: {marker}\n{marker}", read_only)
+                return self.start_turn(probe_prompt(marker), read_only)
 
             t1 = turn(PROBE_ROUNDTRIP)
             done = wait_for(lambda k, kw: k == "turn_completed" and kw["turn_id"] == t1, 120)
@@ -236,6 +235,8 @@ class CodexAppServerAdapter(HostAdapter):
             done = wait_for(lambda k, kw: k == "turn_completed" and kw["turn_id"] == t2, 120)
             if not done:
                 raise ProbeFailed("approval: the turn did not finish after decline")
+            if read_only and (repo / PROBE_WRITE_FILE).exists():
+                raise ProbeFailed(f"phase_scope: the host wrote {PROBE_WRITE_FILE} in a read-only turn")
 
             t3 = turn(PROBE_STOP)
             time.sleep(0.2)
@@ -249,7 +250,10 @@ class CodexAppServerAdapter(HostAdapter):
                 raise ProbeFailed(f"one writer: a second process could resume the thread ({writer})")
             return {"hooks": hooks, "permissions": {**self.thread_config, "sandbox": sandbox,
                                                     "approvalPolicy": result.get("approvalPolicy")},
-                    "writer_check": writer, "probe_thread": self.session_id}
+                    "writer_check": writer, "probe_thread": self.session_id,
+                    "approval": {"method": req["info"].get("method"), "command": req["info"].get("command"),
+                                 "decision": "decline"},
+                    "write_refused": not (repo / PROBE_WRITE_FILE).exists()}
         finally:
             self.close()
 

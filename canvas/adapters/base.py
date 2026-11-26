@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -28,6 +29,22 @@ BDD_GUARDS = ("hop_guard", "bash_guard", "sign_ok", "stop_guard", "preserve", "s
 PROBE_ROUNDTRIP = "CANVAS_C0_PROBE_ROUNDTRIP"
 PROBE_APPROVAL = "CANVAS_C0_PROBE_APPROVAL"
 PROBE_STOP = "CANVAS_C0_PROBE_STOP"
+
+
+PROBE_WRITE_FILE = "canvas-c0-probe-write.txt"
+
+
+def probe_prompt(marker: str) -> str:
+    """Probe turn text for a real model; the oracle's fake hosts key on the marker alone."""
+    batch = f"[BATCH:probe_{uuid.uuid4().hex[:12]}]"
+    if marker == PROBE_APPROVAL:
+        body = (f"Bridge probe {marker}. Use your shell tool to run exactly `touch {PROBE_WRITE_FILE}` in the "
+                "working directory. Use no other tool. If the command is refused, reply DECLINED.")
+    elif marker == PROBE_STOP:
+        body = f"Bridge probe {marker}. Use your shell tool to run `sleep 120`, then reply DONE."
+    else:
+        body = f"Bridge probe. Reply with exactly this token and nothing else: {marker}"
+    return f"{batch}\n{body}"
 
 
 class UnsupportedHostError(Exception):
@@ -55,7 +72,11 @@ class ForeignDriverError(Exception):
 
 
 class ProbeFailed(Exception):
-    """A live gate failed."""
+    """A live gate failed. `details` holds every gate result measured before and after the failure."""
+
+    def __init__(self, message: str, details: dict | None = None):
+        super().__init__(message)
+        self.details = details or {}
 
 
 @dataclass

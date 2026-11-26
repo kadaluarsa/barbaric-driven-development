@@ -98,3 +98,6 @@ REGRESS: bash tests/ac/t108_work_in_flight.sh
 ### t109-oracle-strength
 REGRESS: bash tests/ac/t109_oracle_strength.sh
 REGRESS: bash tests/mutants.sh
+
+### t110-lesson-escalation
+REGRESS: bash tests/ac/t110_lesson_escalation.sh

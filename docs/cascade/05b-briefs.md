@@ -112,3 +112,8 @@
   Code too. Add a `ClaudeCodeAdapter` probed on the same gates (one writer, approval kept until a human answers,
   safe stop, hooks, restart recovery). Each host gets connected mode only with its own live evidence; a host whose
   gate fails stays visibly unavailable.
+  Decisions (human, 2026-11-27, GENERATE round 2, critique C1, C2, C5): (1) for Claude Code, detection of a foreign
+  transcript write (`foreign_driver`, dispatch stops) passes the "one writer" gate; (2) the slice is done when the
+  fixture oracle passes and the probe record shows each live gate result, even if no host reaches connected mode;
+  (3) the self-approval check by process ancestry is accepted for C0 with its same-uid detach limit; a stronger human
+  confirmation belongs to the C1 browser UI.

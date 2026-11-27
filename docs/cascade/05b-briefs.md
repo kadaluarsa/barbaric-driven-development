@@ -151,3 +151,4 @@
   against the current `canvas/` (the next EXECUTE mutates only lines it changes); draft the equivalent row for the
   human. Keep the built `canvas/` code (d3e40e8) as the starting point; product code changes only for a bug a new
   test finds.
+  ACCEPT (human, 2026-11-27, GENERATE 4): spec (changes 10-11), plan, critique dispositions C1-C10, 83-mutant kill check (80/83 + 3 signed equivalents), and oracle (938e807) approved.

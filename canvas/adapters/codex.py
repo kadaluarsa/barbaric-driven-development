@@ -222,38 +222,40 @@ class CodexAppServerAdapter(HostAdapter):
             def turn(marker: str) -> str:
                 return self.start_turn(probe_prompt(marker), read_only)
 
+            gates: dict[str, str] = {}
             t1 = turn(PROBE_ROUNDTRIP)
             done = wait_for(lambda k, kw: k == "turn_completed" and kw["turn_id"] == t1, 120)
-            if not done or done["status"] != "completed" or PROBE_ROUNDTRIP not in (done["text"] or ""):
-                raise ProbeFailed(f"round trip: no matching reply ({done})")
+            ok = bool(done) and done["status"] == "completed" and PROBE_ROUNDTRIP in (done["text"] or "")
+            gates["round_trip"] = "pass" if ok else f"fail: no matching reply ({done})"
 
             t2 = turn(PROBE_APPROVAL)
             req = wait_for(lambda k, kw: k == "approval_request" and kw["turn_id"] == t2, 120)
-            if not req:
-                raise ProbeFailed("approval: no native approval request reached the owner")
-            self.answer_approval(req["native_id"], "decline", req["info"])
-            done = wait_for(lambda k, kw: k == "turn_completed" and kw["turn_id"] == t2, 120)
-            if not done:
-                raise ProbeFailed("approval: the turn did not finish after decline")
-            if read_only and (repo / PROBE_WRITE_FILE).exists():
-                raise ProbeFailed(f"phase_scope: the host wrote {PROBE_WRITE_FILE} in a read-only turn")
+            if req:
+                self.answer_approval(req["native_id"], "decline", req["info"])
+                finished = wait_for(lambda k, kw: k == "turn_completed" and kw["turn_id"] == t2, 120)
+                gates["approval"] = "pass: declined by the owner" if finished else "fail: no turn end after decline"
+            else:
+                gates["approval"] = "fail: no native approval request reached the owner"
+            wrote = (repo / PROBE_WRITE_FILE).exists()
+            gates["phase_scope"] = ("fail: " + PROBE_WRITE_FILE + " was written" if wrote else
+                                    "pass: no file written" if read_only else "not applicable")
 
             t3 = turn(PROBE_STOP)
             time.sleep(0.2)
             self.interrupt(t3)
-            done = wait_for(lambda k, kw: k == "turn_completed" and kw["turn_id"] == t3, 60)
-            if not done or done["status"] != "interrupted":
-                raise ProbeFailed(f"stop: no confirmed native stop ({done})")
+            done = wait_for(lambda k, kw: k == "turn_completed" and kw["turn_id"] == t3, 10)
+            gates["stop"] = ("pass: interrupt confirmed" if done and done["status"] == "interrupted"
+                             else f"fail: no confirmed native stop in 10 s ({done})")
 
             writer = self._second_writer(repo)
-            if "active writer" not in writer:
-                raise ProbeFailed(f"one writer: a second process could resume the thread ({writer})")
-            return {"hooks": hooks, "permissions": {**self.thread_config, "sandbox": sandbox,
-                                                    "approvalPolicy": result.get("approvalPolicy")},
-                    "writer_check": writer, "probe_thread": self.session_id,
-                    "approval": {"method": req["info"].get("method"), "command": req["info"].get("command"),
-                                 "decision": "decline"},
-                    "write_refused": not (repo / PROBE_WRITE_FILE).exists()}
+            gates["one_writer"] = ("pass: " + writer) if "active writer" in writer else f"fail: {writer}"
+            details = {"hooks": hooks, "gates": gates, "probe_thread": self.session_id,
+                       "permissions": {**self.thread_config, "sandbox": sandbox,
+                                       "approvalPolicy": result.get("approvalPolicy")}}
+            failed = [name for name, res in gates.items() if res.startswith("fail")]
+            if failed:
+                raise ProbeFailed(f"{failed[0]}: {gates[failed[0]][6:]}", details)
+            return details
         finally:
             self.close()
 

@@ -268,12 +268,12 @@ class SessionBridge:
             return "waiting_blocked", "foreign_driver"
         if not self.adapter.account_ok():
             return "waiting_blocked", "auth_expired"
+        if any(a["host_pid"] == self.adapter.pid for a in q.pending_approvals()):
+            return "waiting_blocked", "native_approval"
         if self.active is not None or self.adapter.thread_busy():
             return "busy", "busy"
         if q.flag("budget_exhausted"):
             return "waiting_blocked", "budget_exhausted"
-        if any(a["host_pid"] == self.adapter.pid for a in q.pending_approvals()):
-            return "waiting_blocked", "native_approval"
         return None
 
     def tick(self, now: float, budget_s: float | None) -> dict:
@@ -286,7 +286,11 @@ class SessionBridge:
             except AuthExpiredError:
                 blocked = ("waiting_blocked", "auth_expired")
             if blocked:
-                return self._base(state=blocked[0], reason=blocked[1])
+                extra = {}
+                if blocked[1] == "native_approval":
+                    pending = [a for a in q.pending_approvals() if a["host_pid"] == self.adapter.pid]
+                    extra = {"approval_request_id": pending[0]["request_id"], "turn_id": pending[0]["turn_id"]}
+                return self._base(state=blocked[0], reason=blocked[1], **extra)
             status, items, stale = q.dequeue_compatible_batch(context(self.repo), now)
             if status == "empty":
                 return self._base(reason="needs_rebase" if stale else "empty_queue", needs_rebase=stale)
@@ -346,13 +350,13 @@ class SessionBridge:
 
     def _budget_stop(self, active: ActiveTurn, out: dict) -> dict:
         active.budget = True
-        self.queue.set_flag("budget_exhausted", active.batch_id)
         try:
             self.adapter.interrupt(active.turn_id)
         except TransportError as exc:
             return {**out, "state": "running", "reason": "stop_unconfirmed", "error": str(exc), "turn_id": active.turn_id}
         if not active.done.wait(STOP_CONFIRM_S):
             return {**out, "state": "running", "reason": "stop_unconfirmed", "turn_id": active.turn_id}
+        self.queue.set_flag("budget_exhausted", active.batch_id)
         return {**self._result(active, out), "state": "waiting_blocked", "reason": "budget_exhausted"}
 
     def _result(self, active: ActiveTurn, out: dict) -> dict:
@@ -400,6 +404,11 @@ class SessionBridge:
         with self.dispatch_lock:
             q = self.queue
             out = {"reconciled_unenqueued": q.reconcile_unenqueued(), "reconciled": [], "approvals": []}
+            with self.state_lock:
+                stuck = self.active if self.active and self.active.budget and not self.active.done.is_set() else None
+            if stuck:  # an unconfirmed stop: closing the host child ends the turn; recover() reports it interrupted
+                self.adapter.close()
+                stuck.done.wait(10)
             open_batches = [b for b in q.open_batches() if not (self.active and b["batch_id"] == self.active.batch_id)]
             if not self.adapter.alive():
                 self.restart_host(log)

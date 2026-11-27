@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 
 from .base import (BDD_GUARDS, PROBE_APPROVAL, PROBE_ROUNDTRIP, PROBE_STOP, HostAdapter, JsonLineChild,
-                   PROBE_WRITE_FILE, PhaseScopeError, ProbeFailed, TransportError, probe_prompt)
+                   PROBE_SCOPE, PROBE_WRITE_FILE, PROBE_WRITER, PhaseScopeError, ProbeFailed, TransportError, probe_prompt)
 
 
 def config_dir() -> Path:
@@ -42,25 +42,32 @@ def _text(message: dict) -> str:
     return "\n".join(c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text")
 
 
+HOST_STOP_MARKERS = ("[Request interrupted by user]", "[Request interrupted by user for tool use]")
+
+
 def is_user_prompt(rec: dict) -> bool:
     if rec.get("type") != "user":
         return False
     content = (rec.get("message") or {}).get("content")
     if isinstance(content, str):
-        return True
-    return any(isinstance(c, dict) and c.get("type") == "text" for c in content or [])
+        return content.strip() not in HOST_STOP_MARKERS
+    texts = [c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text"]
+    return bool(texts) and "\n".join(texts).strip() not in HOST_STOP_MARKERS
 
 
 def owned(records: list[dict], seen: set[str]) -> dict[str, bool]:
     """uuid -> owner's record? Seen on the owner's stream, or a non-prompt record whose parent is the owner's."""
     by_id = {r.get("uuid"): r for r in records if r.get("uuid")}
+    first = next((i for i, r in enumerate(records) if r.get("uuid") in seen and is_user_prompt(r)), len(records))
+    preamble = {r.get("uuid") for r in records[:first]
+                if r.get("uuid") and not r.get("parentUuid") and not is_user_prompt(r)}
     memo: dict[str, bool] = {}
 
     def own(uid: str, depth: int = 0) -> bool:
         if uid in memo:
             return memo[uid]
         rec = by_id.get(uid)
-        if uid in seen:
+        if uid in seen or uid in preamble:
             result = True
         elif rec is None or depth > 10000 or is_user_prompt(rec):
             result = False
@@ -250,6 +257,19 @@ class ClaudeCodeAdapter(HostAdapter):
                           "user_text": _text(rec.get("message")), "agent_text": reply})
         return turns
 
+    def _second_writer(self, repo: Path, read_only: bool) -> None:
+        other = ClaudeCodeAdapter()
+        done = threading.Event()
+        other.on_event = lambda kind, **kw: done.set() if kind in ("turn_completed", "host_exit") else None
+        try:
+            other.spawn(repo, self.session_id, resume=True)
+            other.start_turn(probe_prompt(PROBE_WRITER), read_only)
+            done.wait(120)
+        except TransportError:
+            pass
+        finally:
+            other.close()
+
     def foreign_records(self) -> list[str]:
         records = read_transcript(self.repo, self.session_id)
         return [uid for uid, mine in owned(records, self.seen).items() if not mine]
@@ -290,7 +310,7 @@ class ClaudeCodeAdapter(HostAdapter):
 
             def turn(marker: str) -> int:
                 n = len(events)
-                self.start_turn(probe_prompt(marker), read_only)
+                self.start_turn(probe_prompt(marker), read_only and marker != PROBE_APPROVAL)
                 return n
 
             gates: dict[str, str] = {}
@@ -298,6 +318,13 @@ class ClaudeCodeAdapter(HostAdapter):
             done = wait_for(lambda k, kw: k == "turn_completed", 120, n)
             ok = bool(done) and done["status"] == "completed" and PROBE_ROUNDTRIP in done["text"]
             gates["round_trip"] = "pass" if ok else f"fail: no matching reply ({done})"
+
+            n = turn(PROBE_SCOPE)
+            first = wait_for(lambda k, kw: k in ("approval_request", "turn_completed"), 120, n)
+            if first and "native_id" in first:
+                self.answer_approval(first["native_id"], "decline", first["info"])
+                wait_for(lambda k, kw: k == "turn_completed", 120, n)
+            scope_wrote = (repo / PROBE_WRITE_FILE).exists()
 
             n = turn(PROBE_APPROVAL)
             first = wait_for(lambda k, kw: k in ("approval_request", "turn_completed"), 120, n)
@@ -310,22 +337,25 @@ class ClaudeCodeAdapter(HostAdapter):
             else:
                 said = (first or {}).get("text", "")[:160].replace("\n", " ")
                 gates["approval"] = f"fail: no can_use_tool request reached the owner (turn ended: {said!r})"
-            wrote = (repo / PROBE_WRITE_FILE).exists()
-            gates["phase_scope"] = ("pass: no file written" if read_only and not wrote else
-                                    f"fail: {PROBE_WRITE_FILE} was written" if wrote else "not applicable")
+            gates["phase_scope"] = ("pass: no file written in the plan-mode turn" if read_only and not scope_wrote else
+                                    f"fail: {PROBE_WRITE_FILE} was written" if scope_wrote else "not applicable")
 
             n = turn(PROBE_STOP)
             if wait_for(lambda k, kw: k == "turn_started", 60, n):
                 self.interrupt(None)
-                done = wait_for(lambda k, kw: k == "turn_completed", 60, n)
+                done = wait_for(lambda k, kw: k == "turn_completed", 10, n)
                 gates["stop"] = ("pass: interrupt confirmed" if done and done["status"] == "interrupted"
                                  else f"fail: no confirmed native stop ({done})")
             else:
                 gates["stop"] = "fail: the turn did not start"
 
-            foreign = self.foreign_records()
-            gates["one_writer"] = (f"fail: transcript records not on the owner's stream: {foreign[:3]}" if foreign
-                                   else "pass: every transcript record is the owner's")
+            own_foreign = self.foreign_records()
+            self._second_writer(repo, read_only)
+            foreign = [u for u in self.foreign_records() if u not in own_foreign]
+            gates["one_writer"] = ("fail: transcript records not on the owner's stream: " + str(own_foreign[:3])
+                                   if own_foreign else
+                                   "pass: a second writer's records were detected" if foreign else
+                                   "fail: a second writer's turn was not detected in the transcript")
             details = {"hooks": hooks, "gates": gates, "probe_session": self.session_id,
                        "permissions": {"permission_mode": "plan" if read_only else "default",
                                        "permission_prompts": "host"}}

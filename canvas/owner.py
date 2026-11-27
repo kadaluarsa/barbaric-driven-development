@@ -255,6 +255,9 @@ class BridgeOwner:
         if op == "resume":
             for name in ("paused", "budget_exhausted", "foreign_driver"):
                 self.queue.set_flag(name, None)
+            for uid in bridge.adapter.foreign_records():  # the human reviewed them: adopt
+                bridge.adapter.seen.add(uid)
+                self.queue.add_seen(uid)
             return {"status": "resumed"}
         if op == "stop":
             return {"status": "stopped", "owner_pid": os.getpid(), "stopping": True}

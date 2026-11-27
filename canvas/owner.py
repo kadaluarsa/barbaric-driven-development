@@ -86,8 +86,13 @@ def launch(repo: Path, host: str, mode: str, session: str | None, timeout: float
             "--ready-fd", str(write_fd)]
     if session:
         argv += ["--session", session]
+    # The owner runs with the target repository as cwd; give it this package's location so `-m canvas.owner`
+    # resolves for any target repository, not only the one that holds canvas/.
+    env = dict(os.environ)
+    package_root = str(Path(__file__).resolve().parent.parent)
+    env["PYTHONPATH"] = package_root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     try:
-        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=str(repo),
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=str(repo), env=env,
                                 start_new_session=True, pass_fds=(write_fd,), close_fds=True)
     finally:
         os.close(write_fd)

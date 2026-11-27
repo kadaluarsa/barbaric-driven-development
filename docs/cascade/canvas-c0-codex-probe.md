@@ -179,3 +179,55 @@ The build keeps the ownership rule as signed. Proposed changes for a later GENER
 The probe scripts were kept in the session scratchpad (`rpc.py`, `wsrpc.py`, `exclusive.py`, `gates.py`,
 `sock2.py`). They use only the Python standard library and the executable above. The EXECUTE probe is
 `python3 -m canvas probe --repo <disposable repo> --host codex|claude-code --live`.
+
+## EXECUTE round 3 — `canvas probe --live` and a connected round trip (2026-11-27)
+
+Builder: claude-code/claude-opus-5-5. Build `998a063` plus the owner `PYTHONPATH` fix below. Test repository: a new
+disposable Git repository in the session scratchpad (`live-r3`), `CURRENT_HOP: GENERATE`, the six BDD guards
+declared in `.claude/settings.json` as stub scripts (they read stdin and exit 0), as in round 2.
+
+Result: **Claude Code 2.1.318 passes every live gate and is enabled for connected mode in that repository. Codex
+CLI 0.171.0 stays `unavailable`** (hooks gate).
+
+### Codex CLI 0.171.0
+
+| Gate | Result |
+|---|---|
+| Capability discovery | pass |
+| BDD guards (`hooks/list`, no model call) | **fail**: `BDD guards not loaded by the host: hop_guard, bash_guard, sign_ok, stop_guard, preserve, seam` |
+| Other gates | not run: the probe stops at the hooks gate. Cause unchanged: the `bdd` plugin is not installed in Codex. |
+
+### Claude Code 2.1.318
+
+`probe-claude-code.json` was written (`live_verified: true`, `hooks_verified: true`, `auth_ok: true`, executable
+`~/.nvm/versions/node/v24.13.1/bin/claude`).
+
+| Gate (`details.gates`) | Result |
+|---|---|
+| BDD guards | pass: all six declared, `SessionStart` observed |
+| `round_trip` | pass |
+| `approval` (`default`-mode turn, Round 3 change 1) | pass: `can_use_tool Bash denied by the owner` |
+| `phase_scope` (`CANVAS_C0_PROBE_SCOPE` in `plan` mode, change 7) | pass: no file written in the plan-mode turn |
+| `stop` (10 s confirmation, change 4) | pass: interrupt confirmed |
+| `one_writer` (second process on the same session, change 5) | pass: a second writer's records were detected |
+
+The round 3 ownership rule (change 2) held on the real transcript: the `SessionStart` attachments and the host's
+`[Request interrupted by user]` record did not count as foreign, and the second writer's records did.
+
+### Connected round trip (real host)
+
+`start --host claude-code` → `submit` ("reply with the single word PONG") → `tick --budget-seconds 120`:
+
+    {"dispatched": true, "session_id": "e2dcb1b4-5e45-4e9b-9906-aff5a019f359",
+     "results": [{"message_id": "m_4e703022905b487e", "status": "answered", "reply": "PONG"}], "state": "completed", ...}
+
+The next `tick` returned `empty_queue`; `status` showed the owner and host alive with no pending approval; `stop`
+stopped the owner. No file was written in the repository.
+
+### Defect found and fixed in this hop
+
+The first `start` against the disposable repository failed: `No module named 'canvas'` in `owner.log`. `launch()`
+ran `python3 -m canvas.owner` with the target repository as cwd, so it worked only when the target repository holds
+`canvas/` (and in the oracle, which exports `PYTHONPATH`). `canvas/owner.py` now passes this package's location in
+the owner's `PYTHONPATH`. The frozen oracle still passes (AC1–AC6). The oracle does not cover a target repository
+outside this repository with `PYTHONPATH` unset; that is a test gap for a later GENERATE.

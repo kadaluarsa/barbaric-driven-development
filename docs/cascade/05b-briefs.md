@@ -132,3 +132,9 @@
   simulated `SO_PEERCRED` peer check); decide the Claude Code approval gate under `plan` mode and the ownership-rule
   shapes; carry the equivalent rows for the human to sign; re-pin. Keep the built `canvas/` code as the starting
   point for the next EXECUTE.
+  ACCEPT (human, 2026-11-27, GENERATE 3): spec, plan and oracle (4575856) approved with the recommended answers:
+  (1) the Claude Code probe's approval turn runs in `default` mode and the owner always denies it; (2) Claude Code
+  `plan` mode is accepted for `GENERATE`/`NONE` in C0 as the host's native rule, with the BDD hooks in the managed
+  session under it (critique C2); (3) root non-prompt records before the owner's first prompt and the
+  `[Request interrupted by user]` record are the host's; (5) C0 may close with fixture proof plus the live probe record
+  when no host passes every gate (critique C1). The 5 equivalent-mutant rows were signed during GENERATE 3.

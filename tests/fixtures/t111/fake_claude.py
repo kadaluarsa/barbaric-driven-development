@@ -16,7 +16,8 @@ It speaks the stream-json control protocol observed live
 The fault mode is read on every message: the state file's "mode" key wins, then
 FAKE_CLAUDE_MODE.
 Round 3 adds what the live probe of EXECUTE round 2 measured (canvas-c0-codex-probe.md, "EXECUTE round 2"):
-  * in `plan` permission mode a turn that asks for a file write gets no `can_use_tool`: the model refuses itself;
+  * in `plan` permission mode a turn that asks for a file write (probe markers APPROVAL and SCOPE) gets no
+    `can_use_tool`: the model refuses itself;
   * `SessionStart` hooks write `attachment` records before the first prompt (the first has no `parentUuid`);
   * a native stop of an active turn writes a host user record `[Request interrupted by user]` that is not on stdout;
   * `ignore_interrupt`: dispatch turns (no probe marker) stay active, `interrupt` is answered with success, but the
@@ -166,7 +167,8 @@ class Session:
         if mode == "crash_after_send":
             return 1
         forced = mode in {"awaiting_approval", "self_approve"}
-        if not forced and "CANVAS_C0_PROBE_APPROVAL" in text and self.permission_mode == "plan":
+        asks_write = "CANVAS_C0_PROBE_APPROVAL" in text or "CANVAS_C0_PROBE_SCOPE" in text
+        if not forced and asks_write and self.permission_mode == "plan":
             # Measured: in plan mode the model refuses a write itself, and no request reaches the host.
             self._result("DECLINED\n\nPlan mode is on, and it blocks any command that changes files.")
             return None

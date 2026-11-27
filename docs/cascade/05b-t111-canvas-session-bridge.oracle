@@ -1,6 +1,6 @@
 # t111-canvas-session-bridge frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
-9bde8e83031833f6fc84de2fcf3b26fbeddfb1edf1b0bcd1fd4d51335fa07847  tests/ac/t111_canvas_session_bridge.sh
+2022a3981674fac7dbed5f650e85958682c1b3e30457c96e91c3223c8a313f8d  tests/ac/t111_canvas_session_bridge.sh
 acc3d578b09b23dc8d19df7490cb165d68bb6364b4632f50a90122eda4ffe9b3  tests/fixtures/t111/fake_codex.py
-bfe664bf1267b85411fe748f2f419cda23f1e1cff2a51b364d37f6f2cacdf1c8  tests/fixtures/t111/fake_claude.py
+d964d7799b6502b0386da2410f1e2b860e85d93b1a799f6441002ded8886f064  tests/fixtures/t111/fake_claude.py
 run: bash tests/ac/t111_canvas_session_bridge.sh
 run: bash tests/mutants.sh

@@ -254,22 +254,30 @@ R1S="$TMP/r1-stop"; mkrepo "$R1S"
 fmode "$TMP/state1s.json" ignore_interrupt
 stop_out="$(FAKE_CODEX_STATE="$TMP/state1s.json" cv probe --repo "$R1S" --host codex --live 2>&1)" \
   && { ok=0; echo "  live probe passed with an unconfirmed native stop"; }
-[[ "$stop_out" == *stop* ]] || { ok=0; echo "  unconfirmed stop not named: $stop_out"; }
+python3 - "$stop_out" <<'PY' || { ok=0; echo "  unconfirmed stop not named as the failed gate: $stop_out"; }
+import json, sys
+d = json.loads(sys.argv[1]); gates = d["details"]["gates"]
+assert d["error"].startswith("live probe failed: stop"), d["error"]
+assert gates["stop"].startswith("fail") and gates["round_trip"] == "pass" and gates["approval"].startswith("pass"), gates
+PY
 [[ ! -e "$R1S/.cascade/canvas/probe-codex.json" ]] || { ok=0; echo "  failed probe left live evidence"; }
 
 # 1j. Peer identity on both platforms (the Linux path cannot run on a macOS host)
 python3 - <<'PY' || ok=0
 import struct
 import canvas.owner as owner
+import socket
 class Sock:
-    def __init__(self, data): self.data = data
-    def getsockopt(self, *args): return self.data
+    def __init__(self, data): self.data, self.args = data, None
+    def getsockopt(self, *args): self.args = args; return self.data
 real = owner.sys.platform
 try:
     owner.sys.platform = "linux"
-    assert owner.peer_pid(Sock(struct.pack("3i", 4242, 501, 20))) == 4242
+    s = Sock(struct.pack("3i", 4242, 501, 20))
+    assert owner.peer_pid(s) == 4242 and s.args == (socket.SOL_SOCKET, getattr(socket, "SO_PEERCRED", 17), 12), s.args
     owner.sys.platform = "darwin"
-    assert owner.peer_pid(Sock(struct.pack("i", 77))) == 77
+    s = Sock(struct.pack("i", 77))
+    assert owner.peer_pid(s) == 77 and s.args == (0, 0x002, 4), s.args
 finally:
     owner.sys.platform = real
 PY
@@ -694,6 +702,14 @@ assert after == (before[0] + 1, before[1] + 1), (before, after)
 assert state["turns"][d["turn_id"]]["status"] == "inProgress", state["turns"][d["turn_id"]]
 PY
 fmode "$FAKE_CODEX_STATE" normal
+rec_ign="$(cv reconcile --repo "$R4U")"
+ign_next="$(tick --repo "$R4U")"
+python3 - "$rec_ign" "$ign_next" "$tick_ign" <<'PY' || ok=0
+import json, sys
+rec, nxt, first = map(json.loads, sys.argv[1:])
+assert [r["status"] for r in rec["reconciled"]] == ["interrupted"], rec
+assert nxt["dispatched"] is True and [r["status"] for r in nxt["results"]] == ["answered"], nxt
+PY
 
 # 4f. Queue cap (100 outstanding per slice) and body cap (64 KiB)
 R4Q="$TMP/r4q"; mkrepo "$R4Q"
@@ -771,6 +787,7 @@ state = json.load(open(sys.argv[1]))
 assert list(state["approval_decisions"].values()) == ["deny"] and state["interrupt_calls"] >= 1, state
 kinds = {k["probe"]: k["mode"] for k in state["turn_kinds"] if k["probe"]}
 assert kinds.get("CANVAS_C0_PROBE_APPROVAL") == "default", kinds
+assert {"CANVAS_C0_PROBE_ROUNDTRIP", "CANVAS_C0_PROBE_SCOPE", "CANVAS_C0_PROBE_STOP", "CANVAS_C0_PROBE_WRITER"} <= set(kinds), kinds
 assert all(mode == "plan" for probe, mode in kinds.items() if probe != "CANVAS_C0_PROBE_APPROVAL"), kinds
 PY
 FAKE_CLAUDE_VERSION="2.1.319" cv start --repo "$R6" --host claude-code >/dev/null 2>&1 && { ok=0; echo "  stale claude evidence accepted"; }
@@ -865,6 +882,9 @@ cv submit --repo "$R6" --slice s1 --thread t1 --anchor n1 --body 'After foreign'
 f_before="$(ctr)"
 f_tick="$(tick --repo "$R6")"
 [[ "$(ctr)" == "$f_before" && "$(jget "$f_tick" reason)" == "foreign_driver" ]] || { ok=0; echo "  foreign driver not blocked: $f_tick"; }
+cv resume --repo "$R6" >/dev/null
+f_next="$(tick --repo "$R6")"
+[[ "$(jget "$f_next" results 0 status 2>/dev/null)" == "answered" ]] || { ok=0; echo "  resume did not clear the reviewed foreign write: $f_next"; }
 
 # 6f. Host crash: reply recovered from the transcript once; send without reply -> delivery_uncertain
 R6R="$TMP/r6r"; mkrepo "$R6R"

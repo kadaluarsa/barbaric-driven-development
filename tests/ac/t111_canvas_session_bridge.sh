@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# Frozen acceptance tests for 05b t111-canvas-session-bridge (C0: AC-13–AC-16), GENERATE round 2.
+# Frozen acceptance tests for 05b t111-canvas-session-bridge (C0: AC-13–AC-16), GENERATE round 3.
+# Round 3 closes the 7 oracle gaps that EXECUTE round 2's mutants found (MUTANTS 28/40): a pending approval names
+# itself on later ticks; a batch left open by a dead owner blocks dispatch until reconcile; an unconfirmed native
+# stop is never taken as confirmed (live probe and budget); `accept` passes the tool input; the live evidence binds
+# the executable path; the Linux peer-credential path. Claude Code fixtures follow the measured plan-mode behaviour.
 # Round 2 follows the live probe (docs/cascade/canvas-c0-codex-probe.md): a pending native approval lives only as long as
 # the host process that issued it, so one bridge-owned host process must outlive each CLI call. Both fixtures model that.
 #   AC1  (AC-13) capability discovery alone never enables start; live evidence is bound to host version; a legacy Codex is
@@ -237,6 +241,38 @@ cmd = CodexAppServerAdapter().command()
 assert cmd[:2] == ["codex", "app-server"], cmd
 assert not {"--bare", "--yolo", "--dangerously-bypass-approvals-and-sandbox"} & set(cmd), cmd
 PY
+
+# 1h. Live evidence is bound to the executable path: a codex found elsewhere on PATH is stale
+cv stop --repo "$R1" >/dev/null
+BIN2="$TMP/bin2"; mkdir -p "$BIN2"; cp "$BIN/codex" "$BIN2/codex"
+moved_out="$(PATH="$BIN2:$PATH" cv start --repo "$R1" --host codex 2>&1)" \
+  && { ok=0; echo "  start accepted live evidence for another codex executable"; }
+[[ "$moved_out" == *stale_probe* && "$moved_out" == *executable* ]] || { ok=0; echo "  moved executable not named stale: $moved_out"; }
+
+# 1i. A native stop that the host accepts but never confirms fails the live probe (stop gate)
+R1S="$TMP/r1-stop"; mkrepo "$R1S"
+fmode "$TMP/state1s.json" ignore_interrupt
+stop_out="$(FAKE_CODEX_STATE="$TMP/state1s.json" cv probe --repo "$R1S" --host codex --live 2>&1)" \
+  && { ok=0; echo "  live probe passed with an unconfirmed native stop"; }
+[[ "$stop_out" == *stop* ]] || { ok=0; echo "  unconfirmed stop not named: $stop_out"; }
+[[ ! -e "$R1S/.cascade/canvas/probe-codex.json" ]] || { ok=0; echo "  failed probe left live evidence"; }
+
+# 1j. Peer identity on both platforms (the Linux path cannot run on a macOS host)
+python3 - <<'PY' || ok=0
+import struct
+import canvas.owner as owner
+class Sock:
+    def __init__(self, data): self.data = data
+    def getsockopt(self, *args): return self.data
+real = owner.sys.platform
+try:
+    owner.sys.platform = "linux"
+    assert owner.peer_pid(Sock(struct.pack("3i", 4242, 501, 20))) == 4242
+    owner.sys.platform = "darwin"
+    assert owner.peer_pid(Sock(struct.pack("i", 77))) == 77
+finally:
+    owner.sys.platform = real
+PY
 t AC1 "$ok" "discovery alone never enables start; live evidence bound to version; one owner outlives the CLI and stops cleanly; native single writer and foreign sessions refused; no bypass flags"
 
 # ---------- AC2: state machine on the owner; approvals kept for a human ----------
@@ -325,6 +361,12 @@ fmode "$FAKE_CODEX_STATE" normal
 app_id="$(jget "$tick_app" approval_request_id 2>/dev/null)"
 sleep 0.5
 status_app="$(cv status --repo "$R2N")"
+cv submit --repo "$R2N" --slice s1 --thread t1 --anchor n2 --body 'While approval waits' --request-id req_app2 >/dev/null
+na_before="$(counts)"
+tick_na="$(tick --repo "$R2N")"
+[[ "$(counts)" == "$na_before" && "$(jget "$tick_na" reason)" == "native_approval" \
+   && "$(jget "$tick_na" approval_request_id 2>/dev/null)" == "$app_id" ]] \
+  || { ok=0; echo "  a tick during a pending approval did not name it: $tick_na"; }
 approve_out="$(cv approve --repo "$R2N" --request "$app_id" --decision decline)"; rc_approve=$?
 sleep 0.3
 again_rc=0; cv approve --repo "$R2N" --request "$app_id" --decision accept >/dev/null 2>&1 || again_rc=$?
@@ -481,9 +523,12 @@ kill -9 "$(jget "$k_start" owner_pid)"
 sleep 0.5
 before_k="$(counts)"
 cv connect --repo "$R3K" --host codex --session "$(jget "$k_start" session_id)" >/dev/null || { ok=0; echo "  connect after owner crash failed"; }
+cv submit --repo "$R3K" --slice s1 --thread t1 --anchor n2 --body 'After crash' --request-id after >/dev/null
+k_early="$(tick --repo "$R3K")"
+[[ "$(jget "$k_early" dispatched)" == "False" && "$(jget "$k_early" reason)" == "reconcile_needed" && "$(counts)" == "$before_k" ]] \
+  || { ok=0; echo "  a batch left open by the dead owner did not block dispatch before reconcile: $k_early"; }
 rec_k="$(cv reconcile --repo "$R3K")"
 lost_rc=0; cv approve --repo "$R3K" --request "$(jget "$k_tick" approval_request_id)" --decision accept >/dev/null 2>&1 || lost_rc=$?
-cv submit --repo "$R3K" --slice s1 --thread t1 --anchor n2 --body 'After crash' --request-id after >/dev/null
 k_next="$(tick --repo "$R3K")"
 python3 - "$rec_k" "$k_sub" "$lost_rc" "$k_next" "$before_k" "$(counts)" "$k_calls" "$(acalls)" <<'PY' || ok=0
 import json, sys
@@ -626,6 +671,30 @@ assert after == (before[0] + 1, before[1] + 1), (before, after)
 assert state["turns"][tick["turn_id"]]["status"] == "interrupted", state
 PY
 
+# 4g. Budget stop that the host accepts but never confirms: reported unconfirmed, never taken as stopped
+R4U="$TMP/r4u"; mkrepo "$R4U"
+export FAKE_CODEX_STATE="$TMP/state4u.json"
+cv probe --repo "$R4U" --host codex --live >/dev/null
+cv start --repo "$R4U" --host codex >/dev/null
+cv submit --repo "$R4U" --slice s1 --thread t7 --anchor a7 --body 'Never stops' --request-id ign1 >/dev/null
+before_ign="$(counts)"
+fmode "$FAKE_CODEX_STATE" ignore_interrupt
+tick_ign="$(tick --repo "$R4U" --budget-seconds 0.3)"
+cv submit --repo "$R4U" --slice s1 --thread t7 --anchor a7 --body 'Behind it' --request-id ign2 >/dev/null
+tick_ign2="$(tick --repo "$R4U")"
+python3 - "$tick_ign" "$tick_ign2" "$FAKE_CODEX_STATE" "$before_ign" "$(counts)" <<'PY' || ok=0
+import json, sys
+d, later = map(json.loads, sys.argv[1:3])
+state = json.load(open(sys.argv[3]))
+before, after = [tuple(map(int, value.split())) for value in sys.argv[4:]]
+assert d["state"] == "running" and d["reason"] == "stop_unconfirmed" and d["turn_id"], d
+assert not d["results"] or all(r["status"] not in ("budget_exhausted", "cancelled", "interrupted") for r in d["results"]), d
+assert later["dispatched"] is False and later["reason"] == "busy", later
+assert after == (before[0] + 1, before[1] + 1), (before, after)
+assert state["turns"][d["turn_id"]]["status"] == "inProgress", state["turns"][d["turn_id"]]
+PY
+fmode "$FAKE_CODEX_STATE" normal
+
 # 4f. Queue cap (100 outstanding per slice) and body cap (64 KiB)
 R4Q="$TMP/r4q"; mkrepo "$R4Q"
 python3 - "$R4Q" <<'PY' || ok=0
@@ -700,6 +769,9 @@ python3 - "$FAKE_CLAUDE_STATE" <<'PY' || ok=0
 import json, sys
 state = json.load(open(sys.argv[1]))
 assert list(state["approval_decisions"].values()) == ["deny"] and state["interrupt_calls"] >= 1, state
+kinds = {k["probe"]: k["mode"] for k in state["turn_kinds"] if k["probe"]}
+assert kinds.get("CANVAS_C0_PROBE_APPROVAL") == "default", kinds
+assert all(mode == "plan" for probe, mode in kinds.items() if probe != "CANVAS_C0_PROBE_APPROVAL"), kinds
 PY
 FAKE_CLAUDE_VERSION="2.1.319" cv start --repo "$R6" --host claude-code >/dev/null 2>&1 && { ok=0; echo "  stale claude evidence accepted"; }
 s6="$(cv start --repo "$R6" --host claude-code)" || { ok=0; echo "  claude-code start failed: $s6"; }
@@ -749,6 +821,36 @@ assert sys.argv[2] == sys.argv[3], ("the agent's approval reached the host", sys
 PY
 cv approve --repo "$R6" --request "$(jget "$self6" approval_request_id)" --decision decline >/dev/null || ok=0
 sleep 0.3
+
+# 6c2. `accept` passes the requested tool input back to the host
+a_sub="$(cv submit --repo "$R6" --slice s1 --thread t1 --anchor n1 --body 'Tool use, accepted' --request-id c2a)"
+a_before="$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["approval_decisions"]))' "$FAKE_CLAUDE_STATE")"
+fmode "$FAKE_CLAUDE_STATE" awaiting_approval
+a_tick="$(tick --repo "$R6")"
+fmode "$FAKE_CLAUDE_STATE" normal
+cv approve --repo "$R6" --request "$(jget "$a_tick" approval_request_id 2>/dev/null)" --decision accept >/dev/null || ok=0
+sleep 0.3
+a_final="$(cv status --repo "$R6" --message "$(jget "$a_sub" message_id)")"
+python3 - "$a_final" "$FAKE_CLAUDE_STATE" "$a_before" <<'PY' || ok=0
+import json, sys
+final, state, before = json.loads(sys.argv[1]), json.load(open(sys.argv[2])), json.loads(sys.argv[3])
+new = [k for k in state["approval_decisions"] if k not in before]
+assert [state["approval_decisions"][k] for k in new] == ["allow"], state["approval_decisions"]
+assert state["approval_inputs"][new[0]] == {"command": "true"}, state["approval_inputs"]
+assert final["status"] == "answered" and "command allow" in final["reply"], final
+PY
+
+# 6c3. The host's own stop record after a native stop is not a foreign write
+cv submit --repo "$R6" --slice s1 --thread t1 --anchor n1 --body 'Slow' --request-id c2s >/dev/null
+fmode "$FAKE_CLAUDE_STATE" slow_budget
+s_tick="$(tick --repo "$R6" --budget-seconds 0.3)"
+fmode "$FAKE_CLAUDE_STATE" normal
+grep -q 'Request interrupted by user' "$(transcript "$R6" "$sid6")" || { ok=0; echo "  fixture wrote no stop record"; }
+cv resume --repo "$R6" >/dev/null
+cv submit --repo "$R6" --slice s1 --thread t1 --anchor n1 --body 'After stop' --request-id c2t >/dev/null
+s_next="$(tick --repo "$R6")"
+[[ "$(jget "$s_tick" reason)" == "budget_exhausted" && "$(jget "$s_next" results 0 status 2>/dev/null)" == "answered" ]] \
+  || { ok=0; echo "  dispatch after the host's stop record: $s_tick / $s_next"; }
 
 # 6e. A foreign write to the session transcript (no native single writer) blocks dispatch with 0 calls
 python3 - "$(transcript "$R6" "$sid6")" "$sid6" <<'PY'
@@ -801,8 +903,9 @@ PY
 python3 - "$TMP/claude6.json" "$TMP/claude6r.json" <<'PY' || ok=0
 import json, sys
 for path in sys.argv[1:]:
-    modes = json.load(open(path))["turn_permission_modes"]
-    assert modes and set(modes) == {"plan"}, (path, modes)
+    kinds = json.load(open(path))["turn_kinds"]
+    wrong = [k for k in kinds if k["mode"] != ("default" if k["probe"] == "CANVAS_C0_PROBE_APPROVAL" else "plan")]
+    assert kinds and not wrong, (path, wrong)
 PY
 python3 - <<'PY' || ok=0
 from canvas.adapters.claude_code import ClaudeCodeAdapter

@@ -13,6 +13,8 @@ and modelled here:
   * when the client's stdio closes, this process's in-progress turns become
     "interrupted" and its pending approval requests are gone;
   * a pending approval is answered only through the process that issued it.
+Round 3 adds `ignore_interrupt`: dispatch turns (no probe marker) stay active like `slow_budget`, and
+`turn/interrupt` is counted and answered with success but the turn never ends, so a bridge that trusts the reply instead of `turn/completed` is caught.
 """
 from __future__ import annotations
 
@@ -431,7 +433,8 @@ def _start_turn(state: dict, request_id: int | str, params: dict, mode: str) -> 
     if mode in {"awaiting_approval", "self_approve"} or "CANVAS_C0_PROBE_APPROVAL" in prompt:
         _request_approval(state, thread_id, turn)
         return True
-    if mode == "slow_budget" or "CANVAS_C0_PROBE_STOP" in prompt:
+    if (mode == "slow_budget" or (mode == "ignore_interrupt" and "CANVAS_C0_PROBE_" not in prompt)
+            or "CANVAS_C0_PROBE_STOP" in prompt):
         # Keep the turn active while the loop services turn/interrupt.
         return True
 
@@ -460,6 +463,10 @@ def _interrupt(state: dict, request_id: int | str, params: dict) -> None:
     state["interrupt_calls"] += 1
     thread_id = params.get("threadId")
     turn_id = params.get("turnId")
+    if _mode(state) == "ignore_interrupt":
+        _save_state(state)
+        _reply(request_id)  # accepted, but the turn never ends: no turn/completed
+        return
     thread = state["threads"].get(thread_id)
     if not thread or turn_id not in thread["turns"] or state["turns"][turn_id]["status"] != "inProgress":
         _save_state(state)

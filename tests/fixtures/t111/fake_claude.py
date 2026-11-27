@@ -15,6 +15,13 @@ It speaks the stream-json control protocol observed live
   * project hooks run: SessionStart emits `hook_started` / `hook_response`.
 The fault mode is read on every message: the state file's "mode" key wins, then
 FAKE_CLAUDE_MODE.
+Round 3 adds what the live probe of EXECUTE round 2 measured (canvas-c0-codex-probe.md, "EXECUTE round 2"):
+  * in `plan` permission mode a turn that asks for a file write gets no `can_use_tool`: the model refuses itself;
+  * `SessionStart` hooks write `attachment` records before the first prompt (the first has no `parentUuid`);
+  * a native stop of an active turn writes a host user record `[Request interrupted by user]` that is not on stdout;
+  * `ignore_interrupt`: dispatch turns (no probe marker) stay active, `interrupt` is answered with success, but the
+    turn never ends.
+It also records each turn's permission mode and probe marker (`turn_kinds`) and the `updatedInput` of each answer.
 """
 from __future__ import annotations
 
@@ -36,7 +43,7 @@ def _state_path() -> str:
 
 def _load() -> dict:
     state = {"turn_start_calls": 0, "interrupt_calls": 0, "approval_response_calls": 0, "approval_decisions": {},
-             "turn_permission_modes": []}
+             "turn_permission_modes": [], "turn_kinds": [], "approval_inputs": {}}
     if os.path.isfile(_state_path()):
         with open(_state_path(), encoding="utf-8") as fh:
             state.update(json.load(fh))
@@ -134,11 +141,13 @@ class Session:
         state = _load()
         mode = _mode(state)
         state["turn_start_calls"] += 1
-        state["turn_permission_modes"].append(self.permission_mode)
-        _save(state)
         content = msg.get("message", {}).get("content")
         text = content if isinstance(content, str) else "\n".join(
             c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text")
+        probe = re.search(r"\bCANVAS_C0_PROBE_[A-Z]+\b", text)
+        state["turn_permission_modes"].append(self.permission_mode)
+        state["turn_kinds"].append({"mode": self.permission_mode, "probe": probe[0] if probe else None})
+        _save(state)
         try:
             batch_id, qids = _batch(text)
         except ValueError as exc:
@@ -156,7 +165,12 @@ class Session:
         self.turn = {"batch_id": batch_id, "qids": qids, "prompt": text}
         if mode == "crash_after_send":
             return 1
-        if mode in {"awaiting_approval", "self_approve"} or "CANVAS_C0_PROBE_APPROVAL" in text:
+        forced = mode in {"awaiting_approval", "self_approve"}
+        if not forced and "CANVAS_C0_PROBE_APPROVAL" in text and self.permission_mode == "plan":
+            # Measured: in plan mode the model refuses a write itself, and no request reaches the host.
+            self._result("DECLINED\n\nPlan mode is on, and it blocks any command that changes files.")
+            return None
+        if forced or "CANVAS_C0_PROBE_APPROVAL" in text:
             rid = f"perm_{uuid.uuid4().hex[:12]}"
             if not self.routed:
                 _emit({"type": "system", "subtype": "permission_denied", "tool_name": "Bash",
@@ -173,7 +187,8 @@ class Session:
                                   "fake_codex.py"), "--self-approve", self.cwd, _state_path() + ".self_approve.json"],
                                  env=os.environ.copy())
             return None
-        if mode == "slow_budget" or "CANVAS_C0_PROBE_STOP" in text:
+        if (mode == "slow_budget" or (mode == "ignore_interrupt" and "CANVAS_C0_PROBE_" not in text)
+                or "CANVAS_C0_PROBE_STOP" in text):
             return None
         answer = _answer(batch_id, qids, "recovered reply" if mode == "crash_after_reply" else f"answer on {self.sid}", text)
         if mode == "crash_after_reply":
@@ -194,6 +209,7 @@ class Session:
         state["approval_response_calls"] += 1
         behavior = (resp.get("response") or {}).get("behavior", "deny")
         state["approval_decisions"][rid] = behavior
+        state.setdefault("approval_inputs", {})[rid] = (resp.get("response") or {}).get("updatedInput")
         _save(state)
         self._result(_answer(turn["batch_id"], turn["qids"], f"command {behavior}", turn["prompt"]))
 
@@ -213,6 +229,15 @@ class Session:
             state = _load()
             state["interrupt_calls"] += 1
             _save(state)
+            if _mode(state) == "ignore_interrupt":
+                _emit({"type": "control_response", "response": {"subtype": "success", "request_id": rid,
+                                                                 "response": {"still_queued": []}}})
+                return  # accepted, but the turn never ends: no result
+            if self.turn is not None:
+                # Measured: the host writes this user record itself; it is not on stdout.
+                _record(self.path, {"type": "user", "uuid": str(uuid.uuid4()), "sessionId": self.sid,
+                                    "message": {"role": "user",
+                                                "content": [{"type": "text", "text": "[Request interrupted by user]"}]}})
             for prid in list(self.pending):
                 _emit({"type": "control_cancel_request", "request_id": prid})
                 del self.pending[prid]
@@ -258,6 +283,9 @@ def main() -> int:
         return 1
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     if _mode(_load()) != "no_hooks" and _hooks_declared(session.cwd):
+        for _ in range(2):  # measured: SessionStart output lands in the transcript before the first prompt
+            _record(session.path, {"type": "attachment", "uuid": str(uuid.uuid4()), "sessionId": session.sid,
+                                   "attachment": {"type": "hook_success", "hookEvent": "SessionStart"}})
         for sub in ("hook_started", "hook_response"):
             _emit({"type": "system", "subtype": sub, "hook_name": "SessionStart:startup",
                    "hook_event": "SessionStart", **({"exit_code": 0, "outcome": "success"} if sub == "hook_response" else {})})

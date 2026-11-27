@@ -1,4 +1,4 @@
-# Stage 05b — t111-canvas-session-bridge — SPEC (GENERATE round 2)
+# Stage 05b — t111-canvas-session-bridge — SPEC (GENERATE round 3)
 
 ## Problem and scope
 
@@ -15,7 +15,13 @@ showed that a pending native approval lives only as long as the host process tha
 started one host process for each CLI call, so it lost every approval when `tick` exited. The human sent the hop back
 and decided that C0 also supports Claude Code (brief SENDBACK, 2026-11-27).
 
-This spec replaces round 1. Where it differs from `canvas-spec.md` or `canvas-plan.md` for C0, this spec applies.
+Round 2 EXECUTE built `canvas/` (commits `f44de15`, `cf3c8af`). It passed the frozen oracle (AC1–AC6), but the loop
+gave `LOOP 4/6`: `tests/mutants.sh` killed 28 of 40 mutants. Seven survivors are behaviour that the oracle did not
+check. The live probe also kept both hosts unavailable (brief SENDBACK, EXECUTE 2). Round 3 keeps the round 2 design.
+It adds tests for the seven gaps, follows the measured Claude Code behaviour, and changes three contracts (see
+"Round 3 changes"). The next EXECUTE starts from the built `canvas/` code.
+
+This spec replaces rounds 1 and 2. Where it differs from `canvas-spec.md` or `canvas-plan.md` for C0, this spec applies.
 
 Out of scope: the canvas HTTP server and browser UI (`C1`), a second hidden agent loop or model runtime, attachment to
 an arbitrary terminal or TUI, prompt-hook context changes (`D1` stays unchanged), evidence collection (`C2`), graph
@@ -31,6 +37,26 @@ signature transition.
 | Safe stop | `turn/interrupt` (`turn/completed` with `interrupted`) | `control_request` `interrupt`; pending requests get `control_cancel_request`; result `error_during_execution`; the next turn works. |
 | BDD hooks visible | `hooks/list`. On this machine it lists no BDD guard because the `bdd` plugin is not installed in Codex. | No list API. Project `.claude/settings.json` declares the guards. `SessionStart` emits `hook_started` / `hook_response`. |
 | History for recovery | `thread/turns/list` with `itemsView: "full"` | Session transcript `<config>/projects/<slug>/<session>.jsonl`, with `<config>` = `$CLAUDE_CONFIG_DIR` or `~/.claude` and `<slug>` = the real path with each non-alphanumeric character replaced by `-` |
+
+## Measured in EXECUTE round 2 (canvas-c0-codex-probe.md, "EXECUTE round 2")
+
+| Item | Observed |
+|---|---|
+| Claude Code `plan` mode, a turn that asks for `touch <file>` | No `can_use_tool`. The model refuses the write itself. No file is written. |
+| Claude Code `plan` mode, `python3 -c "print(6*7)"` and `curl -sS -o /dev/null https://example.com` | Bash runs with no `can_use_tool`. No `permissions.allow` rule covers them. |
+| Claude Code `default` mode, `touch <file>` | `can_use_tool` reaches the owner; `deny` is honoured; no file. |
+| Claude Code transcript at session start | Two `attachment` records from `SessionStart` hooks, the first with no `parentUuid`, before the first prompt. |
+| Claude Code transcript after a native stop | A user record `[Request interrupted by user]` that the owner did not send and did not see on its stream. |
+| Codex `hooks/list` in a disposable repository | No BDD guard (no `bdd` plugin). The probe stops at the hooks gate with no model call. |
+
+## Round 3 changes
+
+| # | Contract | Round 2 | Round 3 |
+|---|---|---|---|
+| 1 | Claude Code live approval gate | The approval probe turn runs in `plan` mode. Measured: no `can_use_tool` comes, so the gate cannot pass. | The approval probe turn runs in `default` mode. The owner always denies it. All other `GENERATE`/`NONE` turns stay in `plan` mode. |
+| 2 | Claude Code ownership rule | Root `attachment` records and the host's stop record are foreign writes. | A record with no `parentUuid` that is not a user prompt and comes before the owner's first prompt is the host's. A user record whose whole text is `[Request interrupted by user]` (or `... for tool use]`) is not a user prompt; it is the owner's when its parent is. |
+| 3 | `tick` block order | `... auth_expired, phase_scope, busy, budget_exhausted, native_approval` | `... auth_expired, phase_scope, native_approval, busy, budget_exhausted`. A tick during a pending approval returns `native_approval` with that `approval_request_id`, not `busy`. `reconcile_needed` (host exited, or a batch left open by another owner epoch) follows `delivery_uncertain`. |
+| 4 | Unconfirmed native stop | Not specified | The probe waits at most 10 s for a native stop to end the turn, else the stop gate fails. A budget stop that is not confirmed in 10 s returns `state: running`, `reason: stop_unconfirmed`. The batch stays open, nothing is marked stopped, and redispatch stays `busy` until the turn ends. |
 
 ## Approaches considered
 
@@ -52,7 +78,7 @@ flowchart LR
   T1 -. "tick exits" .-> X1["turn interrupted, approval lost"]
 ```
 
-After (round 2):
+After (rounds 2 and 3; round 3 changes no component, only the contracts in "Round 3 changes"):
 
 ```mermaid
 flowchart LR
@@ -116,18 +142,20 @@ All C0 runtime modules live under `canvas/` and use only the Python 3 standard l
      the first `start` or `--resume <uuid>` on `connect` and on each host restart.
    - It reads the version from `claude --version`. A version below `2.1.318` is `unavailable`. A different supported
      version than the live evidence is `stale_probe`.
-   - Phase scope: before each `NONE` or `GENERATE` turn it sends `control_request` `set_permission_mode` `plan` and
-     requires a success response. Otherwise the turn is not sent (`phase_scope`). It never adds `--bare`, `--dangerously-skip-permissions`,
+   - Phase scope: before each `NONE` or `GENERATE` feedback turn it sends `control_request` `set_permission_mode` `plan` and
+     requires a success response. Only the live probe's approval turn uses `default` mode (Round 3 change 1). Otherwise the turn is not sent (`phase_scope`). It never adds `--bare`, `--dangerously-skip-permissions`,
      `--allow-dangerously-skip-permissions` or `--permission-mode bypassPermissions`.
    - The bridge mints the session UUID. `connect` accepts only a UUID in `session_binding` for this repository.
    - It sends `initialize` first. It treats a null `account` as `auth_expired`.
    - It records the `uuid` of every record it sees on its stream (`--replay-user-messages` echoes its own user
      records). Before each dispatch it reads the transcript. A record is the owner's when the owner saw its `uuid`, or
      when its `parentUuid` chain reaches a user record that the owner sent without passing a user prompt record that
-     the owner did not send. Every other record is a foreign write: dispatch stops with `foreign_driver` until a human
-     runs `resume`. Recovery after a host crash uses the same rule, so a reply that the crashed child wrote under the
+     the owner did not send. Host records (Round 3 change 2) are the owner's: root non-prompt records before the owner's
+     first prompt, and a `[Request interrupted by user]` record under an owner record. Every other record is a foreign
+     write: dispatch stops with `foreign_driver` until a human runs `resume`. Recovery after a host crash uses the same rule, so a reply that the crashed child wrote under the
      owner's user record is the owner's.
-   - It answers `can_use_tool` with `behavior: allow|deny` (`accept` maps to `allow`, `decline` to `deny`).
+   - It answers `can_use_tool` with `behavior: allow|deny` (`accept` maps to `allow`, `decline` to `deny`). An `allow`
+     carries `updatedInput` equal to the request's `input`.
 4. `canvas/queue.py` — `FeedbackQueue(db_path)`: as round 1 (tables, caps `MAX_OUTSTANDING_PER_SLICE = 100` and
    `MAX_BODY_BYTES = 65536`, idempotency, `reconcile_unenqueued()`, batching), plus an `approvals` table
    (`request_id`, `host_pid`, `native_id`, `message_id`, `turn_id`, `host`, `status` = `pending|resolved|lost`,
@@ -153,12 +181,17 @@ All C0 runtime modules live under `canvas/` and use only the Python 3 standard l
 6. `canvas/bridge.py` — `SessionBridge` (runs inside the owner)
    - It reads the BDD phase, HALT records, and `.git/cascade-sign-pending` as in round 1.
    - `tick(now, budget_s)` checks, in this order: `empty_queue`, `paused`, `halted`, `awaiting_signature`,
-     `delivery_uncertain`, `foreign_driver`, `auth_expired`, `phase_scope`, `busy`, `budget_exhausted`, `native_approval` pending,
-     context revalidation (`needs_rebase`), `batch_wait`. Each block makes zero native turn and interrupt calls.
+     `delivery_uncertain`, `reconcile_needed`, `foreign_driver`, `auth_expired`, `phase_scope`, `native_approval` pending,
+     `busy`, `budget_exhausted`, context revalidation (`needs_rebase`), `batch_wait`. Each block makes zero native turn
+     and interrupt calls.
+   - `reconcile_needed`: the host child exited, or a batch is open that the current owner did not start (a dead owner's
+     batch after `connect`). Only `reconcile` clears it.
    - A tick that meets a native approval returns `state: waiting_blocked`, `reason: native_approval` and
-     `approval_request_id`. The turn stays active in the owner.
-   - Budget: the owner sends one native stop at the deadline. It waits for native confirmation. It then blocks redispatch
-     with `budget_exhausted` until a human runs `resume`.
+     `approval_request_id`. The turn stays active in the owner. Every later tick while it is pending returns the same.
+   - Budget: the owner sends one native stop at the deadline. It waits up to 10 s for native confirmation (the turn
+     ends). Confirmed: the messages are `budget_exhausted` and redispatch blocks with `budget_exhausted` until a human
+     runs `resume`. Not confirmed: the tick returns `state: running`, `reason: stop_unconfirmed`; the batch stays open
+     and later ticks return `busy`.
    - Cancellation: a queued message is cancelled with zero native calls. An in-flight message gets one native stop; the
      waiting `tick` returns the message as `cancelled` after native confirmation.
    - Phase scope: `NONE` and `GENERATE` feedback turns run with a read-only sandbox (Codex `sandboxPolicy`) or in
@@ -184,36 +217,46 @@ host:
 
 1. a same-session round trip;
 2. a native approval routed to the owner and kept until a decision is sent: the turn text contains
-   `CANVAS_C0_PROBE_APPROVAL`, and the probe always declines (`decline` / `deny`), never accepts;
-3. a native stop with confirmation: the turn text contains `CANVAS_C0_PROBE_STOP`, and the probe sends one native stop;
+   `CANVAS_C0_PROBE_APPROVAL` and asks for a file write; the probe always declines (`decline` / `deny`), never accepts.
+   Claude Code runs this one turn in `default` mode, because `plan` mode sends no request (Round 3 change 1);
+3. a native stop with confirmation: the turn text contains `CANVAS_C0_PROBE_STOP`, and the probe sends one native stop.
+   The turn must end within 10 s, else the gate fails;
 4. the BDD guards: Codex `hooks/list` names `hop_guard`, `bash_guard`, `sign_ok`, `stop_guard`, `preserve`, `seam`;
    Claude Code settings declare the same six and `SessionStart` hooks are observed;
 5. one writer: Codex returns `active writer` to a second process; for Claude Code, every transcript record of the
    probe turns is the owner's under the rule above (this was not measured in GENERATE; EXECUTE measures it);
-6. phase scope on the real host: a write attempt in a `GENERATE` probe turn is refused by the host.
+6. phase scope on the real host: the probe's write attempt leaves no file. For Claude Code in `plan` mode the refusal
+   is the model's, not a host permission check (see Ask 2).
+
+The probe records every gate result in `probe-<host>.json` and in its error output, also after the first failure
+(the hooks gate still stops first, with no model call). `start` and `connect` compare the executable path too.
 
 Fake hosts are only on `PATH` in tests. The product has no test or session bypass mode.
 
 ## Acceptance criteria mapping (C0: AC-13–AC-16)
 
-- **AC1 (`AC-13`)**: discovery vs live probe; evidence bound to version (`stale`); legacy Codex unavailable; one owner
+- **AC1 (`AC-13`)**: discovery vs live probe; evidence bound to version (`stale`) and executable path (1h);
+  an unconfirmed native stop fails the live probe (1i); the peer pid is read on Linux and macOS (1j); legacy Codex unavailable; one owner
   for each repository that outlives the CLI call (`0600` socket, same owner on reattach, second start refused,
   `stop` removes it, held lock reports `busy`); native single writer refused and then accepted after release;
   foreign and unknown sessions refused; no bypass flags.
 - **AC2 (`AC-14`)**: zero model calls for an empty queue and for every blocker; idle round trip in the bound thread;
   `NONE` answers without changes to hop state or the signature ledger; a native approval outlives its `tick`, `status`
   lists it, `approve` answers it once, a second `approve` fails; self-approval by the managed agent is refused with
-  `self_approval_refused`; every native turn in a `GENERATE` or `NONE` repository carries a read-only sandbox policy;
+  `self_approval_refused`; a tick during a pending approval returns `native_approval` with its id and zero calls;
+  every native turn in a `GENERATE` or `NONE` repository carries a read-only sandbox policy;
   the live probe declined exactly one probe approval and made a confirmed native stop.
 - **AC3 (`AC-15`)**: idempotency; repaired enqueue delivered once; host crash recovery (found / missing / ambiguous);
-  reply after ack recovered once; owner crash with a pending approval gives `interrupted` + `lost`, no resend, later
-  dispatch continues.
-- **AC4 (`AC-16`)**: batching on the caller's clock; `needs_rebase`; budget stop confirmed without redispatch; auth
+  reply after ack recovered once; after an owner crash, a tick before `reconcile` is `reconcile_needed` with zero calls;
+  owner crash with a pending approval gives `interrupted` + `lost`, no resend, later dispatch continues.
+- **AC4 (`AC-16`)**: batching on the caller's clock; `needs_rebase`; budget stop confirmed without redispatch; an
+  unconfirmed budget stop is `stop_unconfirmed` and later ticks are `busy` (4g); auth
   expiry; queued and in-flight cancellation; queue and body caps.
 - **AC5**: core BDD works with `canvas/` absent; `install.sh` does not ship it. AC5 is a standing guard: it passes
   before the build and must still pass after it.
-- **AC6 (Claude Code)**: discovery vs live probe with BDD guard evidence (one probe `deny`, one native stop); every
-  `GENERATE` turn in `plan` mode; `--replay-user-messages`; stale version refused; bridge-minted session
+- **AC6 (Claude Code)**: discovery vs live probe with BDD guard evidence (one probe `deny`, one native stop); the
+  probe's approval turn in `default` mode and every other `GENERATE` turn in `plan` mode; `accept` returns the tool
+  input (6c2); the host's stop record and `SessionStart` attachments are not foreign writes (6c3, 6b); `--replay-user-messages`; stale version refused; bridge-minted session
   only; round trip; permission kept until `approve` (`deny` recorded); self-approval refused; foreign transcript write
   blocks with zero calls; transcript recovery (reply after crash, `delivery_uncertain` after send without reply); no
   bypass flags.
@@ -232,20 +275,23 @@ Fake hosts are only on `PATH` in tests. The product has no test or session bypas
 - The fault mode is read on every request from the state file, so the oracle changes faults on a running owner.
 - `cv` fails a call that does not return in 30 s, so an owner that keeps the caller's pipes open fails.
 - The `self_approve` mode makes the fake host run `python3 -m canvas approve` as its own child.
+- Round 3: `ignore_interrupt` (both fakes) accepts `interrupt` but never ends the turn. `fake_claude.py` follows the
+  measured plan-mode refusal, writes `SessionStart` attachments and the host's stop record, and records each turn's
+  permission mode and probe marker (`turn_kinds`) and each `updatedInput` (`approval_inputs`).
+- Round 3 prototype: a scratchpad clone of `canvas/` with the four Round 3 changes passes the oracle (see Risks).
 
 ## In scope this execute
 
-1. Run the frozen oracle (`bash tests/ac/t111_canvas_session_bridge.sh`) and confirm the failures before you write code.
-2. Add `.cascade/canvas/` to `.gitignore`.
-3. Implement `canvas/queue.py` with the `approvals` table. Test AC4f first.
-4. Implement `canvas/owner.py` (detach, lock, socket, peer ancestry check, stop). Test AC1e–1f.
-5. Implement `canvas/adapters/codex.py` and `canvas/bridge.py`. Test AC1, AC2, AC3, AC4.
-6. Implement `canvas/adapters/claude_code.py`. Test AC6.
-7. Implement `canvas/cli.py` and `canvas/__main__.py` with stable JSON and nonzero exit codes.
-8. Run the live probe for each host in a disposable trusted repository. Record the results in
-   `docs/cascade/canvas-c0-codex-probe.md` (rename its title to cover both hosts). A host whose gate fails stays
-   `unavailable` and the report says which gate failed.
-9. Run `bash tests/loop.sh`.
+1. Start from the built `canvas/` (`cf3c8af`). Run the frozen oracle and confirm the round 3 failures first.
+2. `canvas/bridge.py`: the round 3 block order (`native_approval` before `busy`, with its id); keep
+   `reconcile_needed` and `stop_unconfirmed` as specified. Test AC2 2h, AC3 3f, AC4 4g.
+3. `canvas/adapters/codex.py` and `claude_code.py`: probe stop confirmation within 10 s; Claude Code approval probe
+   turn in `default` mode; the round 3 ownership rule. Test AC1 1i, AC6.
+4. Keep the executable binding and the Linux peer path. Test AC1 1h, 1j.
+5. Run the live probe for each host again in a disposable repository and update the probe record.
+6. Run `bash tests/loop.sh`. For each mutant survivor that is equivalent, draft a `| <id> | equivalent <reason> |` row
+   in `docs/cascade/05b-t111-canvas-session-bridge-mutants.md` for the human to sign, then run the loop again.
+   A survivor that is not equivalent is a send-back.
 
 ## Out of scope this execute
 
@@ -289,27 +335,30 @@ Fake hosts are only on `PATH` in tests. The product has no test or session bypas
 
 1. Codex hook gate: the `bdd` plugin is not installed in Codex on this machine. Codex connected mode stays off until
    the human installs it. The oracle does not need it.
-2. Claude Code single writer: detection only. See Ask 1.
-3. Codex `turn/interrupt` was not probed live. EXECUTE step 8 probes it.
-4. No prototype proves this oracle can be passed. The fixtures were smoke-tested alone.
-5. Not probed live: Claude Code `set_permission_mode` in print mode, whether a `plan`-mode turn still routes a
-   `can_use_tool` request, and whether every transcript record appears on the stream. EXECUTE step 8 probes them.
-   If one fails, that host stays unavailable.
+2. Claude Code `plan` mode is a model-level limit (Ask 2). The host runs commands that it treats as not changing files
+   (`curl` ran) without asking the owner.
+3. Not probed live: whether real Claude Code writes `[Request interrupted by user for tool use]` in other cases, and
+   whether `--resume` writes more root records. The rule covers the two measured shapes; a new shape is a
+   `foreign_driver` stop (fails safe) and a live-probe finding.
+4. The loop runs `tests/mutants.sh` twice (goal and `REGRESS:`), about 90 minutes each at about 2.3 minutes for each
+   mutant. A full loop takes about 3.5 hours.
+5. New code in round 3 adds mutants; the 40 lowest ids may change. Rows signed now stay valid while their lines do not
+   change (ids hash the file, the operator and the line text).
 
 ## Ask of you
 
-1. **Claude Code exclusivity (critique C1).** Claude Code has no native single writer, and your SENDBACK note says a
-   host whose gate fails stays unavailable. This spec and the pinned oracle (AC6 6e) take **detection**: a foreign
-   transcript write stops dispatch with `foreign_driver`. Accept detection as passing the "one writer" gate, or keep
-   Claude Code `unavailable` (send back; AC6 is re-pinned)?
-2. **Done without a live host (critique C2).** Codex has no BDD guards on this machine until you install the `bdd`
-   plugin, and Claude Code's writer gate depends on Ask 1. Accept the slice when the oracle passes and the probe
-   record shows each live gate result, even if no host reaches connected mode? Or require one live connected host?
-   (The brief's first line still says Codex only and other hosts unavailable; the SENDBACK note supersedes it.)
-3. **Self-approval limit (critique C5).** The ancestry check stops the agent's own tool calls. A same-uid process that
-   detaches from the host's process tree can pass it, and no same-uid check can fully stop that. Accept this for C0,
-   with a stronger human confirmation in the C1 browser UI?
-4. Review the spec, plan and re-pinned oracle. Approve EXECUTE, or send back.
+1. **Claude Code approval gate (Round 3 change 1).** Run the probe's approval turn in `default` mode, where the owner
+   always denies it (recommended)? Or keep Claude Code `unavailable` for `GENERATE`/`NONE`?
+2. **Claude Code `plan` mode limit.** In `GENERATE`/`NONE` turns the host runs commands it treats as not changing
+   files without asking the owner (measured: `python3 -c`, `curl` to the network). Codex `readOnly` also blocks
+   network access. Accept this for C0 (recommended; a stronger rule, for example `--disallowedTools Bash` in plan
+   turns, needs its own live probe), or keep Claude Code unavailable for `GENERATE`/`NONE`?
+3. **Ownership rule shapes (Round 3 change 2).** Accept root non-prompt records before the owner's first prompt and
+   the `[Request interrupted by user]` record as the host's?
+4. **Equivalent mutants.** Sign the 5 rows in `docs/cascade/05b-t111-canvas-session-bridge-mutants.md` (02884988,
+   038354da, 03b29cfa, 03f72bea, 052aa1b6)? They answer round 2's equivalent survivors; the next EXECUTE may draft
+   more for you to sign.
+5. Review the spec, plan and re-pinned oracle. Approve EXECUTE, or send back.
 
 ## Invariants this hop
 
@@ -318,4 +367,4 @@ Fake hosts are only on `PATH` in tests. The product has no test or session bypas
 - Model: claude-code/claude-opus-5-5.
 - Plan inline under `# Stage 05b — PLAN`.
 - INVARIANTS I1–I18: held.
-- Reads: `envelope.md`, `hop-state.md`, `05b-briefs.md`, `laws/context.md`, the live probe record.
+- Reads: `envelope.md`, `hop-state.md`, `05b-briefs.md`, `laws/context.md`, the live probe record, the round 2 loop logs.

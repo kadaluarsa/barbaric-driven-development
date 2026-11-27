@@ -17,3 +17,18 @@
 | C8 | low | The plan contradicts itself. Item 3 expects `MUTANTS 0/0`, but Risk 4 still budgets two mutant runs of about 90 minutes (3.5 h loop). Risk 5 is round 3 text ("next EXECUTE opens after the round 2 `canvas/` code", "seven round 2 gap survivors"). | spec `:317-318` vs `:367-373` |
 | C9 | low | Stale or wrong prose: (a) the Benefits table still marks two trade-offs "human decision needed (see Ask)", but the brief already signed them and Ask lists none. (b) The diagram is titled "rounds 2 and 3" and shows `probe-host.json` checked by the owner (P→O), but the CLI process checks it before it launches the owner. | spec `:127-128` vs `:415-418`; spec `:96`, `:102`; `canvas/cli.py:50-63` |
 | C10 | low | In 6b, the check `CANVAS_C0_PROBE_WRITER in kinds` cannot fail for the right reason. The fake writes `turn_kinds` when the message arrives, before the 0.5 s start delay, so the entry exists even if the second writer is closed early. The kill of 258edb17 depends only on the probe failing its `one_writer` gate. | `tests/fixtures/t111/fake_claude.py:160-170`; `tests/ac/t111_canvas_session_bridge.sh:851` |
+
+## Dispositions
+
+| C# | DISPOSITION |
+|---|---|
+| C1 | fixed in the spec "Round 4 mutant kills" and Risk 5: GENERATE judges all 83 round 3 mutants (the 43 never sampled included) against the round 4 oracle with `docs/cascade/evidence/t111-r4/kill_check.py`, which takes the ids from the tool's own generator; the next EXECUTE also changes product code (change 11), so its gate judges new lines instead of printing 0/0 |
+| C2 | fixed in the spec opening: Codex 0.171.0 has no live evidence past the hooks gate, its later gates and the round 4 checks 1k–1n rest on fixture faults not measured live, and Codex connected mode stays off until a live probe passes (brief decision 5) |
+| C3 | fixed in the spec Round 4 change 11 and the live evidence binding (`read_only` recorded; `stale_probe` naming the phase when a read-only repository has evidence from a phase that allows writes), in the PLAN step 2 with the reference `docs/cascade/evidence/t111-r4/prototype.patch`, and in the oracle (AC6 6j, red on the current `canvas/`) |
+| C4 | fixed in the spec Round 4 change 10 and the claude_code module contract and live gate 6 (in an `EXECUTE` repository every probe turn is `default`, both requests are denied, `phase_scope` is `not applicable`) |
+| C5 | fixed in `docs/cascade/evidence/t111-r4/`: the kill check is a committed script with its patch and full output in `docs/cascade/evidence/t111-r4/`, rerun by `python3 docs/cascade/evidence/t111-r4/kill_check.py <scratch dir>` |
+| C6 | rejected because the hooks gate was signed as declaration plus an observed `SessionStart` (round 2 spec, brief decisions); what each guard blocks is the BDD core's own tested behaviour (`bash tests/enforcement.sh` in the goal), not this slice. The probe record already states the stubs (canvas-c0-codex-probe.md, "EXECUTE round 2") |
+| C7 | fixed in the spec live gate 2 (the turn must end within 120 s of the answer) and Risk 4 (each oracle run waits out the 120 s in AC1 1n) |
+| C8 | fixed in the spec PLAN steps 1–4 and Risks 4–5 (the next EXECUTE changes product code; a loop of about 1 hour; round 4 text) |
+| C9 | fixed in the spec: the Benefits rows cite the signed decisions; the diagram title covers rounds 2–4 and shows `probe-host.json` checked by `start`/`connect` before the owner starts |
+| C10 | fixed in the fixture: a `CANVAS_C0_PROBE_WRITER` turn is recorded in `turn_kinds` only when it starts after its 0.5 s delay, so a second writer closed early leaves no entry and AC6 6b fails for the right reason |

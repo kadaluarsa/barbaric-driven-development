@@ -19,7 +19,8 @@ Round 4 adds probe faults (EXECUTE round 3 mutants):
   * `probe_wrong_reply`: the round-trip probe turn completes with a reply that lacks its marker;
   * `probe_lost_end`: after the owner answers the approval probe request, the turn ends in history but no
     `turn/completed` notification is sent;
-  * `writer_open`: no single writer; a second process may resume a thread another live process holds.
+  * `writer_open`: no single writer; a second process may resume a thread another live process holds;
+  * `probe_no_approval`: the approval probe turn completes with no approval request (the host decided alone).
 """
 from __future__ import annotations
 
@@ -439,7 +440,7 @@ def _start_turn(state: dict, request_id: int | str, params: dict, mode: str) -> 
     _item_event("item/completed", thread_id, turn, user_item)
 
     prompt = "\n".join(e["text"] for e in turn["items"][0]["content"] if e["type"] == "text")
-    if mode in {"awaiting_approval", "self_approve"} or "CANVAS_C0_PROBE_APPROVAL" in prompt:
+    if mode in {"awaiting_approval", "self_approve"} or ("CANVAS_C0_PROBE_APPROVAL" in prompt and mode != "probe_no_approval"):
         _request_approval(state, thread_id, turn)
         return True
     if (mode == "slow_budget" or (mode == "ignore_interrupt" and "CANVAS_C0_PROBE_" not in prompt)

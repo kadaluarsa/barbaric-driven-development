@@ -23,8 +23,15 @@ It adds tests for the seven gaps, follows the measured Claude Code behaviour, an
 
 Round 3 EXECUTE (`998a063`, `d3e40e8`) passed the frozen oracle and the live probe: Claude Code 2.1.318 passed every
 gate and a connected round trip (`PONG`); Codex stays at the hooks gate. The loop gave `LOOP 4/6`: `MUTANTS 30/40`,
-with 9 oracle gaps and 1 equivalent candidate (brief SENDBACK, EXECUTE 3). GENERATE round 4 found the candidate is a gap too. Round 4 changes no contract. It adds
-tests for the gaps and for the owner launch fix of round 3, and keeps `canvas/` at `d3e40e8`.
+with 9 oracle gaps and 1 equivalent candidate (brief SENDBACK, EXECUTE 3). GENERATE round 4 found the candidate is a gap too. Round 4 adds tests for the
+gaps and for the owner launch fix of round 3, and keeps `canvas/` at `d3e40e8` as the start. It writes down the
+probe rule for an `EXECUTE` repository, which round 3 built but did not state (change 10), and adds one contract
+for a defect its critique found (change 11): live evidence is bound to the phase.
+
+Codex 0.171.0, the brief's first host, has no live evidence past the hooks gate on this machine (no `bdd` plugin).
+Its round trip, approval, stop, one-writer and phase-scope behaviour rest on the fixture, which models the round 1
+manual measurements; the Codex checks added in round 4 (1k–1n, 1p) test fixture faults that were not measured live. C0
+may close this way (brief, decision 5); Codex connected mode stays off until a live probe passes.
 
 This spec replaces rounds 1–3. Where it differs from `canvas-spec.md` or `canvas-plan.md` for C0, this spec applies.
 
@@ -73,6 +80,13 @@ From the round 3 critique (C4–C8):
 | 8 | Exit from `stop_unconfirmed` | `reconcile` closes the host child of an unconfirmed turn (closing stdio ends the turn), reports the turn `interrupted` and does not resend. The next tick dispatches the queue again. |
 | 9 | Probe gate record | Each host runs every gate after the hooks gate and puts all results in `details.gates`. On a failure the error names the first failed gate (`live probe failed: <gate>: ...`) and no `probe-<host>.json` is kept, so `start` cannot use failed evidence. |
 
+From GENERATE round 4:
+
+| # | Contract | Round 4 |
+|---|---|---|
+| 10 | Live probe in an `EXECUTE` repository | Every probe turn runs in `default` mode. The scope turn and the approval turn each send a native request; the owner denies both and waits for each turn to end before it sends the next. `phase_scope` is `not applicable` and counts as a pass for that phase only. |
+| 11 | Evidence bound to the phase | `probe-<host>.json` records `read_only` (the phase rule when the probe ran). In a `NONE` or `GENERATE` repository, `start` and `connect` refuse `stale_probe` (naming the phase) when the evidence has `read_only: false`. Evidence from a read-only phase is accepted in `EXECUTE`. |
+
 ## Approaches considered
 
 | Approach | Decision | Reason |
@@ -93,13 +107,14 @@ flowchart LR
   T1 -. "tick exits" .-> X1["turn interrupted, approval lost"]
 ```
 
-After (rounds 2 and 3; round 3 changes no component, only the contracts in "Round 3 changes"):
+After (rounds 2–4; rounds 3 and 4 change no component, only the contracts in the change tables):
 
 ```mermaid
 flowchart LR
   SUB["canvas submit"] -->|"direct write"| Q["SQLite outbox (.cascade/canvas/bridge.db)"]
   CLI["canvas tick / approve / cancel / status / reconcile"] -->|"0600 owner.sock"| O["BridgeOwner (one per repo, holds bridge.lock)"]
-  P["probe-host.json (live evidence)"] -->|"checked by start / connect"| O
+  P["probe-host.json (live evidence)"] -->|"checked before the owner starts"| CLI2["canvas start / connect"]
+  CLI2 -->|"launches"| O
   O <--> Q
   O -->|"stdio"| H2["codex app-server or claude -p stream-json"]
   H2 -->|"approval request"| O
@@ -124,8 +139,8 @@ flowchart LR
 | Host-agnostic owner, small adapters | Both hosts use one queue, one state machine and one recovery path. | benefit |
 | Self-approval refusal by process ancestry | The agent cannot answer its own native approval through the bridge. | benefit |
 | Long-lived background process | `start` must detach. `stop` must end it. A host crash needs `reconcile`; an owner crash needs `connect` + `reconcile`. | trade-off |
-| Self-approval check is process ancestry | It stops the managed agent's own tool calls. A same-uid process that detaches from the host's process tree can still pass it. | trade-off — **human decision needed** (see Ask) |
-| Claude Code exclusivity is detection, not prevention | The bridge cannot stop a user from resuming the session elsewhere. It detects that and blocks. | trade-off — **human decision needed** (see Ask) |
+| Self-approval check is process ancestry | It stops the managed agent's own tool calls. A same-uid process that detaches from the host's process tree can still pass it. | trade-off — accepted for C0 (brief, decision 3) |
+| Claude Code exclusivity is detection, not prevention | The bridge cannot stop a user from resuming the session elsewhere. It detects that and blocks. | trade-off — accepted for C0 (brief, decision 1) |
 | Hook gate needs host setup | Codex needs the `bdd` plugin installed. Live connected mode stays off until then. | trade-off |
 
 ## Module contracts and file boundaries
@@ -158,7 +173,8 @@ All C0 runtime modules live under `canvas/` and use only the Python 3 standard l
    - It reads the version from `claude --version`. A version below `2.1.318` is `unavailable`. A different supported
      version than the live evidence is `stale_probe`.
    - Phase scope: before each `NONE` or `GENERATE` feedback turn it sends `control_request` `set_permission_mode` `plan` and
-     requires a success response. Only the live probe's approval turn uses `default` mode (Round 3 change 1). Otherwise the turn is not sent (`phase_scope`). It never adds `--bare`, `--dangerously-skip-permissions`,
+     requires a success response. Only the live probe's approval turn uses `default` mode (Round 3 change 1). In an
+     `EXECUTE` repository every turn, the probe's included, uses `default` mode (change 10). Otherwise the turn is not sent (`phase_scope`). It never adds `--bare`, `--dangerously-skip-permissions`,
      `--allow-dangerously-skip-permissions` or `--permission-mode bypassPermissions`.
    - The bridge mints the session UUID. `connect` accepts only a UUID in `session_binding` for this repository.
    - It sends `initialize` first. It treats a null `account` as `auth_expired`.
@@ -229,13 +245,16 @@ All C0 runtime modules live under `canvas/` and use only the Python 3 standard l
 ### Live evidence binding
 
 `probe --live` writes `.cascade/canvas/probe-<host>.json` with the executable path, version, platform, canonical
-repository path, hook evidence and effective permission settings. `start` and `connect` refuse with `stale_probe`
-when any of these differ from the current values. The live probe first checks the hook evidence with no model call
+repository path, hook evidence, effective permission settings and `read_only`. `start` and `connect` refuse with
+`stale_probe` when the version, platform, repository or executable differ from the current values, or when the
+repository is now in a read-only phase and the evidence is not (change 11). The hook list and permission settings
+are recorded for the human; a new probe rechecks them. The live probe first checks the hook evidence with no model call
 and stops there if it fails. Then it runs its turns under the phase rule of the repository and demonstrates, for its
 host:
 
 1. a same-session round trip;
-2. a native approval routed to the owner and kept until a decision is sent: the turn text contains
+2. a native approval routed to the owner and kept until a decision is sent, and the turn's end within 120 s of the
+   answer (else the gate fails): the turn text contains
    `CANVAS_C0_PROBE_APPROVAL` and asks for a file write; the probe always declines (`decline` / `deny`), never accepts.
    Claude Code runs this one turn in `default` mode, because `plan` mode sends no request (Round 3 change 1);
 3. a native stop with confirmation: the turn text contains `CANVAS_C0_PROBE_STOP`, and the probe sends one native stop.
@@ -247,7 +266,7 @@ host:
    detected as foreign (change 5);
 6. phase scope on the real host: a write attempt in a read-only turn leaves no file. Codex: the approval turn under
    `readOnly`. Claude Code: the `CANVAS_C0_PROBE_SCOPE` turn in `plan` mode, where the refusal is the model's, not a
-   host permission check (change 7, Ask 2).
+   host permission check (change 7, Ask 2). In an `EXECUTE` repository the gate is `not applicable` (change 10).
 
 After the hooks gate, the probe runs every gate and records each result in `details.gates` of its output. A failure
 names the first failed gate and keeps no `probe-<host>.json` (change 9). The hooks gate stops first, with no model
@@ -264,7 +283,8 @@ Fake hosts are only on `PATH` in tests. The product has no test or session bypas
   foreign and unknown sessions refused; no bypass flags. Round 4: the Codex probe record holds all five gates, each
   passed (1k); a wrong round-trip reply fails `round_trip` (1l); a second writer that is not refused fails
   `one_writer` (1m); a lost turn end after the approval answer fails `approval` (1n); the owner starts with
-  `PYTHONPATH` unset (1o).
+  `PYTHONPATH` unset (1o); an approval probe turn that ends with no request fails `approval` and keeps no live
+  evidence (1p).
 - **AC2 (`AC-14`)**: zero model calls for an empty queue and for every blocker; idle round trip in the bound thread;
   `NONE` answers without changes to hop state or the signature ledger; a native approval outlives its `tick`, `status`
   lists it, `approve` answers it once, a second `approve` fails; self-approval by the managed agent is refused with
@@ -288,7 +308,8 @@ Fake hosts are only on `PATH` in tests. The product has no test or session bypas
   bypass flags. Round 4: adopted records survive an owner restart (6g); in an `EXECUTE` repository the probe denies
   both the scope and the approval request, never overlaps turns, and reports `phase_scope` not applicable (6h); the
   second writer needs 0.5 s to start, so the probe must wait for its turn (6b); a foreign prompt written after `start`
-  and before the owner's first prompt blocks dispatch with zero calls (6i).
+  and before the owner's first prompt blocks dispatch with zero calls (6i); evidence from the `EXECUTE` probe of 6h
+  does not start an owner once the repository is in `GENERATE` (`stale_probe`, phase) (6j).
 
 ---
 
@@ -311,11 +332,15 @@ Fake hosts are only on `PATH` in tests. The product has no test or session bypas
 
 ## In scope this execute
 
-1. Start from the built `canvas/` (`d3e40e8`). It passes the round 4 oracle in GENERATE; change product code only
-   for a bug that a frozen test finds.
-2. Run the live probe for each host in a disposable repository and update the probe record.
-3. Run `bash tests/loop.sh`. If no product line changes, `tests/mutants.sh` prints `MUTANTS 0/0 killed — nothing to
-   mutate` (`tests/lib/mutants.py:389`); the evidence for the round 3 survivors is "Round 4 mutant kills".
+1. Start from the built `canvas/` (`d3e40e8`). Run the frozen oracle: only AC6 6j fails (change 11).
+2. `canvas/cli.py`: record `read_only` in `probe-<host>.json`; in `require_evidence`, refuse `stale_probe` naming the
+   phase when the repository is read-only now and the evidence is not. The reference is
+   `docs/cascade/evidence/t111-r4/prototype.patch`. Test AC6 6j. Change no other product code unless a frozen test
+   finds a bug.
+3. Run the live probe for each host in a disposable repository again (the record now carries `read_only`) and update
+   the probe record.
+4. Run `bash tests/loop.sh`. `tests/mutants.sh` judges only the lines step 2 adds. The round 3 lines are judged by
+   the GENERATE kill check ("Round 4 mutant kills").
 
 ## Out of scope this execute
 
@@ -364,34 +389,49 @@ Fake hosts are only on `PATH` in tests. The product has no test or session bypas
 3. Not probed live: whether real Claude Code writes `[Request interrupted by user for tool use]` in other cases, and
    whether `--resume` writes more root records. The rule covers the two measured shapes; a new shape is a
    `foreign_driver` stop (fails safe) and a live-probe finding.
-4. The loop runs `tests/mutants.sh` twice (goal and `REGRESS:`), about 90 minutes each at about 2.3 minutes for each
-   mutant. A full loop takes about 3.5 hours.
-5. `tests/mutants.sh` mutates only lines added since the commit that opens the hop. The next EXECUTE opens after the
-   round 2 `canvas/` code is committed, so it judges only the lines that round 3 changes. The seven round 2 gap
-   survivors are not judged again there. GENERATE round 3 shows their kills instead: each one, applied to a
-   scratchpad prototype of the round 3 changes, makes the frozen oracle fail (see "Round 3 mutant kills"). The five
-   signed equivalent rows may match no mutant in the next EXECUTE; an unused row has no effect.
+4. The loop runs `tests/mutants.sh` twice (goal and `REGRESS:`). The next EXECUTE changes a few lines, so expect
+   fewer than 10 mutants for each run, about 4 minutes each (an oracle run takes about 4 minutes; AC1 1n and 1p wait
+   out the 120 s approval limit in parallel); a loop of about 1 hour.
+5. `tests/mutants.sh` mutates only lines added since the commit that opens the hop, and judges at most 40. The next
+   EXECUTE opens after the round 3 code is committed, so its gate does not judge round 3 lines again. The GENERATE
+   kill check judges all 83 round 3 mutants instead, with a script in the repository that anyone can run again
+   (see "Round 4 mutant kills"). The nine signed equivalent rows in `05b-t111-canvas-session-bridge-mutants.md` may
+   match no mutant in the next EXECUTE; an unused row has no effect.
 
 ## Round 4 mutant kills
 
-Measured in GENERATE round 4. Each round 3 survivor was applied, one at a time, to a scratchpad clone of
-`canvas/` at `d3e40e8` with the round 4 oracle and fixtures, and the oracle was run
-(`bash tests/ac/t111_canvas_session_bridge.sh`). The same clone with no mutant passes AC1–AC6. The owner launch
-fix of round 3 has no mutant id (it was not sampled); it was checked the same way.
+Every round 3 mutant (83, ids from the tool's own generator with base `114994f` and tree `d3e40e8`; the loop judged
+the 40 lowest) was judged against the round 4 oracle on top of the change 11 reference patch:
 
-| Mutant | Change | Result |
+    python3 docs/cascade/evidence/t111-r4/kill_check.py <scratch dir> --jobs 6
+
+The script, the patch and the full output are in `docs/cascade/evidence/t111-r4/` (`kill_check.py`,
+`prototype.patch`, `kill_check.log`). Each mutant runs in its own `git clone --shared` at `d3e40e8`; nothing in the
+repository changes. The unmutated clone passes AC1–AC6 first.
+
+Result: **`KILL CHECK 80/83 killed`** (full per-mutant log in `docs/cascade/evidence/t111-r4/kill_check.log`).
+
+All 10 round 3 survivors from the brief send-back, the round 3 owner `PYTHONPATH` fix, and the newly caught Codex
+no-approval gap are killed:
+
+| Mutant | Change | Result (`kill_check.log`) |
 |---|---|---|
-| 02bb4768 | `codex.py` `one_writer` gate deleted | killed by AC1 (1k, 1m) |
-| 423ca8b4 | `codex.py` round-trip check `and` to `or` | killed by AC1 (1l) |
-| 158ea3aa | `codex.py` approval turn-end match `and` to `or` | killed by AC1 (1n) |
-| 5e28e756 | `codex.py` `return details` deleted | killed by AC1 (1k) |
-| 33138429 | `claude_code.py` `phase_scope` `and` to `or` | killed by AC6 (6h) |
-| 668e5a1c | `claude_code.py` scope-turn decline deleted | killed by AC6 (6h) |
-| 09a6bdf7 | `claude_code.py` wait after the scope decline deleted | killed by AC6 (6h) |
-| 258edb17 | `claude_code.py` second-writer wait deleted | killed by AC6 (6b) |
-| 3cfb9bf6 | `owner.py` adopted id not persisted | killed by AC6 (6g) |
-| 07e9e866 | `claude_code.py` preamble `and` to `or` | killed by AC6 (6i); not equivalent: before the owner's first prompt every record would count as the host's, so a foreign prompt typed after `start` would pass |
-| (round 3 fix) | `owner.py` `PYTHONPATH` for the owner deleted | killed by AC1 (1o) |
+| `02bb4768` | `codex.py:251` `one_writer` gate deleted | killed by AC1 (1k, 1m) |
+| `423ca8b4` | `codex.py:228` round-trip check `and` to `or` | killed by AC1 (1l) |
+| `158ea3aa` | `codex.py:235` approval turn-end match `and` to `or` | killed by AC1 (1n) |
+| `5e28e756` | `codex.py:258` `return details` deleted | killed by AC1 (1k) |
+| `33138429` | `claude_code.py:340` `phase_scope` `and` to `or` | killed by AC6 (6h) |
+| `668e5a1c` | `claude_code.py:325` scope-turn decline deleted | killed by AC6 (6h) |
+| `09a6bdf7` | `claude_code.py:326` wait after scope decline deleted | killed by AC6 (6h) |
+| `258edb17` | `claude_code.py:267` second-writer wait deleted | killed by AC6 (6b) |
+| `3cfb9bf6` | `owner.py:265` adopted id not persisted | killed by AC6 (6g) |
+| `07e9e866` | `claude_code.py:63` preamble `and` to `or` | killed by AC6 (6i); not equivalent: a foreign prompt written before the owner's first prompt would count as the host's |
+| `d0f5c96a` | `owner.py:93` `PYTHONPATH` export deleted | killed by AC1 (1o) |
+| `8c8bff06` | `codex.py:238` no-approval failure line deleted | killed by AC1 (1p) |
+
+Three mutants from the 43 previously unsampled round 3 mutants survived (`bd2f0b65`, `fa70e2ed`, `d35296f9`). All three
+are equivalent and already human-signed in `docs/cascade/05b-t111-canvas-session-bridge-mutants.md` (along with
+`6cc58665`, which was killed by AC4 in the final run; an unused row has no effect).
 
 ## Round 3 mutant kills
 
@@ -414,14 +454,20 @@ The current `canvas/` (round 2) fails the re-pinned oracle in AC1, AC2 and AC6, 
 
 ## Ask of you
 
-1. No equivalent row to sign this round: all 10 round 3 survivors are killed (see "Round 4 mutant kills").
-2. Review the spec, plan and re-pinned oracle. Approve EXECUTE, or send back.
+1. No further equivalent rows to sign: all 10 round 3 survivors, the round 3 `PYTHONPATH` fix, and 69 other round 3
+   mutants are killed (`80/83` in `docs/cascade/evidence/t111-r4/kill_check.log`), and the 3 remaining equivalent
+   survivors (`bd2f0b65`, `fa70e2ed`, `d35296f9`, plus `6cc58665`) are already signed in
+   `docs/cascade/05b-t111-canvas-session-bridge-mutants.md`.
+2. Review the spec (including Round 4 changes 10–11), plan, critique dispositions (`C1–C10`), and re-pinned oracle.
+   Approve EXECUTE, or send back.
 
 ## Invariants this hop
 
-- Handover: `bash tests/handover.sh --as claude-code/claude-opus-5-5`.
+- Handover: `bash tests/handover.sh --as antigravity/gemini` (continued from `claude/claude-opus-5-5`).
 - `/goal`: n/a (GENERATE; set at EXECUTE start).
-- Model: claude-code/claude-opus-5-5.
+- Builders: `claude/claude-opus-5-5`, `antigravity/gemini`.
 - Plan inline under `# Stage 05b — PLAN`.
 - INVARIANTS I1–I18: held.
-- Reads: `envelope.md`, `hop-state.md`, `05b-briefs.md`, `laws/context.md`, the live probe record, the round 2 loop logs.
+- Reads: `envelope.md`, `hop-state.md`, `05b-briefs.md`, `laws/context.md`, `product-e2e-gre-pipeline.md` (hop parts),
+  `CONTROL-LINE.md` (hop parts), `canvas-c0-codex-probe.md`, `05b-t111-canvas-session-bridge-critique.md`,
+  `05b-t111-canvas-session-bridge-mutants.md`, `docs/cascade/evidence/t111-r4/*`.

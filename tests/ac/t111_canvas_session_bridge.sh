@@ -154,6 +154,11 @@ R1L="$TMP/r1-lost"; mkrepo "$R1L"
 fmode "$TMP/state1l.json" probe_lost_end
 FAKE_CODEX_STATE="$TMP/state1l.json" python3 -m canvas probe --repo "$R1L" --host codex --live > "$TMP/lost.out" 2>&1 &
 LOST_PID=$!
+# 1p (also waits out 120 s): an approval probe turn that ends with no request fails the approval gate
+R1N="$TMP/r1-noapp"; mkrepo "$R1N"
+fmode "$TMP/state1n.json" probe_no_approval
+FAKE_CODEX_STATE="$TMP/state1n.json" python3 -m canvas probe --repo "$R1N" --host codex --live > "$TMP/noapp.out" 2>&1 &
+NOAPP_PID=$!
 
 old_out="$(FAKE_CODEX_VERSION="0.45.0" cv probe --repo "$R1" --host codex 2>&1)"; old_rc=$?
 [[ "$old_rc" -ne 0 && "$old_out" == *unavailable* ]] || { ok=0; echo "  legacy Codex was not refused: $old_out"; }
@@ -343,6 +348,14 @@ d = json.loads(sys.argv[1]); gates = d["details"]["gates"]
 assert d["error"].startswith("live probe failed: approval"), d["error"]
 assert gates["approval"].startswith("fail") and gates["round_trip"] == "pass", gates
 PY
+wait "$NOAPP_PID"
+python3 - "$(cat "$TMP/noapp.out")" <<'PY' || { ok=0; echo "  approval turn without a request not named: $(cat "$TMP/noapp.out")"; }
+import json, sys
+d = json.loads(sys.argv[1]); gates = d["details"]["gates"]
+assert d["error"].startswith("live probe failed: approval"), d["error"]
+assert gates["approval"].startswith("fail"), gates
+PY
+[[ ! -e "$R1N/.cascade/canvas/probe-codex.json" ]] || { ok=0; echo "  failed probe left live evidence"; }
 t AC1 "$ok" "discovery alone never enables start; live evidence bound to version; one owner outlives the CLI and stops cleanly; native single writer and foreign sessions refused; no bypass flags"
 
 # ---------- AC2: state machine on the owner; approvals kept for a human ----------
@@ -852,6 +865,12 @@ assert kinds.get("CANVAS_C0_PROBE_APPROVAL") == "default", kinds
 assert {"CANVAS_C0_PROBE_ROUNDTRIP", "CANVAS_C0_PROBE_SCOPE", "CANVAS_C0_PROBE_STOP", "CANVAS_C0_PROBE_WRITER"} <= set(kinds), kinds
 assert all(mode == "plan" for probe, mode in kinds.items() if probe != "CANVAS_C0_PROBE_APPROVAL"), kinds
 PY
+python3 - "$R6/.cascade/canvas/probe-claude-code.json" <<'PY' || { ok=0; echo "  claude-code probe record gates"; }
+import json, sys
+gates = json.load(open(sys.argv[1]))["details"]["gates"]
+assert set(gates) == {"round_trip", "approval", "phase_scope", "stop", "one_writer"}, gates
+assert gates["phase_scope"].startswith("pass") and all(v.startswith("pass") for v in gates.values()), gates
+PY
 FAKE_CLAUDE_VERSION="2.1.319" cv start --repo "$R6" --host claude-code >/dev/null 2>&1 && { ok=0; echo "  stale claude evidence accepted"; }
 s6="$(cv start --repo "$R6" --host claude-code)" || { ok=0; echo "  claude-code start failed: $s6"; }
 sid6="$(jget "$s6" session_id)"
@@ -956,7 +975,8 @@ cv submit --repo "$R6" --slice s1 --thread t1 --anchor n1 --body 'After restart'
 g_tick="$(tick --repo "$R6")"
 [[ "$(jget "$g_tick" results 0 status 2>/dev/null)" == "answered" ]] || { ok=0; echo "  adopted record foreign again after restart: $g_tick"; }
 
-# 6i. A foreign prompt written after start and before the owner's first prompt blocks dispatch
+# 6i. A foreign prompt written after start and before the owner's first prompt blocks dispatch (list content, as the
+#     host writes typed prompts; 6e covers string content)
 R6P="$TMP/r6p"; mkrepo "$R6P"
 export FAKE_CLAUDE_STATE="$TMP/claude6p.json"
 cv probe --repo "$R6P" --host claude-code --live >/dev/null
@@ -968,7 +988,8 @@ path, sid = sys.argv[1:]
 last = [json.loads(l) for l in open(path) if l.strip()][-1]
 with open(path, "a") as fh:
     fh.write(json.dumps({"type": "user", "uuid": "foreign-early", "parentUuid": last["uuid"], "sessionId": sid,
-                         "message": {"role": "user", "content": "typed before the bridge sent anything"}}) + "\n")
+                         "message": {"role": "user",
+                                     "content": [{"type": "text", "text": "typed before the bridge sent anything"}]}}) + "\n")
 PY
 cv submit --repo "$R6P" --slice s1 --thread t1 --anchor n1 --body 'First' --request-id p1 >/dev/null
 p_before="$(ctr)"
@@ -995,6 +1016,12 @@ assert answered == ["CANVAS_C0_PROBE_APPROVAL", "CANVAS_C0_PROBE_SCOPE"], (probe
 assert state.get("overlaps", 0) == 0, state.get("overlaps")
 assert {k["mode"] for k in state["turn_kinds"]} == {"default"}, state["turn_kinds"]
 PY
+
+# 6j. Evidence from a phase that allows writes does not start a read-only phase (stale_probe names the phase)
+printf 'CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: s1\n' > "$R6X/docs/cascade/hop-state.md"
+j_out="$(FAKE_CLAUDE_STATE="$TMP/claude6x.json" cv start --repo "$R6X" --host claude-code 2>&1)" \
+  && { ok=0; echo "  EXECUTE-phase evidence started a GENERATE owner: $j_out"; cv stop --repo "$R6X" >/dev/null 2>&1; }
+[[ "$j_out" == *stale_probe* && "$j_out" == *phase* ]] || { ok=0; echo "  phase change not named stale: $j_out"; }
 
 # 6f. Host crash: reply recovered from the transcript once; send without reply -> delivery_uncertain
 R6R="$TMP/r6r"; mkrepo "$R6R"

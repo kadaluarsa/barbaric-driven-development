@@ -29,7 +29,7 @@ Round 4 (EXECUTE round 3 mutants):
   * after the owner answers a probe request, the turn ends 0.3 s later, as a real model keeps working; a user
     message that arrives while a turn is still active is counted in `overlaps`;
   * a `CANVAS_C0_PROBE_WRITER` turn starts 0.5 s after it arrives (process start-up), and a process whose stdin
-    closes before then writes nothing for it.
+    closes before then writes and records nothing for it (no `turn_kinds` entry).
 """
 from __future__ import annotations
 
@@ -157,18 +157,18 @@ class Session:
         text = content if isinstance(content, str) else "\n".join(
             c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text")
         probe = re.search(r"\bCANVAS_C0_PROBE_[A-Z]+\b", text)
-        if not delayed:
-            state["turn_start_calls"] += 1
-            if self.turn is not None:
-                state["overlaps"] = state.get("overlaps", 0) + 1
-            state["turn_permission_modes"].append(self.permission_mode)
-            state["turn_kinds"].append({"mode": self.permission_mode, "probe": probe[0] if probe else None})
-            _save(state)
-            if probe and probe[0] == "CANVAS_C0_PROBE_WRITER":
-                timer = threading.Timer(0.5, self.user, args=(msg, True))
-                timer.daemon = True  # dies with the process if stdin closes first
-                timer.start()
-                return None
+        writer = bool(probe) and probe[0] == "CANVAS_C0_PROBE_WRITER"
+        if writer and not delayed:
+            timer = threading.Timer(0.5, self.user, args=(msg, True))
+            timer.daemon = True  # dies with the process if stdin closes first; the turn is then never recorded
+            timer.start()
+            return None
+        state["turn_start_calls"] += 1
+        if self.turn is not None:
+            state["overlaps"] = state.get("overlaps", 0) + 1
+        state["turn_permission_modes"].append(self.permission_mode)
+        state["turn_kinds"].append({"mode": self.permission_mode, "probe": probe[0] if probe else None})
+        _save(state)
         try:
             batch_id, qids = _batch(text)
         except ValueError as exc:

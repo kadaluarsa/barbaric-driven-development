@@ -117,3 +117,18 @@
   fixture oracle passes and the probe record shows each live gate result, even if no host reaches connected mode;
   (3) the self-approval check by process ancestry is accepted for C0 with its same-uid detach limit; a stronger human
   confirmation belongs to the C1 browser UI.
+  SENDBACK (human, 2026-11-27, EXECUTE 2): LOOP 4/6. The build (`canvas/`, f44de15 and cf3c8af) passes the frozen
+  oracle (AC1–AC6), D1, lint and enforcement. `tests/mutants.sh` gave `MUTANTS 28/40 killed`, in the goal and in
+  `REGRESS:`. Of the 12 survivors, 5 look equivalent (02884988, 038354da, 03b29cfa, 03f72bea, 052aa1b6) and 7 are
+  oracle gaps: 00390744 (`native_approval` blocker with no active turn), 025cf25d (`stale_probe` executable binding),
+  032721a0 (approval `input` on `accept`), 04113b04 (a batch left open by a dead owner must block dispatch before
+  `reconcile`), 0411603b (live-probe stop gate with an unconfirmed stop), 0457f508 (budget `stop_unconfirmed`),
+  05ebbcfa (Linux `SO_PEERCRED`). The live probe (docs/cascade/canvas-c0-codex-probe.md, "EXECUTE round 2") kept
+  both hosts unavailable: Codex fails the hooks gate (no `bdd` plugin); Claude Code in `plan` mode sends no
+  `can_use_tool` (the model refuses writes itself, and the host runs `python3` and `curl` without asking), and the
+  ownership rule flags host-written records (root `attachment` records from `SessionStart`, `[Request interrupted
+  by user]`). GENERATE again: oracle tests and fixture modes for the 7 gaps (an ignored or refused interrupt, a tick
+  between `connect` and `reconcile` after an owner crash, an `accept` decision, a moved executable, a Linux or
+  simulated `SO_PEERCRED` peer check); decide the Claude Code approval gate under `plan` mode and the ownership-rule
+  shapes; carry the equivalent rows for the human to sign; re-pin. Keep the built `canvas/` code as the starting
+  point for the next EXECUTE.

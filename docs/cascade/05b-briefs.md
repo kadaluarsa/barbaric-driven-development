@@ -138,3 +138,16 @@
   session under it (critique C2); (3) root non-prompt records before the owner's first prompt and the
   `[Request interrupted by user]` record are the host's; (5) C0 may close with fixture proof plus the live probe record
   when no host passes every gate (critique C1). The 5 equivalent-mutant rows were signed during GENERATE 3.
+  SENDBACK (human, 2026-11-27, EXECUTE 3): LOOP 4/6. The build (`canvas/` at d3e40e8) passes the frozen oracle
+  (AC1–AC6), D1, lint and enforcement. `tests/mutants.sh` gave `MUTANTS 30/40 killed (the 40 lowest ids of 83)`, in
+  the goal and in `REGRESS:`. Survivors: 02bb4768 (Codex `one_writer` gate deleted), 423ca8b4 (Codex round-trip check
+  `and`->`or`), 158ea3aa (Codex approval turn-end match), 5e28e756 (Codex `probe_live` returns no details), 33138429,
+  668e5a1c, 09a6bdf7 (Claude Code scope turn and `phase_scope` outside `plan` mode, never run in an EXECUTE repository),
+  258edb17 (second-writer wait deleted), 3cfb9bf6 (adopted ids not persisted across an owner restart): oracle gaps;
+  07e9e866 (preamble `and`->`or`): equivalent candidate. Live (canvas-c0-codex-probe.md, "EXECUTE round 3"): Claude Code
+  2.1.318 passes every gate and a connected round trip (`PONG`); Codex stays at the hooks gate (no `bdd` plugin). The
+  hop also fixed the owner launch for a target repository outside this one (`PYTHONPATH`), with no oracle test yet.
+  GENERATE round 4: oracle tests and fixture modes for the 9 gaps and the owner launch; show each survivor killed
+  against the current `canvas/` (the next EXECUTE mutates only lines it changes); draft the equivalent row for the
+  human. Keep the built `canvas/` code (d3e40e8) as the starting point; product code changes only for a bug a new
+  test finds.

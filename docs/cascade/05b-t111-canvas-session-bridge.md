@@ -1,4 +1,4 @@
-# Stage 05b — t111-canvas-session-bridge — SPEC (GENERATE round 3)
+# Stage 05b — t111-canvas-session-bridge — SPEC (GENERATE round 4)
 
 ## Problem and scope
 
@@ -21,7 +21,12 @@ check. The live probe also kept both hosts unavailable (brief SENDBACK, EXECUTE 
 It adds tests for the seven gaps, follows the measured Claude Code behaviour, and changes three contracts (see
 "Round 3 changes"). The next EXECUTE starts from the built `canvas/` code.
 
-This spec replaces rounds 1 and 2. Where it differs from `canvas-spec.md` or `canvas-plan.md` for C0, this spec applies.
+Round 3 EXECUTE (`998a063`, `d3e40e8`) passed the frozen oracle and the live probe: Claude Code 2.1.318 passed every
+gate and a connected round trip (`PONG`); Codex stays at the hooks gate. The loop gave `LOOP 4/6`: `MUTANTS 30/40`,
+with 9 oracle gaps and 1 equivalent candidate (brief SENDBACK, EXECUTE 3). Round 4 changes no contract. It adds
+tests for the gaps and for the owner launch fix of round 3, and keeps `canvas/` at `d3e40e8`.
+
+This spec replaces rounds 1–3. Where it differs from `canvas-spec.md` or `canvas-plan.md` for C0, this spec applies.
 
 Out of scope: the canvas HTTP server and browser UI (`C1`), a second hidden agent loop or model runtime, attachment to
 an arbitrary terminal or TUI, prompt-hook context changes (`D1` stays unchanged), evidence collection (`C2`), graph
@@ -177,7 +182,8 @@ All C0 runtime modules live under `canvas/` and use only the Python 3 standard l
 5. `canvas/owner.py` — `BridgeOwner`
    - `start` and `connect` launch the owner as a detached process. The owner closes the caller's stdin, stdout and stderr,
      writes `.cascade/canvas/owner.pid` and `owner.log`, holds `.cascade/canvas/bridge.lock` (`flock`) for its life, and
-     listens on `.cascade/canvas/owner.sock` with mode `0600`.
+     listens on `.cascade/canvas/owner.sock` with mode `0600`. The owner gets this package's location in its
+     `PYTHONPATH`, so it starts for any target repository (round 3 fix; AC1 1o).
    - The owner is the only process that holds the host child's stdio. It reads host events continuously. It persists
      replies, approval resolutions and turn ends when they arrive, not only during a `tick`.
    - It refuses a socket request from a process whose ancestry contains the host child's PID (macOS `LOCAL_PEERPID`,
@@ -255,7 +261,10 @@ Fake hosts are only on `PATH` in tests. The product has no test or session bypas
   an unconfirmed native stop fails the live probe and is named as the failed gate in `details.gates` (1i); the peer pid is read on Linux and macOS with the right `getsockopt` arguments (1j); legacy Codex unavailable; one owner
   for each repository that outlives the CLI call (`0600` socket, same owner on reattach, second start refused,
   `stop` removes it, held lock reports `busy`); native single writer refused and then accepted after release;
-  foreign and unknown sessions refused; no bypass flags.
+  foreign and unknown sessions refused; no bypass flags. Round 4: the Codex probe record holds all five gates, each
+  passed (1k); a wrong round-trip reply fails `round_trip` (1l); a second writer that is not refused fails
+  `one_writer` (1m); a lost turn end after the approval answer fails `approval` (1n); the owner starts with
+  `PYTHONPATH` unset (1o).
 - **AC2 (`AC-14`)**: zero model calls for an empty queue and for every blocker; idle round trip in the bound thread;
   `NONE` answers without changes to hop state or the signature ledger; a native approval outlives its `tick`, `status`
   lists it, `approve` answers it once, a second `approve` fails; self-approval by the managed agent is refused with
@@ -276,7 +285,9 @@ Fake hosts are only on `PATH` in tests. The product has no test or session bypas
   stop and second-writer turns (6b); `resume` after a foreign write lets dispatch continue (6e); `--replay-user-messages`; stale version refused; bridge-minted session
   only; round trip; permission kept until `approve` (`deny` recorded); self-approval refused; foreign transcript write
   blocks with zero calls; transcript recovery (reply after crash, `delivery_uncertain` after send without reply); no
-  bypass flags.
+  bypass flags. Round 4: adopted records survive an owner restart (6g); in an `EXECUTE` repository the probe denies
+  both the scope and the approval request, never overlaps turns, and reports `phase_scope` not applicable (6h); the
+  second writer needs 0.5 s to start, so the probe must wait for its turn (6b).
 
 ---
 
@@ -299,19 +310,11 @@ Fake hosts are only on `PATH` in tests. The product has no test or session bypas
 
 ## In scope this execute
 
-1. Start from the built `canvas/` (`cf3c8af`). Run the frozen oracle and confirm the round 3 failures first.
-2. `canvas/bridge.py`: the round 3 block order (`native_approval` before `busy`, with its id); keep
-   `reconcile_needed` and `stop_unconfirmed` as specified. Test AC2 2h, AC3 3f, AC4 4g.
-3. `canvas/adapters/codex.py` and `claude_code.py`: probe stop confirmation within 10 s; every gate recorded after
-   the hooks gate; Claude Code approval probe turn in `default` mode, scope turn in `plan` mode, a second-writer
-   turn; the round 3 ownership rule. Test AC1 1i, AC6 6b.
-3a. `canvas/owner.py` and `canvas/bridge.py`: `resume` adopts reviewed foreign records; the budget flag only after a
-   confirmed stop; `reconcile` closes the host child of an unconfirmed turn. Test AC4 4g, AC6 6e.
-4. Keep the executable binding and the Linux peer path. Test AC1 1h, 1j.
-5. Run the live probe for each host again in a disposable repository and update the probe record.
-6. Run `bash tests/loop.sh`. For each mutant survivor that is equivalent, draft a `| <id> | equivalent <reason> |` row
-   in `docs/cascade/05b-t111-canvas-session-bridge-mutants.md` for the human to sign, then run the loop again.
-   A survivor that is not equivalent is a send-back.
+1. Start from the built `canvas/` (`d3e40e8`). It passes the round 4 oracle in GENERATE; change product code only
+   for a bug that a frozen test finds.
+2. Run the live probe for each host in a disposable repository and update the probe record.
+3. Run `bash tests/loop.sh`. If no product line changes, `tests/mutants.sh` prints `MUTANTS 0/0 killed — nothing to
+   mutate` (`tests/lib/mutants.py:389`); the evidence for the round 3 survivors is "Round 4 mutant kills".
 
 ## Out of scope this execute
 
@@ -368,6 +371,10 @@ Fake hosts are only on `PATH` in tests. The product has no test or session bypas
    scratchpad prototype of the round 3 changes, makes the frozen oracle fail (see "Round 3 mutant kills"). The five
    signed equivalent rows may match no mutant in the next EXECUTE; an unused row has no effect.
 
+## Round 4 mutant kills
+
+KILL4_RESULTS
+
 ## Round 3 mutant kills
 
 Measured in GENERATE round 3. Each round 2 gap mutant was applied, one at a time, to a scratchpad clone of `canvas/`
@@ -389,26 +396,9 @@ The current `canvas/` (round 2) fails the re-pinned oracle in AC1, AC2 and AC6, 
 
 ## Ask of you
 
-1. **Claude Code approval gate (Round 3 change 1).** Run the probe's approval turn in `default` mode, where the owner
-   always denies it (recommended)? Or keep Claude Code `unavailable` for `GENERATE`/`NONE`?
-2. **Claude Code `plan` mode limit.** In `GENERATE`/`NONE` turns the host runs commands it treats as not changing
-   files without asking the owner (measured: `python3 -c`, `curl` to the network). Codex `readOnly` also blocks
-   network access. This conflicts with "If the host cannot enforce these limits, connected dispatch stays
-   unavailable" (critique C2): `python3 -c` can write a file, so the limit holds only while the model refuses.
-   Accept it for C0 as the host's native rule, with that sentence naming the limit (recommended: the other option
-   removes Claude Code from the review phase, where feedback happens; a stronger rule, for example
-   `--disallowedTools Bash` in plan turns, needs its own live probe)? Or keep Claude Code unavailable for
-   `GENERATE`/`NONE`, which also re-pins AC6?
-3. **Ownership rule shapes (Round 3 change 2).** Accept root non-prompt records before the owner's first prompt and
-   the `[Request interrupted by user]` record as the host's?
-4. **Equivalent mutants.** Sign the 5 rows in `docs/cascade/05b-t111-canvas-session-bridge-mutants.md` (02884988,
-   038354da, 03b29cfa, 03f72bea, 052aa1b6)? They answer round 2's equivalent survivors; the next EXECUTE may draft
-   more for you to sign.
-5. **No live connected host (critique C1).** Codex stops at the hooks gate without the `bdd` plugin, and Claude Code
-   depends on Asks 1–3. Accept closing C0 with fixture proof plus the live probe record when no host passes every
-   gate (as signed in decision 2, recommended), or require one live connected host (install the `bdd` plugin into
-   Codex first)?
-6. Review the spec, plan and re-pinned oracle. Approve EXECUTE, or send back.
+1. **Equivalent mutant.** Sign `| 07e9e866 | equivalent ... |` (preamble `and`→`or`: every record before the owner's
+   first prompt is the host's in both forms)?
+2. Review the spec, plan and re-pinned oracle. Approve EXECUTE, or send back.
 
 ## Invariants this hop
 

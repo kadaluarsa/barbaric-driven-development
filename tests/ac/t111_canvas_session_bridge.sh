@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
-# Frozen acceptance tests for 05b t111-canvas-session-bridge (C0: AC-13–AC-16), GENERATE round 3.
+# Frozen acceptance tests for 05b t111-canvas-session-bridge (C0: AC-13–AC-16), GENERATE round 4.
+# Round 4 closes the oracle gaps that EXECUTE round 3's mutants found (MUTANTS 30/40): the Codex probe record and each
+# of its gates (wrong round-trip reply, a lost turn end after the approval answer, a second writer that is not
+# refused); the Claude Code probe in an EXECUTE repository (scope request answered, no overlapping turns, phase scope
+# not applicable); a second writer that needs time to start; adopted transcript records survive an owner restart;
+# the owner starts for a repository outside this one with PYTHONPATH unset.
 # Round 3 closes the 7 oracle gaps that EXECUTE round 2's mutants found (MUTANTS 28/40): a pending approval names
 # itself on later ticks; a batch left open by a dead owner blocks dispatch until reconcile; an unconfirmed native
 # stop is never taken as confirmed (live probe and budget); `accept` passes the tool input; the live evidence binds
@@ -144,6 +149,12 @@ ok=1
 R1="$TMP/r1"; mkrepo "$R1"
 export FAKE_CODEX_STATE="$TMP/state1.json"
 
+# 1n (started now, read at the end of AC1: it waits out the probe's 120 s turn-end limit)
+R1L="$TMP/r1-lost"; mkrepo "$R1L"
+fmode "$TMP/state1l.json" probe_lost_end
+FAKE_CODEX_STATE="$TMP/state1l.json" python3 -m canvas probe --repo "$R1L" --host codex --live > "$TMP/lost.out" 2>&1 &
+LOST_PID=$!
+
 old_out="$(FAKE_CODEX_VERSION="0.45.0" cv probe --repo "$R1" --host codex 2>&1)"; old_rc=$?
 [[ "$old_rc" -ne 0 && "$old_out" == *unavailable* ]] || { ok=0; echo "  legacy Codex was not refused: $old_out"; }
 cv probe --repo "$R1" --host no-such-host >/dev/null 2>&1 && { ok=0; echo "  unknown host accepted"; }
@@ -171,6 +182,14 @@ import json, sys
 state = json.load(open(sys.argv[1]))
 assert list(state["approval_decisions"].values()) == ["decline"], state["approval_decisions"]
 assert state["interrupt_calls"] >= 1 and any(t["status"] == "interrupted" for t in state["turns"].values()), state
+PY
+# 1k. The Codex probe record carries every gate, each passed
+python3 - "$R1/.cascade/canvas/probe-codex.json" <<'PY' || { ok=0; echo "  codex probe record lacks its gates"; }
+import json, sys
+gates = json.load(open(sys.argv[1]))["details"]["gates"]
+assert set(gates) == {"round_trip", "approval", "phase_scope", "stop", "one_writer"}, gates
+assert all(v.startswith("pass") for v in gates.values()), gates
+assert "active writer" in gates["one_writer"], gates
 PY
 stale_out="$(FAKE_CODEX_VERSION="0.171.1" cv start --repo "$R1" --host codex 2>&1)" \
   && { ok=0; echo "  start accepted live evidence from another version"; }
@@ -280,6 +299,49 @@ try:
     assert owner.peer_pid(s) == 77 and s.args == (0, 0x002, 4), s.args
 finally:
     owner.sys.platform = real
+PY
+
+# 1l. A round-trip reply without the probe marker fails the round_trip gate
+R1W="$TMP/r1-wrong"; mkrepo "$R1W"
+fmode "$TMP/state1w.json" probe_wrong_reply
+wrong_out="$(FAKE_CODEX_STATE="$TMP/state1w.json" cv probe --repo "$R1W" --host codex --live 2>&1)" \
+  && { ok=0; echo "  live probe passed with a wrong round-trip reply"; }
+python3 - "$wrong_out" <<'PY' || { ok=0; echo "  wrong round-trip reply not named: $wrong_out"; }
+import json, sys
+d = json.loads(sys.argv[1]); gates = d["details"]["gates"]
+assert d["error"].startswith("live probe failed: round_trip"), d["error"]
+assert gates["round_trip"].startswith("fail") and all(v.startswith("pass") for k, v in gates.items() if k != "round_trip"), gates
+PY
+
+# 1m. A second process that may resume the held thread fails the one_writer gate
+R1O="$TMP/r1-open"; mkrepo "$R1O"
+fmode "$TMP/state1o.json" writer_open
+open_out="$(FAKE_CODEX_STATE="$TMP/state1o.json" cv probe --repo "$R1O" --host codex --live 2>&1)" \
+  && { ok=0; echo "  live probe passed when a second writer was not refused"; }
+python3 - "$open_out" <<'PY' || { ok=0; echo "  open second writer not named: $open_out"; }
+import json, sys
+d = json.loads(sys.argv[1])
+assert d["error"].startswith("live probe failed: one_writer"), d["error"]
+PY
+[[ ! -e "$R1O/.cascade/canvas/probe-codex.json" ]] || { ok=0; echo "  failed probe left live evidence"; }
+
+# 1o. The owner starts for a repository outside this one when PYTHONPATH is unset
+R1P="$TMP/r1-path"; mkrepo "$R1P"
+export FAKE_CODEX_STATE="$TMP/state1p.json"
+cv probe --repo "$R1P" --host codex --live >/dev/null || { ok=0; echo "  probe for the PYTHONPATH check failed"; }
+path_out="$(cd "$ROOT" && env -u PYTHONPATH python3 -m canvas start --repo "$R1P" --host codex 2>&1)" \
+  || { ok=0; echo "  owner did not start without PYTHONPATH: $path_out"; }
+[[ "$(jget "$path_out" status 2>/dev/null)" == "running" ]] || { ok=0; echo "  start without PYTHONPATH: $path_out"; }
+cv stop --repo "$R1P" >/dev/null 2>&1
+export FAKE_CODEX_STATE="$TMP/state1.json"
+
+# 1n. A turn end that never reaches the owner after the approval answer fails the approval gate
+wait "$LOST_PID"
+python3 - "$(cat "$TMP/lost.out")" <<'PY' || { ok=0; echo "  lost turn end after the approval answer not named: $(cat "$TMP/lost.out")"; }
+import json, sys
+d = json.loads(sys.argv[1]); gates = d["details"]["gates"]
+assert d["error"].startswith("live probe failed: approval"), d["error"]
+assert gates["approval"].startswith("fail") and gates["round_trip"] == "pass", gates
 PY
 t AC1 "$ok" "discovery alone never enables start; live evidence bound to version; one owner outlives the CLI and stops cleanly; native single writer and foreign sessions refused; no bypass flags"
 
@@ -885,6 +947,32 @@ f_tick="$(tick --repo "$R6")"
 cv resume --repo "$R6" >/dev/null
 f_next="$(tick --repo "$R6")"
 [[ "$(jget "$f_next" results 0 status 2>/dev/null)" == "answered" ]] || { ok=0; echo "  resume did not clear the reviewed foreign write: $f_next"; }
+
+# 6g. Adopted records survive an owner restart
+cv stop --repo "$R6" >/dev/null
+sleep 0.2
+g_conn="$(cv connect --repo "$R6" --host claude-code --session "$sid6" 2>&1)" || { ok=0; echo "  reconnect after resume failed: $g_conn"; }
+cv submit --repo "$R6" --slice s1 --thread t1 --anchor n1 --body 'After restart' --request-id c5 >/dev/null
+g_tick="$(tick --repo "$R6")"
+[[ "$(jget "$g_tick" results 0 status 2>/dev/null)" == "answered" ]] || { ok=0; echo "  adopted record foreign again after restart: $g_tick"; }
+
+# 6h. Live probe in an EXECUTE repository: the scope request is answered, turns never overlap, phase scope n/a
+R6X="$TMP/r6x"; mkrepo "$R6X"
+printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: s1\n' > "$R6X/docs/cascade/hop-state.md"
+x_out="$(FAKE_CLAUDE_STATE="$TMP/claude6x.json" cv probe --repo "$R6X" --host claude-code --live 2>&1)" \
+  || { ok=0; echo "  claude-code probe in an EXECUTE repository failed: $x_out"; }
+python3 - "$x_out" "$TMP/claude6x.json" <<'PY' || ok=0
+import json, sys
+d, state = json.loads(sys.argv[1]), json.load(open(sys.argv[2]))
+gates = d["details"]["gates"]
+assert gates["phase_scope"] == "not applicable", gates
+assert all(v.startswith("pass") for k, v in gates.items() if k != "phase_scope"), gates
+probes = state.get("approval_probes", {})
+answered = sorted(probes[r] for r, b in state["approval_decisions"].items() if r in probes and b == "deny")
+assert answered == ["CANVAS_C0_PROBE_APPROVAL", "CANVAS_C0_PROBE_SCOPE"], (probes, state["approval_decisions"])
+assert state.get("overlaps", 0) == 0, state.get("overlaps")
+assert {k["mode"] for k in state["turn_kinds"]} == {"default"}, state["turn_kinds"]
+PY
 
 # 6f. Host crash: reply recovered from the transcript once; send without reply -> delivery_uncertain
 R6R="$TMP/r6r"; mkrepo "$R6R"

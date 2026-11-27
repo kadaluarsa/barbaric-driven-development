@@ -23,6 +23,13 @@ Round 3 adds what the live probe of EXECUTE round 2 measured (canvas-c0-codex-pr
   * `ignore_interrupt`: dispatch turns (no probe marker) stay active, `interrupt` is answered with success, but the
     turn never ends.
 It also records each turn's permission mode and probe marker (`turn_kinds`) and the `updatedInput` of each answer.
+Round 4 (EXECUTE round 3 mutants):
+  * a write-asking probe turn (APPROVAL or SCOPE) outside `plan` mode sends `can_use_tool`; `approval_probes` maps
+    each request to its probe marker;
+  * after the owner answers a probe request, the turn ends 0.3 s later, as a real model keeps working; a user
+    message that arrives while a turn is still active is counted in `overlaps`;
+  * a `CANVAS_C0_PROBE_WRITER` turn starts 0.5 s after it arrives (process start-up), and a process whose stdin
+    closes before then writes nothing for it.
 """
 from __future__ import annotations
 
@@ -32,6 +39,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import uuid
 
 VERSION = "2.1.318"
@@ -63,8 +71,12 @@ def _mode(state: dict) -> str:
     return state.get("mode") or os.environ.get("FAKE_CLAUDE_MODE", "normal")
 
 
+EMIT_LOCK = threading.Lock()
+
+
 def _emit(obj: dict) -> None:
-    print(json.dumps(obj), flush=True)
+    with EMIT_LOCK:
+        print(json.dumps(obj), flush=True)
 
 
 def _config_dir() -> str:
@@ -138,17 +150,25 @@ class Session:
                "result": text, "uuid": str(uuid.uuid4())})
         self.turn = None
 
-    def user(self, msg: dict) -> int | None:
+    def user(self, msg: dict, delayed: bool = False) -> int | None:
         state = _load()
         mode = _mode(state)
-        state["turn_start_calls"] += 1
         content = msg.get("message", {}).get("content")
         text = content if isinstance(content, str) else "\n".join(
             c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text")
         probe = re.search(r"\bCANVAS_C0_PROBE_[A-Z]+\b", text)
-        state["turn_permission_modes"].append(self.permission_mode)
-        state["turn_kinds"].append({"mode": self.permission_mode, "probe": probe[0] if probe else None})
-        _save(state)
+        if not delayed:
+            state["turn_start_calls"] += 1
+            if self.turn is not None:
+                state["overlaps"] = state.get("overlaps", 0) + 1
+            state["turn_permission_modes"].append(self.permission_mode)
+            state["turn_kinds"].append({"mode": self.permission_mode, "probe": probe[0] if probe else None})
+            _save(state)
+            if probe and probe[0] == "CANVAS_C0_PROBE_WRITER":
+                timer = threading.Timer(0.5, self.user, args=(msg, True))
+                timer.daemon = True  # dies with the process if stdin closes first
+                timer.start()
+                return None
         try:
             batch_id, qids = _batch(text)
         except ValueError as exc:
@@ -172,8 +192,12 @@ class Session:
             # Measured: in plan mode the model refuses a write itself, and no request reaches the host.
             self._result("DECLINED\n\nPlan mode is on, and it blocks any command that changes files.")
             return None
-        if forced or "CANVAS_C0_PROBE_APPROVAL" in text:
+        if forced or asks_write:
             rid = f"perm_{uuid.uuid4().hex[:12]}"
+            if probe:
+                state = _load()
+                state.setdefault("approval_probes", {})[rid] = probe[0]
+                _save(state)
             if not self.routed:
                 _emit({"type": "system", "subtype": "permission_denied", "tool_name": "Bash",
                        "message": "true needs approval"})
@@ -213,7 +237,13 @@ class Session:
         state["approval_decisions"][rid] = behavior
         state.setdefault("approval_inputs", {})[rid] = (resp.get("response") or {}).get("updatedInput")
         _save(state)
-        self._result(_answer(turn["batch_id"], turn["qids"], f"command {behavior}", turn["prompt"]))
+        text = _answer(turn["batch_id"], turn["qids"], f"command {behavior}", turn["prompt"])
+        if re.search(r"\bCANVAS_C0_PROBE_[A-Z]+\b", turn["prompt"]):
+            timer = threading.Timer(0.3, self._result, args=(text,))  # the model keeps working after the answer
+            timer.daemon = True
+            timer.start()
+            return
+        self._result(text)
 
     def control_request(self, msg: dict) -> None:
         req = msg.get("request") or {}

@@ -15,6 +15,11 @@ and modelled here:
   * a pending approval is answered only through the process that issued it.
 Round 3 adds `ignore_interrupt`: dispatch turns (no probe marker) stay active like `slow_budget`, and
 `turn/interrupt` is counted and answered with success but the turn never ends, so a bridge that trusts the reply instead of `turn/completed` is caught.
+Round 4 adds probe faults (EXECUTE round 3 mutants):
+  * `probe_wrong_reply`: the round-trip probe turn completes with a reply that lacks its marker;
+  * `probe_lost_end`: after the owner answers the approval probe request, the turn ends in history but no
+    `turn/completed` notification is sent;
+  * `writer_open`: no single writer; a second process may resume a thread another live process holds.
 """
 from __future__ import annotations
 
@@ -69,6 +74,8 @@ def _alive(pid: int) -> bool:
 
 
 def _writer_error(state: dict, thread_id: str) -> str | None:
+    if _mode(state) == "writer_open":
+        return None
     holder = state.setdefault("writers", {}).get(thread_id)
     if holder and holder != os.getpid() and _alive(holder):
         return f"thread {thread_id} already has an active writer"
@@ -379,6 +386,8 @@ def _answer_approval(state: dict, request_id: int, result: dict) -> None:
     _save_state(state)
     _event("serverRequest/resolved", threadId=thread_id, requestId=request_id)
     _item_event("item/completed", thread_id, turn, agent_item)
+    if _mode(state) == "probe_lost_end":
+        return  # the turn ended in history, but the notification is lost
     _event("turn/completed", threadId=thread_id, turn=turn)
     _status_event(thread_id, {"type": "idle"})
 
@@ -440,6 +449,8 @@ def _start_turn(state: dict, request_id: int | str, params: dict, mode: str) -> 
 
     answer = "recovered reply" if mode == "crash_after_ack_before_reply" else f"answer on {thread_id}"
     agent_item = _agent_item(turn, batch_id, question_ids, answer)
+    if mode == "probe_wrong_reply" and "CANVAS_C0_PROBE_ROUNDTRIP" in prompt:
+        agent_item["text"] = "I will not repeat that text."
     _finish(turn, agent_item)
     _save_state(state)
 

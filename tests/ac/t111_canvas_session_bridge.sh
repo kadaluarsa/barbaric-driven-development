@@ -956,6 +956,28 @@ cv submit --repo "$R6" --slice s1 --thread t1 --anchor n1 --body 'After restart'
 g_tick="$(tick --repo "$R6")"
 [[ "$(jget "$g_tick" results 0 status 2>/dev/null)" == "answered" ]] || { ok=0; echo "  adopted record foreign again after restart: $g_tick"; }
 
+# 6i. A foreign prompt written after start and before the owner's first prompt blocks dispatch
+R6P="$TMP/r6p"; mkrepo "$R6P"
+export FAKE_CLAUDE_STATE="$TMP/claude6p.json"
+cv probe --repo "$R6P" --host claude-code --live >/dev/null
+p_start="$(cv start --repo "$R6P" --host claude-code)"
+sid6p="$(jget "$p_start" session_id)"
+python3 - "$(transcript "$R6P" "$sid6p")" "$sid6p" <<'PY'
+import json, sys
+path, sid = sys.argv[1:]
+last = [json.loads(l) for l in open(path) if l.strip()][-1]
+with open(path, "a") as fh:
+    fh.write(json.dumps({"type": "user", "uuid": "foreign-early", "parentUuid": last["uuid"], "sessionId": sid,
+                         "message": {"role": "user", "content": "typed before the bridge sent anything"}}) + "\n")
+PY
+cv submit --repo "$R6P" --slice s1 --thread t1 --anchor n1 --body 'First' --request-id p1 >/dev/null
+p_before="$(ctr)"
+p_tick="$(tick --repo "$R6P")"
+[[ "$(ctr)" == "$p_before" && "$(jget "$p_tick" reason)" == "foreign_driver" ]] \
+  || { ok=0; echo "  foreign prompt before the owner's first prompt not blocked: $p_tick"; }
+cv stop --repo "$R6P" >/dev/null 2>&1
+export FAKE_CLAUDE_STATE="$TMP/claude6.json"
+
 # 6h. Live probe in an EXECUTE repository: the scope request is answered, turns never overlap, phase scope n/a
 R6X="$TMP/r6x"; mkrepo "$R6X"
 printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: s1\n' > "$R6X/docs/cascade/hop-state.md"

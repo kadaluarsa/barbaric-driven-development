@@ -23,7 +23,7 @@ It adds tests for the seven gaps, follows the measured Claude Code behaviour, an
 
 Round 3 EXECUTE (`998a063`, `d3e40e8`) passed the frozen oracle and the live probe: Claude Code 2.1.318 passed every
 gate and a connected round trip (`PONG`); Codex stays at the hooks gate. The loop gave `LOOP 4/6`: `MUTANTS 30/40`,
-with 9 oracle gaps and 1 equivalent candidate (brief SENDBACK, EXECUTE 3). Round 4 changes no contract. It adds
+with 9 oracle gaps and 1 equivalent candidate (brief SENDBACK, EXECUTE 3). GENERATE round 4 found the candidate is a gap too. Round 4 changes no contract. It adds
 tests for the gaps and for the owner launch fix of round 3, and keeps `canvas/` at `d3e40e8`.
 
 This spec replaces rounds 1–3. Where it differs from `canvas-spec.md` or `canvas-plan.md` for C0, this spec applies.
@@ -287,7 +287,8 @@ Fake hosts are only on `PATH` in tests. The product has no test or session bypas
   blocks with zero calls; transcript recovery (reply after crash, `delivery_uncertain` after send without reply); no
   bypass flags. Round 4: adopted records survive an owner restart (6g); in an `EXECUTE` repository the probe denies
   both the scope and the approval request, never overlaps turns, and reports `phase_scope` not applicable (6h); the
-  second writer needs 0.5 s to start, so the probe must wait for its turn (6b).
+  second writer needs 0.5 s to start, so the probe must wait for its turn (6b); a foreign prompt written after `start`
+  and before the owner's first prompt blocks dispatch with zero calls (6i).
 
 ---
 
@@ -373,7 +374,24 @@ Fake hosts are only on `PATH` in tests. The product has no test or session bypas
 
 ## Round 4 mutant kills
 
-KILL4_RESULTS
+Measured in GENERATE round 4. Each round 3 survivor was applied, one at a time, to a scratchpad clone of
+`canvas/` at `d3e40e8` with the round 4 oracle and fixtures, and the oracle was run
+(`bash tests/ac/t111_canvas_session_bridge.sh`). The same clone with no mutant passes AC1–AC6. The owner launch
+fix of round 3 has no mutant id (it was not sampled); it was checked the same way.
+
+| Mutant | Change | Result |
+|---|---|---|
+| 02bb4768 | `codex.py` `one_writer` gate deleted | killed by AC1 (1k, 1m) |
+| 423ca8b4 | `codex.py` round-trip check `and` to `or` | killed by AC1 (1l) |
+| 158ea3aa | `codex.py` approval turn-end match `and` to `or` | killed by AC1 (1n) |
+| 5e28e756 | `codex.py` `return details` deleted | killed by AC1 (1k) |
+| 33138429 | `claude_code.py` `phase_scope` `and` to `or` | killed by AC6 (6h) |
+| 668e5a1c | `claude_code.py` scope-turn decline deleted | killed by AC6 (6h) |
+| 09a6bdf7 | `claude_code.py` wait after the scope decline deleted | killed by AC6 (6h) |
+| 258edb17 | `claude_code.py` second-writer wait deleted | killed by AC6 (6b) |
+| 3cfb9bf6 | `owner.py` adopted id not persisted | killed by AC6 (6g) |
+| 07e9e866 | `claude_code.py` preamble `and` to `or` | killed by AC6 (6i); not equivalent: before the owner's first prompt every record would count as the host's, so a foreign prompt typed after `start` would pass |
+| (round 3 fix) | `owner.py` `PYTHONPATH` for the owner deleted | killed by AC1 (1o) |
 
 ## Round 3 mutant kills
 
@@ -396,8 +414,7 @@ The current `canvas/` (round 2) fails the re-pinned oracle in AC1, AC2 and AC6, 
 
 ## Ask of you
 
-1. **Equivalent mutant.** Sign `| 07e9e866 | equivalent ... |` (preamble `and`→`or`: every record before the owner's
-   first prompt is the host's in both forms)?
+1. No equivalent row to sign this round: all 10 round 3 survivors are killed (see "Round 4 mutant kills").
 2. Review the spec, plan and re-pinned oracle. Approve EXECUTE, or send back.
 
 ## Invariants this hop

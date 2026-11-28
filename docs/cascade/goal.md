@@ -17,6 +17,13 @@ GOAL_STAGE: 05b
 GOAL_SLICE: t111-canvas-session-bridge
 ```
 
+VALIDATOR: bash tests/ac/t111_canvas_session_bridge.sh
+VALIDATOR: bash tests/mutants.sh
+VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400
+VALIDATOR: bash tests/lint.sh # standing
+VALIDATOR: bash tests/enforcement.sh # standing
+VALIDATOR: bash tests/regress.sh # standing
+
 ## Format
 
 Only lines starting at column 0 are read. The examples below are indented, so none of them runs.

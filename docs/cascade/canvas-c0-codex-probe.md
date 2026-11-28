@@ -232,7 +232,7 @@ ran `python3 -m canvas.owner` with the target repository as cwd, so it worked on
 the owner's `PYTHONPATH`. The frozen oracle still passes (AC1–AC6). The oracle does not cover a target repository
 outside this repository with `PYTHONPATH` unset; that is a test gap for a later GENERATE.
 
-## EXECUTE round 4 — `canvas probe --live` (2026-11-27)
+## EXECUTE round 4 — `canvas probe --live` (2026-11-27 / 2026-11-28)
 
 Builder: antigravity/gemini. Build: `canvas/` at `d3e40e8` plus Round 4 change 11 in `canvas/cli.py` (`read_only`
 recorded in `probe-<host>.json` and checked in `require_evidence`). Test repository: a new disposable Git repository
@@ -240,34 +240,40 @@ recorded in `probe-<host>.json` and checked in `require_evidence`). Test reposit
 scripts (reading stdin and exiting 0), matching rounds 2–3. `PATH` placed `/Users/justlogout/.local/bin` first so
 `codex-cli 0.171.0` was probed (default Homebrew `codex` on this machine is `0.45.0`).
 
-Result: **both hosts failed closed and kept no `probe-<host>.json` in this run.** Codex stays at the hooks gate
-(unchanged); Claude Code hit the account's 5-hour usage limit (`resets 11:50pm (Asia/Jakarta)`). The round 3 live pass
-and connected `PONG` round trip for Claude Code `2.1.318` above still reflect the unchanged `canvas/adapters/claude_code.py`;
-Round 4's `read_only` phase-binding rule in `canvas/cli.py` is proven by the frozen oracle (`AC6 6j`).
+Result: **both hosts failed closed and kept no `probe-<host>.json` in both round-4 probe runs (2026-11-27 22:28 and
+2026-11-28 07:36 +07:00).** Codex stays at the hooks gate (unchanged). Claude Code `2.1.318` hit the account's 5-hour
+usage limit (`resets 11:50pm (Asia/Jakarta)`) on the first run (`2026-11-27 22:28`) and an expired login
+(`Failed to authenticate: this login reached its time limit and cannot be renewed. Run claude auth login...`) on the
+re-run (`2026-11-28 07:36`). Because no live probe passed in round 4, no real `probe-<host>.json` carrying `"read_only"`
+was observed on either host. The round 3 live pass and connected `PONG` round trip for Claude Code `2.1.318` above still
+reflect the unchanged `canvas/adapters/claude_code.py`, but any round-3 `probe-claude-code.json` (which omits
+`"read_only"`) is now rejected as `stale_probe` by `canvas/cli.py:64` in `GENERATE`/`NONE`; Round 4's `read_only`
+phase-binding rule is proven by the frozen oracle (`AC6 6j`).
 
 ### Codex CLI 0.171.0
 
-| Gate | Result |
+| Check | Result |
 |---|---|
-| Capability discovery | pass (`capabilities_ok: true`, `live_verified: false`, `darwin-arm64`) |
+| Capability discovery (`capabilities_ok`) | pass (`capabilities_ok: true`, `live_verified: false`, `darwin-arm64`) |
 | BDD guards (`hooks/list`, no model call) | **fail**: `BDD guards not loaded by the host: hop_guard, bash_guard, sign_ok, stop_guard, preserve, seam` |
 | Other gates | not run: the probe stops at the hooks gate. Cause unchanged: the `bdd` plugin is not installed in Codex. |
 
 ### Claude Code 2.1.318
 
-Probe session `68bd6ad0-3374-4aa5-89e6-092eb0b2c260`. No `probe-claude-code.json` was kept because the probe failed
-closed.
+Run 1 (`2026-11-27 22:28 +07:00`, probe session `68bd6ad0-3374-4aa5-89e6-092eb0b2c260`) and Run 2
+(`2026-11-28 07:36 +07:00`, probe session `47b75f74-6352-4fa9-a351-a3eaf5d0e867`). No `probe-claude-code.json` was kept
+in either run because both probes failed closed.
 
-| Gate (`details.gates`) | Result |
+| Check | Result (Run 1: 5-hour limit; Run 2: expired login) |
 |---|---|
-| Capability discovery | pass |
-| BDD guards (settings declare all six; `SessionStart` observed) | pass |
-| `round_trip` | **fail**: `no matching reply` — host returned `"You've hit your 5-hour limit · resets 11:50pm (Asia/Jakarta)"` |
-| `approval` | **fail**: `no can_use_tool request reached the owner` (same 5-hour limit message) |
-| `phase_scope` | pass: `no file written in the plan-mode turn` |
-| `stop` | **fail**: `no confirmed native stop` (turn ended immediately with the 5-hour limit message) |
-| `one_writer` | pass: `a second writer's records were detected` |
+| Capability discovery (`capabilities_ok`) | pass |
+| BDD guards (`details.hooks`; settings declare all six, `SessionStart` observed) | pass |
+| `details.gates.round_trip` | **fail**: `no matching reply` — Run 1: `"You've hit your 5-hour limit · resets 11:50pm (Asia/Jakarta)"`; Run 2: `"Failed to authenticate: this login reached its time limit and cannot be renewed. Run claude auth login..."` |
+| `details.gates.approval` | **fail**: `no can_use_tool request reached the owner` (same host error in both runs) |
+| `details.gates.phase_scope` | raw adapter string `pass: no file written in the plan-mode turn` (**vacuous**: the scope turn ended immediately on the 5-hour limit / auth error rather than exercising `plan`-mode write refusal) |
+| `details.gates.stop` | **fail**: `no confirmed native stop` (turn ended immediately on the same host error) |
+| `details.gates.one_writer` | pass: `a second writer's records were detected` |
 
-Once the Claude Code usage window resets (after 11:50pm Asia/Jakarta), re-running
-`python3 -m canvas probe --repo <path> --host claude-code --live` will write `probe-claude-code.json` with
-`"read_only": true` (or `false` in `EXECUTE`) and re-enable connected mode.
+Re-enabling Claude Code connected mode on this machine requires the human to run `claude auth login` and then
+`python3 -m canvas probe --repo <path> --host claude-code --live`, which writes a fresh `probe-claude-code.json`
+carrying `"read_only"`.

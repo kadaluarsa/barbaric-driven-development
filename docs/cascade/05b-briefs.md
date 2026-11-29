@@ -158,3 +158,4 @@
     editing, image export, remote access, and prompt-hook changes. Design: docs/cascade/canvas-spec.md, C1 and AC-01–AC-06/AC-12/AC-14–AC-17.
   ACCEPT (human, 2026-11-29, GENERATE 1): spec, plan, critique dispositions C1-C10, and oracle (7dc2e84) approved with recommended answers: (C1) C1 may close on deterministic fixture + loopback HTTP/SQLite/UI proof while live host
     auth/plugin gaps persist; (C2) native approvals stay terminal-only in C1 with read-only UI display; (3) optional bdd canvas dispatch in install-global.sh and non-counting skip line in tests/doctor.sh approved.
+  SENDBACK (2026-11-29): fix check_ui.mjs ESM imports

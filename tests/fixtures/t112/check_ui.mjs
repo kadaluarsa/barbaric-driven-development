@@ -12,12 +12,10 @@
  *  - asserts anchored composer submit, live delivery_delta streaming, preserved unsent draft on BOTH 409 and network offline,
  *    SSE error-reconnect snapshot reload, orphaned thread drawer, disconnected banner, and no "Accepted" BDD label.
  */
-'use strict';
-
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
 
 const publicDir = process.argv[2];
 assert.ok(publicDir, 'usage: node check_ui.mjs <canvas/public dir>');

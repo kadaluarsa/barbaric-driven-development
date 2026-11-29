@@ -557,6 +557,7 @@ assert apr_done, "post-approval async completion did not persist reply to feedba
 # 3d. In-flight cancel sends native interrupt
 cs = json.load(open(cs_path)); cs["mode"] = "slow_budget"; json.dump(cs, open(cs_path, "w"))
 int_before = cs["interrupt_calls"]
+calls_before_3d = cs["turn_start_calls"]
 _, fb_c = api("GET", "/api/feedback")
 st, sub_c = api("POST", "/api/feedback", {
     "action": "comment", "base_revision": fb_c["revision"], "base_document_hash": fb_c["document_hash"],
@@ -566,7 +567,7 @@ st, sub_c = api("POST", "/api/feedback", {
 assert st == 201
 deadline = time.monotonic() + 10.0
 while time.monotonic() < deadline:
-    if json.load(open(cs_path))["turn_start_calls"] > calls_s + 1:
+    if json.load(open(cs_path))["turn_start_calls"] > calls_before_3d:
         break
     time.sleep(0.05)
 st_c, res_c = api("POST", f"/api/feedback/{sub_c['message_id']}/cancel")

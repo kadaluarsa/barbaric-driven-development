@@ -1,6 +1,6 @@
 # t112-canvas-review frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
-d83489a34622b3290315200aaab4e831e7e8d2501581076f169d0dcee27b11d6  tests/ac/t112_canvas_review.sh
+fa6607979ead773dc3f44c77f975deadff6f7bfdfc9cdea02e54f2f2268a9e5c  tests/ac/t112_canvas_review.sh
 e2c5818ec847623916ddfdba151e3b57c6d49901e462be29ca3f8b31b6b8cc4c  tests/fixtures/t112/fake_codex_c1.py
-ff3965da7ec36616f3711c9e47ddbf97e6139018dc23b9dd6d42321db9ac27e5  tests/fixtures/t112/check_ui.mjs
+112bb1a02e4107eea1f3b52d5ff28b49519891f3308fc2a6e1bbedee5bb8965c  tests/fixtures/t112/check_ui.mjs
 run: bash tests/ac/t112_canvas_review.sh
 run: bash tests/mutants.sh

@@ -941,8 +941,9 @@ bash "$ROOT/install.sh" --no-plugin "$INST" >/dev/null 2>&1 || { ok=0; echo "  i
 doc_abs="$(cd "$INST" && DOCTOR_FAST=1 bash tests/doctor.sh 2>&1)"; doc_abs_rc=$?
 [[ "$doc_abs_rc" -eq 0 ]] || { ok=0; echo "  doctor.sh failed on installed repo ($doc_abs_rc): $doc_abs"; }
 [[ "$doc_abs" == *"optional companion absent"* && "$doc_abs" == *"skipped"* ]] || { ok=0; echo "  doctor absent message wrong: $doc_abs"; }
-doc_pres="$(cd "$ROOT" && DOCTOR_FAST=1 bash tests/doctor.sh 2>&1)"; doc_pres_rc=$?
-[[ "$doc_pres_rc" -eq 0 ]] || { ok=0; echo "  doctor.sh failed on root repo ($doc_pres_rc): $doc_pres"; }
+cp -R "$ROOT/canvas" "$INST/canvas"
+doc_pres="$(cd "$INST" && DOCTOR_FAST=1 bash tests/doctor.sh 2>&1)"; doc_pres_rc=$?
+[[ "$doc_pres_rc" -eq 0 ]] || { ok=0; echo "  doctor.sh failed with canvas present ($doc_pres_rc): $doc_pres"; }
 [[ "$doc_pres" == *"optional companion present"* && "$doc_pres" != *"live verified"* ]] || { ok=0; echo "  doctor present message wrong: $doc_pres"; }
 
 # Execute install-global.sh in an isolated temp HOME and verify `bdd canvas --help` runs cleanly
@@ -954,7 +955,7 @@ t AC7 "$ok" "core BDD intact without canvas/, install.sh never ships canvas/, do
 # ---------- AC8: Read-only /api/evidence freshness & canonical canvas files stay in cascade_worktree_sha ----------
 ok=1
 R8="$TMP/r8"; mkrepo "$R8"
-cp -R "$ROOT/tests" "$R8/tests"
+cp -R "$ROOT/tests/lib" "$R8/tests/lib"
 git -C "$R8" add tests && git -C "$R8" commit -qm "add tests lib"
 python3 -m canvas serve --repo "$R8" --no-open >/dev/null || ok=0
 python3 - "$R8" <<'PY' || ok=0

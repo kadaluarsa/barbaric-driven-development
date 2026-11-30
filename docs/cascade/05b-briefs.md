@@ -160,3 +160,4 @@
     auth/plugin gaps persist; (C2) native approvals stay terminal-only in C1 with read-only UI display; (3) optional bdd canvas dispatch in install-global.sh and non-counting skip line in tests/doctor.sh approved.
   SENDBACK (2026-11-29): fix check_ui.mjs ESM imports
   ACCEPT (2026-11-29, GENERATE 2): oracle 220bc64
+  SENDBACK (2026-11-29): fix AC8 cp -R and AC7 hermetic doctor

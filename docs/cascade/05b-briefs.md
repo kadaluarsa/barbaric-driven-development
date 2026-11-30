@@ -161,3 +161,4 @@
   SENDBACK (2026-11-29): fix check_ui.mjs ESM imports
   ACCEPT (2026-11-29, GENERATE 2): oracle 220bc64
   SENDBACK (2026-11-29): fix AC8 cp -R and AC7 hermetic doctor
+  ACCEPT (2026-11-30, GENERATE 3): oracle 6c10e4f

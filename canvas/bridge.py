@@ -157,6 +157,7 @@ class SessionBridge:
         self.adapter = None
         self._event_seq = 0
         self._stream_events: deque[dict] = deque(maxlen=500)
+        self._completed_outputs: deque[dict] = deque(maxlen=200)
         self.attach(adapter)
 
     # ---- adapter wiring ----
@@ -189,7 +190,9 @@ class SessionBridge:
     def events(self, since_seq: int = 0) -> dict:
         with self.state_lock:
             active = self.active
-            evs = [e for e in self._stream_events if e["seq"] > since_seq]
+            deltas = [e for e in self._stream_events if e["seq"] > since_seq]
+            done = [e for e in self._completed_outputs if e["seq"] > since_seq]
+            evs = sorted(deltas + done, key=lambda e: e["seq"])
             return {
                 "seq": self._event_seq,
                 "events": evs,
@@ -197,7 +200,7 @@ class SessionBridge:
                 "active_turn_id": active.turn_id if active else None,
                 "host": self.adapter.host if self.adapter else None,
                 "session_id": self.session_id,
-                "completed_outputs": [e for e in evs if e["kind"] == "turn_completed"],
+                "completed_outputs": done,
             }
 
     # ---- events from the host ----
@@ -269,10 +272,13 @@ class SessionBridge:
             q.update_batch(active.batch_id, state="interrupted")
             active.results = [{"message_id": m, "status": "interrupted"} for m in active.message_ids]
             active.status = "interrupted"
-        self._record_event("turn_completed", batch_id=active.batch_id,
-                           turn_id=turn_id or active.batch_id, status=active.status,
-                           text=text, results=list(active.results),
-                           message_ids=list(active.message_ids))
+        self._event_seq += 1
+        self._completed_outputs.append({
+            "seq": self._event_seq, "kind": "turn_completed", "ts": time.time(),
+            "batch_id": active.batch_id, "turn_id": turn_id or active.batch_id,
+            "status": active.status, "text": text, "results": list(active.results),
+            "message_ids": list(active.message_ids),
+        })
         self.active = None
         active.done.set()
 

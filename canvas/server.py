@@ -309,7 +309,6 @@ class CanvasServer:
                     if entry:
                         entry["answered_at"] = now
                         entry["answered_ms"] = round((now - entry["submitted_at"]) * 1000.0, 2)
-        self.broadcast("feedback_updated", {"batch_id": bid})
         try:
             payload = extract_graph_payload(co.get("text") or "")
             if payload is not None and st and sl:
@@ -319,8 +318,10 @@ class CanvasServer:
                     self.maybe_auto_open(st, sl, hs["hop"])
         except (CheckpointError, StoreError) as exc:
             err = {"batch_id": bid, "error": str(exc), "ts": now}
-            self.checkpoint_errors.append(err)
+            with self.lat_lock:
+                self.checkpoint_errors.append(err)
             self.broadcast("checkpoint_error", err)
+        self.broadcast("feedback_updated", {"batch_id": bid})
 
     def _event_pump_loop(self) -> None:
         while not self.stopping.is_set():
@@ -343,7 +344,8 @@ class CanvasServer:
                             "batch_id": ev.get("batch_id"), "turn_id": ev.get("turn_id"),
                             "message_ids": mids, "delta": ev["delta"],
                         }
-                        self.recent_deltas.append(delta_ev)
+                        with self.lat_lock:
+                            self.recent_deltas.append(delta_ev)
                         self.broadcast("delivery_delta", delta_ev)
                     elif ev.get("kind") == "turn_completed":
                         self._handle_completed_batch(ev, host_label)
@@ -416,7 +418,9 @@ class CanvasServer:
                 else:
                     for part in (self.headers.get("Cookie") or "").split(";"):
                         k, _, v = part.strip().partition("=")
-                        if k == "bdd_canvas_session" and v in server_ref.sessions:
+                        with server_ref.auth_lock:
+                            is_sess = k == "bdd_canvas_session" and v in server_ref.sessions
+                        if is_sess:
                             auth_kind = "cookie"
                 if not auth_kind:
                     self._send_json(401, {"error": "unauthorized"})
@@ -500,13 +504,15 @@ class CanvasServer:
                     elif path == "/api/delivery":
                         with server_ref.lat_lock:
                             lats = list(server_ref.latencies.values())
+                            deltas = list(server_ref.recent_deltas)
+                            cp_errs = list(server_ref.checkpoint_errors)
                         self._send_json(200, {
                             "mode": server_ref.capabilities()["mode"],
                             "queued": server_ref.queue.queued_count(),
                             "active_batch_id": server_ref.active_batch_id,
-                            "deltas": list(server_ref.recent_deltas),
+                            "deltas": deltas,
                             "latencies": lats,
-                            "checkpoint_errors": list(server_ref.checkpoint_errors),
+                            "checkpoint_errors": cp_errs,
                         })
                     elif path == "/api/evidence":
                         self._send_json(200, read_evidence(server_ref.repo))

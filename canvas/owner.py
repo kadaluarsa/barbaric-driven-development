@@ -27,6 +27,7 @@ from .bridge import SessionBridge, read_only_phase
 from .queue import FeedbackQueue
 
 READ_ONLY_OPS = {"hello", "status", "events"}
+_IN_DIR_LOCK = threading.Lock()
 
 
 def canvas_dir(repo: Path) -> Path:
@@ -36,12 +37,13 @@ def canvas_dir(repo: Path) -> Path:
 @contextmanager
 def in_dir(path: Path):
     """Unix socket paths are limited to ~104 bytes; bind and connect by a short relative name."""
-    old = os.getcwd()
-    os.chdir(path)
-    try:
-        yield
-    finally:
-        os.chdir(old)
+    with _IN_DIR_LOCK:
+        old = os.getcwd()
+        os.chdir(path)
+        try:
+            yield
+        finally:
+            os.chdir(old)
 
 
 # ---------- client side ----------

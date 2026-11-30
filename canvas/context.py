@@ -11,10 +11,13 @@ import importlib.util
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from .bridge import git, hop_state
 from .store import CanvasStore, CorruptDocumentError, repo_id
+
+_MOD_LOCK = threading.Lock()
 
 MAX_SOURCE_LINES = 200
 MAX_SOURCE_BYTES = 32768
@@ -34,18 +37,19 @@ def _lib_file(repo: Path, name: str) -> Path:
 
 
 def _load_module(path: Path, name: str):
-    spec = importlib.util.spec_from_file_location(name, str(path))
-    mod = importlib.util.module_from_spec(spec)
-    lib_dir = str(path.parent)
-    added = lib_dir not in sys.path
-    if added:
-        sys.path.insert(0, lib_dir)
-    try:
-        spec.loader.exec_module(mod)
-    finally:
-        if added and lib_dir in sys.path:
-            sys.path.remove(lib_dir)
-    return mod
+    with _MOD_LOCK:
+        spec = importlib.util.spec_from_file_location(name, str(path))
+        mod = importlib.util.module_from_spec(spec)
+        lib_dir = str(path.parent)
+        added = lib_dir not in sys.path
+        if added:
+            sys.path.insert(0, lib_dir)
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            if added and lib_dir in sys.path:
+                sys.path.remove(lib_dir)
+        return mod
 
 
 def worktree_fingerprint(repo: Path) -> str:

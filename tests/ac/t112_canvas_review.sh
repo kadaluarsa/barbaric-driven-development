@@ -162,6 +162,18 @@ assert token not in b.decode() and secret not in b.decode(), "secret leaked in /
 PY
 python3 -m canvas serve-stop --repo "$R1" >/dev/null 2>&1 || ok=0
 [[ ! -e "$R1/.cascade/canvas/server.json" ]] || { ok=0; echo "  server.json left after serve-stop"; }
+python3 - "$R1" <<'PY' || ok=0
+import json, subprocess, sys
+from pathlib import Path
+from canvas.server import read_server_info
+repo = Path(sys.argv[1])
+p = subprocess.Popen([sys.executable, "-c", "pass"])
+p.wait()
+stale = repo / ".cascade/canvas/server.json"
+stale.write_text(json.dumps({"pid": p.pid, "port": 1, "bearer_token": "x"}) + "\n", encoding="utf-8")
+assert read_server_info(repo) is None, "stale dead-PID server.json treated as live"
+stale.unlink()
+PY
 t AC1 "$ok" "127.0.0.1 bind, static CSP, 0600 server.json, Host/Origin/auth checks, one-time cookie bootstrap, single writer"
 
 # ---------- AC2: Graph publish (stopped & running), live document_hash, strict schema/limits, query traversal ----------
@@ -505,6 +517,9 @@ assert st == 201
 time.sleep(0.5)
 assert json.load(open(cs_path))["turn_start_calls"] == calls_h, "dispatched during HALT"
 assert api("POST", f"/api/feedback/{sub_h['message_id']}/cancel")[1]["status"] == "cancelled"
+_, fb_hc = api("GET", "/api/feedback")
+assert any(m["id"] == sub_h["message_id"] and m["delivery_status"] == "cancelled"
+           for t in fb_hc["threads"] for m in t["messages"]), "cancelled status not persisted in feedback.json"
 open(os.path.join(repo, ".cascade/decisions.log"), "a").write("2026-11-28T00:01:00Z human CLEAR cleared src=human\n")
 
 # 3b. awaiting_signature blocks automatic dispatch with 0 turns
@@ -646,7 +661,7 @@ assert recovered, "un-enqueued persisted feedback was not reconciled and answere
 PY
 # Exercise CLI feedback, context, acknowledge, reply end-to-end
 ctx3_cli="$TMP/ctx3_cli.json"
-python3 -m canvas feedback --repo "$R3" --state answered >/dev/null || ok=0
+python3 -m canvas feedback --repo "$R3" --stage 05b --slice s1 --state answered >/dev/null || ok=0
 python3 -m canvas context --repo "$R3" --output "$ctx3_cli" >/dev/null || ok=0
 python3 -m canvas acknowledge --repo "$R3" --context "$ctx3_cli" --agent "cli-agent" >/dev/null || ok=0
 python3 -m canvas context --repo "$R3" --output "$ctx3_cli" >/dev/null || ok=0
@@ -717,12 +732,17 @@ assert api("POST", "/api/feedback", {**c_body, "body": "mutated payload"})[0] ==
 assert api("POST", "/api/feedback", {**c_body, "base_revision": c1["revision"], "base_document_hash": c1["document_hash"],
                                      "client_request_id": "wrong-ctx", "expected_context": {**exp_ctx, "branch": "other"}})[0] == 409
 
-# Acknowledgment: future revision refused, valid ack keeps thread open
+# Acknowledgment: future revision and empty message_ids refused, valid ack keeps thread open
 assert api("POST", "/api/feedback/acknowledgments", {
     "base_revision": c1["revision"], "base_document_hash": c1["document_hash"], "expected_context": exp_ctx,
     "client_request_id": "ack-future", "agent_label": "agent", "feedback_revision": 99,
     "feedback_hash": c1["document_hash"], "message_ids": [c1["message_id"]],
 })[0] in (400, 409)
+assert api("POST", "/api/feedback/acknowledgments", {
+    "base_revision": c1["revision"], "base_document_hash": c1["document_hash"], "expected_context": exp_ctx,
+    "client_request_id": "ack-empty", "agent_label": "agent", "feedback_revision": c1["revision"],
+    "feedback_hash": c1["document_hash"], "message_ids": [],
+})[0] == 400
 st, ack = api("POST", "/api/feedback/acknowledgments", {
     "base_revision": c1["revision"], "base_document_hash": c1["document_hash"], "expected_context": exp_ctx,
     "client_request_id": "ack-1", "agent_label": "agent", "feedback_revision": c1["revision"],
@@ -858,6 +878,12 @@ assert orphan_tmp.name in store.scan_orphan_temps("05b", "s1")
 assert store.read_graph("05b", "s1")["title"] == "V2"
 
 gpath = repo / "docs/cascade/canvas/05b-s1/graph.json"
+gpath.write_bytes(b"[1, 2]\n")
+try:
+    store.read_graph("05b", "s1")
+    raise AssertionError("non-object JSON root did not fail")
+except CorruptDocumentError:
+    pass
 corrupt = b"{corrupt json bytes!!!"
 gpath.write_bytes(corrupt)
 try:

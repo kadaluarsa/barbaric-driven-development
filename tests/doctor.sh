@@ -216,6 +216,13 @@ for m in reads_manifest stage_templates; do
   fi
 done
 
+# ---- Optional canvas companion (never counted against core BDD health) ----------------------------
+if [[ -f canvas/__main__.py ]]; then
+  skip "--" "canvas" "optional companion present (not probed — run bdd canvas probe --live)"
+else
+  skip "--" "canvas" "optional companion absent (terminal-only BDD unaffected)"
+fi
+
 # ---- End to end — the farm --------------------------------------------------------------------------
 if [[ -n "$FAST" ]]; then
   skip "--" "farm" "DOCTOR_FAST set — run bash tests/barbar.sh for the full farm"

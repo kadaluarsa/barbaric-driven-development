@@ -90,8 +90,15 @@ class FeedbackQueue:
             db.close()
 
     # ---- submit / idempotency ----
+    def outstanding_count(self, slice_name: str) -> int:
+        with self.tx() as db:
+            return db.execute(
+                "SELECT count(*) FROM messages m LEFT JOIN outbox o USING (message_id) "
+                f"WHERE m.slice = ? AND (o.state IS NULL OR o.state IN ({','.join('?' * len(OUTSTANDING))}))",
+                (slice_name, *OUTSTANDING)).fetchone()[0]
+
     def submit(self, *, slice_name: str, thread_id: str, anchor_id: str, body: str, client_request_id: str,
-               context: dict, now: float | None = None) -> dict:
+               context: dict, now: float | None = None, message_id: str | None = None) -> dict:
         if len(body.encode("utf-8")) > MAX_BODY_BYTES:
             raise PayloadTooLargeError(f"body is larger than {MAX_BODY_BYTES} bytes")
         now = time.time() if now is None else now
@@ -114,7 +121,7 @@ class FeedbackQueue:
                 (slice_name, *OUTSTANDING)).fetchone()[0]
             if outstanding >= MAX_OUTSTANDING_PER_SLICE:
                 raise QueueOverflowError(f"queue_full: {outstanding} outstanding messages for slice {slice_name}")
-            mid = f"m_{uuid.uuid4().hex[:16]}"
+            mid = message_id or f"m_{uuid.uuid4().hex[:16]}"
             db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)",
                        (mid, client_request_id, digest, slice_name, thread_id, anchor_id, body, ctx, now))
         with self.tx() as db:

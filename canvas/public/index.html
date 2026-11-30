@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BDD Canvas Review</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header id="canvas-header" class="canvas-header">
+    <div class="brand">
+      <h1 class="brand-title">BDD Canvas Review</h1>
+      <span id="context-meta" class="context-meta">Loading context…</span>
+    </div>
+    <div class="toolbar" role="toolbar" aria-label="Canvas controls">
+      <div class="tabs" role="tablist" aria-label="Diagram view">
+        <button id="tab-before" type="button" role="tab" aria-selected="false">Before</button>
+        <button id="tab-after" type="button" role="tab" aria-selected="true" class="active">After</button>
+      </div>
+      <div class="zoom-controls">
+        <button id="btn-zoom-in" type="button" aria-label="Zoom in">Zoom +</button>
+        <button id="btn-zoom-out" type="button" aria-label="Zoom out">Zoom −</button>
+        <button id="btn-fit" type="button" aria-label="Reset view">Fit</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="offline-banner" class="offline-banner" role="alert" hidden>
+    Connection interrupted — unsent drafts are preserved. Reconnecting…
+  </div>
+
+  <main class="workspace">
+    <section id="canvas-stage" class="canvas-stage" aria-label="Architecture diagram">
+      <svg id="graph-svg" class="graph-svg" viewBox="0 0 900 520" role="img" aria-label="Architecture graph"></svg>
+    </section>
+
+    <aside id="inspector" class="inspector" aria-label="Component inspector">
+      <section class="panel">
+        <h2>Component</h2>
+        <div id="inspector-body" class="panel-body">Select a node to inspect details and ask anchored questions.</div>
+      </section>
+      <section class="panel">
+        <h2>Source References</h2>
+        <div id="inspector-sources" class="panel-body"></div>
+      </section>
+      <section class="panel">
+        <h2>Domain Laws</h2>
+        <div id="inspector-laws" class="panel-body"></div>
+      </section>
+      <section class="panel">
+        <h2>Anchored Threads</h2>
+        <div id="inspector-threads" class="panel-body"></div>
+        <div id="stream-preview" class="stream-preview" aria-live="polite"></div>
+        <form id="composer-form" class="composer-form">
+          <label for="composer-kind" class="sr-only">Feedback kind</label>
+          <select id="composer-kind" name="kind">
+            <option value="question">Question</option>
+            <option value="concern">Concern</option>
+          </select>
+          <label for="composer-input" class="sr-only">Ask about the selected node</label>
+          <textarea id="composer-input" rows="3" placeholder="Ask an anchored question about the selected node…"></textarea>
+          <div class="composer-actions">
+            <button id="composer-send" type="submit">Send</button>
+            <span id="composer-status" class="composer-status" role="status" aria-live="polite"></span>
+          </div>
+        </form>
+      </section>
+      <section class="panel review-guidance">
+        <h2>Review Flow</h2>
+        <div id="review-action" class="panel-body">Review feedback only — sign hop transitions and approvals in your terminal BDD flow.</div>
+      </section>
+    </aside>
+  </main>
+
+  <section id="review-drawer" class="review-drawer" aria-label="Review findings and alerts">
+    <div class="drawer-col">
+      <h3>Orphaned Threads</h3>
+      <div id="drawer-orphans" class="drawer-body"></div>
+    </div>
+    <div class="drawer-col">
+      <h3>Spec Critique Findings</h3>
+      <div id="drawer-findings" class="drawer-body"></div>
+    </div>
+    <div class="drawer-col">
+      <h3>Alerts &amp; Approvals</h3>
+      <div id="drawer-alerts" class="drawer-body"></div>
+    </div>
+  </section>
+
+  <footer id="canvas-footer" class="canvas-footer">
+    <span id="agent-status" class="agent-status">Connecting…</span>
+    <span class="footer-note">Loopback 127.0.0.1 only • Read-only BDD context</span>
+  </footer>
+
+  <script src="/review.js" defer></script>
+</body>
+</html>

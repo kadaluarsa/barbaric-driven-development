@@ -6,17 +6,23 @@ No call writes hop-state.md, envelope.md, tests/inv/*, the signature ledger or a
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import sys
 import time
+import urllib.parse
+import uuid
 from pathlib import Path
 
 from . import owner as owner_mod
+from . import server as server_mod
 from .adapters import HOSTS, make_adapter
 from .adapters.base import ProbeFailed, ProbeResult, TransportError, UnsupportedHostError, platform_id
-from .bridge import context, read_only_phase
+from .bridge import context, hop_state, read_only_phase
+from .context import read_context
 from .queue import ConflictError, FeedbackQueue, PayloadTooLargeError, QueueOverflowError
+from .store import CanvasStore, StoreError
 
 
 class CliError(Exception):
@@ -102,12 +108,21 @@ def cmd_probe(args, repo: Path) -> dict:
     return record
 
 
+def _maybe_start_server(args, repo: Path, res: dict) -> dict:
+    if not args.serve or "error" in res:
+        return res
+    srv = server_mod.launch_server(repo, port=args.port, auto_open=args.open, auto_dispatch=True)
+    if "error" in srv:
+        raise CliError(srv["error"])
+    return {**res, "server": srv}
+
+
 def cmd_start(args, repo: Path) -> dict:
     running = owner_mod.request(repo, {"op": "hello"})
     if running and "error" not in running:
         raise CliError(f"busy: an owner already runs for this repository (pid {running['owner_pid']})")
     require_evidence(repo, args.host)
-    return owner_mod.launch(repo, args.host, "start", None)
+    return _maybe_start_server(args, repo, owner_mod.launch(repo, args.host, "start", None))
 
 
 def cmd_connect(args, repo: Path) -> dict:
@@ -115,13 +130,14 @@ def cmd_connect(args, repo: Path) -> dict:
     if running and "error" not in running:
         if running.get("session_id") != args.session or running.get("host") != args.host:
             raise CliError(f"busy: the running owner drives {running.get('host')} session {running.get('session_id')}")
-        return {"session_id": running["session_id"], "owner_pid": running["owner_pid"], "host": args.host,
-                "status": "running"}
+        res = {"session_id": running["session_id"], "owner_pid": running["owner_pid"], "host": args.host,
+               "status": "running"}
+        return _maybe_start_server(args, repo, res)
     require_evidence(repo, args.host)
     binding = queue_for(repo).binding(args.session)
     if not binding or binding["host"] != args.host or binding["repo"] != str(repo):
         raise CliError(f"foreign session: {args.session} was not started by this bridge for this repository")
-    return owner_mod.launch(repo, args.host, "connect", args.session)
+    return _maybe_start_server(args, repo, owner_mod.launch(repo, args.host, "connect", args.session))
 
 
 def cmd_stop(args, repo: Path) -> dict:
@@ -178,6 +194,180 @@ def cmd_cancel(args, repo: Path) -> dict:
     return owner_call(repo, {"op": "cancel", "message": args.message})
 
 
+def _server_request(repo: Path, method: str, path: str, body: dict | None = None) -> dict | None:
+    info = server_mod.read_server_info(repo)
+    if not info:
+        return None
+    conn = http.client.HTTPConnection("127.0.0.1", int(info["port"]), timeout=15)
+    headers = {"Authorization": f"Bearer {info['bearer_token']}"}
+    raw = json.dumps(body).encode("utf-8") if body is not None else None
+    if raw is not None:
+        headers["Content-Type"] = "application/json"
+    try:
+        conn.request(method, path, body=raw, headers=headers)
+        resp = conn.getresponse()
+        data = json.loads(resp.read().decode("utf-8") or "{}")
+    except (OSError, ValueError) as exc:
+        raise CliError(f"canvas server request failed: {exc}") from None
+    finally:
+        conn.close()
+    if resp.status >= 400:
+        raise CliError(data.get("error") or f"HTTP {resp.status}", status=resp.status)
+    return data
+
+
+def _expected_ctx(ctx: dict) -> dict:
+    return {k: ctx[k] for k in ("repo_id", "branch", "hop", "stage", "slice")}
+
+
+def cmd_serve(args, repo: Path) -> dict:
+    if args.foreground:
+        srv = server_mod.CanvasServer(repo, port=args.port, auto_open=args.open, auto_dispatch=args.auto_dispatch)
+        report = srv.start()
+        print(json.dumps(report), flush=True)
+        srv.serve_forever()
+        return {"status": "stopped"}
+    res = server_mod.launch_server(repo, port=args.port, auto_open=args.open, auto_dispatch=args.auto_dispatch)
+    if "error" in res:
+        raise CliError(res["error"])
+    return res
+
+
+def cmd_serve_stop(args, repo: Path) -> dict:
+    return server_mod.stop_server(repo)
+
+
+def cmd_ask(args, repo: Path) -> dict:
+    sl = args.slice or hop_state(repo)["slice"]
+    rid = args.request_id or f"ask-{uuid.uuid4().hex[:12]}"
+    try:
+        return queue_for(repo).submit(
+            slice_name=sl, thread_id=args.thread, anchor_id=args.anchor,
+            body=args.body, client_request_id=rid, context=context(repo), now=time.time(),
+        )
+    except (PayloadTooLargeError, QueueOverflowError, ConflictError) as exc:
+        raise CliError(str(exc), code=type(exc).__name__) from None
+
+
+def cmd_context(args, repo: Path) -> dict:
+    ctx = read_context(repo, stage=args.stage, slice_name=args.slice)
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(ctx, indent=2) + "\n", encoding="utf-8")
+        return {
+            "output": str(out_path), "stage": ctx["stage"], "slice": ctx["slice"],
+            "graph_revision": ctx["graph_revision"], "graph_hash": ctx["graph_hash"],
+            "feedback_revision": ctx["feedback_revision"], "feedback_hash": ctx["feedback_hash"],
+        }
+    return ctx
+
+
+def cmd_publish(args, repo: Path) -> dict:
+    graph = json.loads(Path(args.file).read_text(encoding="utf-8"))
+    ctx = json.loads(Path(args.context).read_text(encoding="utf-8"))
+    rid = args.client_request_id or f"pub-{uuid.uuid4().hex[:12]}"
+    payload = {
+        "base_revision": int(ctx["graph_revision"]),
+        "base_document_hash": str(ctx["graph_hash"]),
+        "expected_context": _expected_ctx(ctx),
+        "client_request_id": rid,
+        "graph": graph,
+    }
+    via_http = _server_request(repo, "PUT", "/api/graph", payload)
+    if via_http is not None:
+        return via_http
+    try:
+        return CanvasStore(repo).write_graph(
+            ctx["stage"], ctx["slice"], graph,
+            base_revision=payload["base_revision"],
+            base_document_hash=payload["base_document_hash"],
+            expected_context=payload["expected_context"],
+            client_request_id=rid,
+        )
+    except StoreError as exc:
+        raise CliError(str(exc), status=exc.status_code) from None
+
+
+def cmd_feedback(args, repo: Path) -> dict:
+    qs = urllib.parse.urlencode({"state": args.state})
+    via_http = _server_request(repo, "GET", f"/api/feedback?{qs}")
+    if via_http is not None:
+        return via_http
+    hs = hop_state(repo)
+    fb = CanvasStore(repo).read_feedback(args.stage or hs["stage"], args.slice or hs["slice"])
+    if args.state != "all":
+        fb = {**fb, "threads": [t for t in fb["threads"] if t.get("state") == args.state]}
+    return fb
+
+
+def cmd_acknowledge(args, repo: Path) -> dict:
+    ctx = json.loads(Path(args.context).read_text(encoding="utf-8"))
+    fb = _server_request(repo, "GET", "/api/feedback")
+    if fb is None:
+        fb = CanvasStore(repo).read_feedback(ctx["stage"], ctx["slice"])
+    mids = [m["id"] for t in fb.get("threads") or [] for m in t.get("messages") or []]
+    rid = args.client_request_id or f"ack-{uuid.uuid4().hex[:12]}"
+    payload = {
+        "base_revision": int(ctx["feedback_revision"]),
+        "base_document_hash": str(ctx["feedback_hash"]),
+        "expected_context": _expected_ctx(ctx),
+        "client_request_id": rid,
+        "agent_label": args.agent,
+        "feedback_revision": int(ctx["feedback_revision"]),
+        "feedback_hash": str(ctx["feedback_hash"]),
+        "message_ids": mids,
+    }
+    via_http = _server_request(repo, "POST", "/api/feedback/acknowledgments", payload)
+    if via_http is not None:
+        return via_http
+    try:
+        return CanvasStore(repo).add_acknowledgment(
+            ctx["stage"], ctx["slice"],
+            agent_label=args.agent, feedback_revision=payload["feedback_revision"],
+            feedback_hash=payload["feedback_hash"], message_ids=mids,
+            base_revision=payload["base_revision"], base_document_hash=payload["base_document_hash"],
+            expected_context=payload["expected_context"], client_request_id=rid,
+        )
+    except StoreError as exc:
+        raise CliError(str(exc), status=exc.status_code) from None
+
+
+def cmd_reply(args, repo: Path) -> dict:
+    ctx = json.loads(Path(args.context).read_text(encoding="utf-8"))
+    body = Path(args.file).read_text(encoding="utf-8")
+    rid = args.client_request_id or f"rep-{uuid.uuid4().hex[:12]}"
+    payload = {
+        "action": "comment",
+        "thread_id": args.thread,
+        "view": "after",
+        "anchor_kind": "node",
+        "anchor_id": "",
+        "author_role": "agent",
+        "author_label": args.agent,
+        "body": body,
+        "observed_graph_revision": int(ctx["graph_revision"]),
+        "base_revision": int(ctx["feedback_revision"]),
+        "base_document_hash": str(ctx["feedback_hash"]),
+        "expected_context": _expected_ctx(ctx),
+        "client_request_id": rid,
+    }
+    via_http = _server_request(repo, "POST", "/api/feedback", payload)
+    if via_http is not None:
+        return via_http
+    try:
+        return CanvasStore(repo).add_comment(
+            ctx["stage"], ctx["slice"], view="after", anchor_kind="node", anchor_id="",
+            author_role="agent", author_label=args.agent, body=body,
+            observed_graph_revision=payload["observed_graph_revision"],
+            base_revision=payload["base_revision"], base_document_hash=payload["base_document_hash"],
+            expected_context=payload["expected_context"], client_request_id=rid,
+            thread_id=args.thread, delivery_status="answered",
+        )
+    except StoreError as exc:
+        raise CliError(str(exc), status=exc.status_code) from None
+
+
 def cmd_simple(op: str):
     def run(args, repo: Path) -> dict:
         return owner_call(repo, {"op": op}, timeout=None if op == "reconcile" else 30.0)
@@ -185,7 +375,7 @@ def cmd_simple(op: str):
 
 
 def parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="canvas", description="BDD canvas C0 session bridge")
+    ap = argparse.ArgumentParser(prog="canvas", description="BDD canvas session bridge and connected review")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def add(name, fn, host=False):
@@ -197,8 +387,15 @@ def parser() -> argparse.ArgumentParser:
         return p
 
     add("probe", cmd_probe, host=True).add_argument("--live", action="store_true")
-    add("start", cmd_start, host=True)
-    add("connect", cmd_connect, host=True).add_argument("--session", required=True)
+    p = add("start", cmd_start, host=True)
+    p.add_argument("--serve", action="store_true")
+    p.add_argument("--open", action="store_true")
+    p.add_argument("--port", type=int, default=0)
+    p = add("connect", cmd_connect, host=True)
+    p.add_argument("--session", required=True)
+    p.add_argument("--serve", action="store_true")
+    p.add_argument("--open", action="store_true")
+    p.add_argument("--port", type=int, default=0)
     add("stop", cmd_stop)
     add("status", cmd_status).add_argument("--message")
     p = add("submit", cmd_submit)
@@ -211,6 +408,49 @@ def parser() -> argparse.ArgumentParser:
     add("cancel", cmd_cancel).add_argument("--message", required=True)
     for op in ("pause", "resume", "reconcile"):
         add(op, cmd_simple(op))
+
+    p = add("serve", cmd_serve)
+    p.add_argument("--port", type=int, default=0)
+    p.add_argument("--open", dest="open", action="store_true", default=False)
+    p.add_argument("--no-open", dest="open", action="store_false")
+    p.add_argument("--auto-dispatch", dest="auto_dispatch", action="store_true", default=True)
+    p.add_argument("--no-auto-dispatch", dest="auto_dispatch", action="store_false")
+    p.add_argument("--foreground", action="store_true")
+    add("serve-stop", cmd_serve_stop)
+
+    p = add("ask", cmd_ask)
+    p.add_argument("--body", required=True)
+    p.add_argument("--slice")
+    p.add_argument("--thread", default="terminal")
+    p.add_argument("--anchor", default="checkpoint")
+    p.add_argument("--request-id")
+
+    p = add("context", cmd_context)
+    p.add_argument("--stage")
+    p.add_argument("--slice")
+    p.add_argument("--output")
+
+    p = add("publish", cmd_publish)
+    p.add_argument("--file", required=True)
+    p.add_argument("--context", required=True)
+    p.add_argument("--client-request-id")
+
+    p = add("feedback", cmd_feedback)
+    p.add_argument("--stage")
+    p.add_argument("--slice")
+    p.add_argument("--state", choices=("open", "answered", "resolved", "all"), default="all")
+
+    p = add("acknowledge", cmd_acknowledge)
+    p.add_argument("--context", required=True)
+    p.add_argument("--agent", default="agent")
+    p.add_argument("--client-request-id")
+
+    p = add("reply", cmd_reply)
+    p.add_argument("--thread", required=True)
+    p.add_argument("--file", required=True)
+    p.add_argument("--context", required=True)
+    p.add_argument("--agent", default="agent")
+    p.add_argument("--client-request-id")
     return ap
 
 

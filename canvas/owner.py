@@ -26,7 +26,7 @@ from .adapters.base import TransportError
 from .bridge import SessionBridge, read_only_phase
 from .queue import FeedbackQueue
 
-READ_ONLY_OPS = {"hello", "status"}
+READ_ONLY_OPS = {"hello", "status", "events"}
 
 
 def canvas_dir(repo: Path) -> Path:
@@ -246,6 +246,8 @@ class BridgeOwner:
         if op == "hello":
             return {"owner_pid": os.getpid(), "session_id": bridge.session_id, "host": self.host,
                     "host_alive": bridge.adapter.alive(), "host_pid": bridge.adapter.pid}
+        if op == "events":
+            return bridge.events(int(req.get("since_seq") or 0))
         if op == "tick":
             return bridge.tick(float(req.get("now") or time.time()), req.get("budget"))
         if op == "approve":

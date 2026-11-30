@@ -101,3 +101,6 @@ REGRESS: bash tests/mutants.sh
 
 ### t110-lesson-escalation
 REGRESS: bash tests/ac/t110_lesson_escalation.sh
+
+### t111-canvas-session-bridge
+REGRESS: bash tests/ac/t111_canvas_session_bridge.sh

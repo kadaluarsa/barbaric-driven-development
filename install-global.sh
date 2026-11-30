@@ -72,6 +72,8 @@ case "${1:-help}" in
            echo "started (pid $!). Ends at list end, AUTOPILOT HALT, or the cap. tail -f autopilot.log" ;;
   upgrade) git -C "$PACK" pull --ff-only && echo "pack at $(git -C "$PACK" log --oneline -1)" ;;
   pack)    echo "$PACK" ;;
+  canvas)  [[ -d "$PACK/canvas" ]] || { echo "bdd: optional canvas companion not present in $PACK" >&2; exit 1; }
+           PYTHONPATH="$PACK${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m canvas "${@:2}" ;;
   *)       sed -n '2,9p' "$0" ;;
 esac
 BDD

@@ -72,6 +72,10 @@ class CodexAppServerAdapter(HostAdapter):
             return
         if method == "turn/started":
             self.on_event("turn_started", turn_id=(params.get("turn") or {}).get("id"))
+        elif method == "item/agentMessage/delta":
+            delta = params.get("delta") or ""
+            if delta:
+                self.on_event("text_delta", turn_id=params.get("turnId"), delta=delta)
         elif method == "item/completed":
             item = params.get("item") or {}
             if item.get("type") == "agentMessage":

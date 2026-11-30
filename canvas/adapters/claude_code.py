@@ -110,11 +110,12 @@ class ClaudeCodeAdapter(HostAdapter):
         self.on_seen = lambda uid: None
         self._turn: str | None = None
         self._text: list[str] = []
+        self._streamed_turn: str | None = None
 
     def command(self) -> list[str]:
         return [self.executable, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                "--verbose", "--permission-prompts", "host", "--permission-prompt-tool", "stdio",
-                "--replay-user-messages"]
+                "--verbose", "--include-partial-messages", "--permission-prompts", "host",
+                "--permission-prompt-tool", "stdio", "--replay-user-messages"]
 
     # ---- transport ----
     def _see(self, uid: str | None) -> None:
@@ -157,11 +158,19 @@ class ClaudeCodeAdapter(HostAdapter):
             if is_user_prompt(msg):
                 self._turn, self._text = msg.get("uuid"), []
                 self.on_event("turn_started", turn_id=self._turn)
+        elif kind == "stream_event":
+            ev = msg.get("event") or {}
+            delta_obj = ev.get("delta") or {}
+            if ev.get("type") == "content_block_delta" and delta_obj.get("type") == "text_delta" and delta_obj.get("text"):
+                self._streamed_turn = self._turn
+                self.on_event("text_delta", turn_id=self._turn, delta=delta_obj["text"])
         elif kind == "assistant":
             self._see(msg.get("uuid"))
             text = _text(msg.get("message"))
             if text:
                 self._text.append(text)
+                if self._streamed_turn != self._turn:
+                    self.on_event("text_delta", turn_id=self._turn, delta=text)
         elif kind == "result":
             self._see(msg.get("uuid"))
             text = msg.get("result") if isinstance(msg.get("result"), str) else "\n".join(self._text)

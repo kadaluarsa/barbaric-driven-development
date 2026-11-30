@@ -1,0 +1,315 @@
+'use strict';
+
+(function () {
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const BASE_VB = { x: 0, y: 0, w: 900, h: 520 };
+  const state = {
+    view: 'after',
+    selectedNodeId: null,
+    vb: { ...BASE_VB },
+    context: null,
+    graph: null,
+    feedback: null,
+    agent: null,
+    delivery: null,
+    es: null,
+  };
+
+  function el(id) {
+    return document.getElementById(id);
+  }
+
+  function formatVb(vb) {
+    return `${vb.x} ${vb.y} ${vb.w} ${vb.h}`;
+  }
+
+  function applyViewBox() {
+    el('graph-svg').setAttribute('viewBox', formatVb(state.vb));
+  }
+
+  function textEl(tag, text, cls) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    node.textContent = String(text);
+    return node;
+  }
+
+  function renderGraph() {
+    const svg = el('graph-svg');
+    svg.replaceChildren();
+    applyViewBox();
+    const viewData = state.graph.views[state.view];
+    const byId = new Map();
+    for (const n of viewData.nodes) byId.set(n.id, n);
+
+    for (const edge of viewData.edges) {
+      const a = byId.get(edge.from);
+      const b = byId.get(edge.to);
+      const line = document.createElementNS(SVG_NS, 'line');
+      line.setAttribute('class', 'edge-line');
+      line.setAttribute('x1', String(a.x + 80));
+      line.setAttribute('y1', String(a.y + 24));
+      line.setAttribute('x2', String(b.x + 80));
+      line.setAttribute('y2', String(b.y + 24));
+      svg.appendChild(line);
+
+      const lbl = document.createElementNS(SVG_NS, 'text');
+      lbl.setAttribute('class', 'edge-label');
+      lbl.setAttribute('x', String(Math.round((a.x + b.x) / 2 + 80)));
+      lbl.setAttribute('y', String(Math.round((a.y + b.y) / 2 + 16)));
+      lbl.textContent = edge.label;
+      svg.appendChild(lbl);
+    }
+
+    for (const node of viewData.nodes) {
+      const g = document.createElementNS(SVG_NS, 'g');
+      g.setAttribute('class', node.id === state.selectedNodeId ? 'node-group selected' : 'node-group');
+      g.setAttribute('data-node-id', node.id);
+      g.setAttribute('tabindex', '0');
+      g.setAttribute('role', 'button');
+
+      const rect = document.createElementNS(SVG_NS, 'rect');
+      rect.setAttribute('class', 'node-box');
+      rect.setAttribute('x', String(node.x));
+      rect.setAttribute('y', String(node.y));
+      rect.setAttribute('width', '160');
+      rect.setAttribute('height', '48');
+      g.appendChild(rect);
+
+      const title = document.createElementNS(SVG_NS, 'text');
+      title.setAttribute('class', 'node-title');
+      title.setAttribute('x', String(node.x + 12));
+      title.setAttribute('y', String(node.y + 28));
+      title.textContent = node.title;
+      g.appendChild(title);
+
+      g.addEventListener('click', () => selectNode(node.id));
+      g.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') selectNode(node.id);
+      });
+      svg.appendChild(g);
+    }
+  }
+
+  function renderInspector() {
+    const bodyEl = el('inspector-body');
+    const srcEl = el('inspector-sources');
+    const lawEl = el('inspector-laws');
+    const thEl = el('inspector-threads');
+    bodyEl.replaceChildren();
+    srcEl.replaceChildren();
+    lawEl.replaceChildren();
+    thEl.replaceChildren();
+
+    if (!state.selectedNodeId) {
+      bodyEl.appendChild(textEl('p', 'Select a node to inspect details and ask anchored questions.'));
+      return;
+    }
+    const viewData = state.graph.views[state.view];
+    const node = viewData.nodes.find((n) => n.id === state.selectedNodeId);
+    if (!node) return;
+
+    bodyEl.appendChild(textEl('h3', node.title));
+    bodyEl.appendChild(textEl('p', `${node.kind} — ${node.description}`));
+
+    const resolvedRefs = state.context.source_refs;
+    for (const ref of node.source_refs) {
+      const match = resolvedRefs.find(
+        (r) => r.path === ref.path && r.start_line === ref.start_line && r.end_line === ref.end_line,
+      );
+      if (match) {
+        srcEl.appendChild(textEl('div', `${match.path}:${match.start_line}-${match.end_line} (${match.freshness})`));
+        srcEl.appendChild(textEl('pre', match.excerpt, 'source-block'));
+      }
+    }
+
+    for (const lid of node.law_ids) {
+      const law = state.context.laws.find((l) => l.id === lid);
+      const label = law ? `${lid}: ${law.law}` : lid;
+      lawEl.appendChild(textEl('div', label));
+    }
+
+    for (const th of state.feedback.threads) {
+      if (th.view === state.view && th.anchor_id === node.id) {
+        const box = document.createElement('div');
+        box.appendChild(textEl('strong', `Thread ${th.id} (${th.state})`));
+        for (const m of th.messages) {
+          box.appendChild(textEl('p', `[${m.author_role}] ${m.body}`));
+        }
+        thEl.appendChild(box);
+      }
+    }
+  }
+
+  function renderDrawer() {
+    const orphEl = el('drawer-orphans');
+    const findEl = el('drawer-findings');
+    const alertEl = el('drawer-alerts');
+    orphEl.replaceChildren();
+    findEl.replaceChildren();
+    alertEl.replaceChildren();
+
+    for (const th of state.feedback.threads) {
+      if (th.orphaned) {
+        const item = document.createElement('div');
+        item.appendChild(textEl('strong', `Orphaned (${th.anchor_id}):`));
+        for (const m of th.messages) item.appendChild(textEl('p', m.body));
+        orphEl.appendChild(item);
+      }
+    }
+
+    for (const c of state.context.critique) {
+      findEl.appendChild(textEl('div', `${c.id} [${c.severity}] ${c.finding} — ${c.disposition}`));
+    }
+
+    for (const err of state.delivery.checkpoint_errors) {
+      alertEl.appendChild(textEl('div', `Checkpoint error: ${err.error}`));
+    }
+    for (const apr of state.agent.pending_approvals) {
+      alertEl.appendChild(textEl('div', `Pending native approval ${apr.request_id} — handle via terminal canvas approve`));
+    }
+  }
+
+  function renderAgentStatus() {
+    const statusEl = el('agent-status');
+    if (state.agent.connected) {
+      statusEl.textContent = `Connected (${state.agent.host} ${state.agent.session_id})`;
+    } else {
+      statusEl.textContent = 'Disconnected (manual review mode)';
+    }
+  }
+
+  function selectNode(nodeId) {
+    state.selectedNodeId = nodeId;
+    renderGraph();
+    renderInspector();
+  }
+
+  async function loadSnapshot() {
+    const [ctxR, gR, fbR, agR, dlvR] = await Promise.all([
+      fetch('/api/context'),
+      fetch('/api/graph'),
+      fetch('/api/feedback'),
+      fetch('/api/agent'),
+      fetch('/api/delivery'),
+    ]);
+    state.context = await ctxR.json();
+    state.graph = await gR.json();
+    state.feedback = await fbR.json();
+    state.agent = await agR.json();
+    state.delivery = await dlvR.json();
+    renderGraph();
+    renderInspector();
+    renderDrawer();
+    renderAgentStatus();
+  }
+
+  function connectEvents() {
+    const es = new EventSource('/api/events');
+    state.es = es;
+    es.addEventListener('delivery_delta', (ev) => {
+      const data = JSON.parse(ev.data);
+      const preview = el('stream-preview');
+      preview.textContent = preview.textContent + data.delta;
+    });
+    es.addEventListener('feedback_updated', () => loadSnapshot());
+    es.addEventListener('graph_updated', () => loadSnapshot());
+    es.onerror = () => {
+      el('offline-banner').hidden = false;
+      es.close();
+      setTimeout(async () => {
+        await loadSnapshot();
+        connectEvents();
+      }, 1000);
+    };
+  }
+
+  async function handleSubmit(ev) {
+    ev.preventDefault();
+    const input = el('composer-input');
+    const status = el('composer-status');
+    const body = input.value.trim();
+    const payload = {
+      action: 'comment',
+      base_revision: state.feedback.revision,
+      base_document_hash: state.feedback.document_hash,
+      expected_context: {
+        repo_id: state.context.repo_id,
+        branch: state.context.branch,
+        hop: state.context.hop,
+        stage: state.context.stage,
+        slice: state.context.slice,
+      },
+      client_request_id: crypto.randomUUID(),
+      view: state.view,
+      anchor_kind: 'node',
+      anchor_id: state.selectedNodeId,
+      author_role: 'human',
+      author_label: 'reviewer',
+      body,
+      observed_graph_revision: state.graph.context.revision,
+    };
+    try {
+      const resp = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) {
+        status.textContent = `Save failed (${resp.status}) — draft preserved`;
+        return;
+      }
+      const res = await resp.json();
+      input.value = '';
+      el('stream-preview').textContent = '';
+      status.textContent = `Submitted (${res.delivery_status})`;
+      await loadSnapshot();
+    } catch (_err) {
+      el('offline-banner').hidden = false;
+      status.textContent = 'Offline — draft preserved';
+    }
+  }
+
+  async function bootstrap() {
+    const hash = location.hash;
+    const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : '');
+    const secret = params.get('launch');
+    history.replaceState(null, '', location.pathname + location.search);
+    if (secret) {
+      await fetch('/api/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ launch_secret: secret }),
+      });
+    }
+
+    el('tab-before').addEventListener('click', () => {
+      state.view = 'before';
+      renderGraph();
+      renderInspector();
+    });
+    el('tab-after').addEventListener('click', () => {
+      state.view = 'after';
+      renderGraph();
+      renderInspector();
+    });
+    el('btn-zoom-in').addEventListener('click', () => {
+      state.vb = { ...state.vb, w: Math.round(state.vb.w * 0.8), h: Math.round(state.vb.h * 0.8) };
+      applyViewBox();
+    });
+    el('btn-zoom-out').addEventListener('click', () => {
+      state.vb = { ...state.vb, w: Math.round(state.vb.w * 1.25), h: Math.round(state.vb.h * 1.25) };
+      applyViewBox();
+    });
+    el('btn-fit').addEventListener('click', () => {
+      state.vb = { ...BASE_VB };
+      applyViewBox();
+    });
+    el('composer-form').addEventListener('submit', handleSubmit);
+
+    await loadSnapshot();
+    connectEvents();
+  }
+
+  document.addEventListener('DOMContentLoaded', bootstrap);
+})();

@@ -264,6 +264,16 @@ Chief-of-staff / managers / workers does not change the law; it multiplies who c
 
 ---
 
+## Optional canvas bridge
+
+The optional `canvas/` review bridge and loopback (`127.0.0.1`) server sit strictly **outside** Layers 0–2 and never modify `.claude/hooks/`, `.githooks/`, `install.sh`, `docs/cascade/hop-state.md`, `docs/cascade/envelope.md`, `tests/inv/*`, or frozen oracles (preserving I18 and law D1).
+
+- **Host sessions:** `BridgeOwner` drives Claude Code or Codex over native local transports under `.cascade/canvas/owner.sock` (`0600`) after a live `canvas probe --host <host> --live`, refusing self-approval from any process descended from the managed host PID.
+- **Browser surface:** `canvas serve` binds `127.0.0.1` only, enforces `Host`/`Origin`/CSP/one-time launch secret cookie auth, and exposes read-only BDD context plus anchored review threads.
+- **Isolation:** `install.sh` never ships `canvas/`; `tests/doctor.sh` reports canvas as an optional non-counting line; all human signatures and approvals remain in the terminal/dialog BDD layers. See [`USAGE.md §B30`](USAGE.md#b30-optional-connected-canvas-review-t111t113) and [`docs/cascade/canvas-spec.md`](docs/cascade/canvas-spec.md).
+
+---
+
 ## Checklist
 
 ```

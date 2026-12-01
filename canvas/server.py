@@ -26,7 +26,7 @@ from .bridge import context as bridge_context
 from .bridge import halted, hop_state, signature_pending
 from .context import SourceRefError, read_context, read_evidence
 from .publish import CheckpointError, extract_graph_payload, publish_checkpoint
-from .queue import MAX_OUTSTANDING_PER_SLICE, FeedbackQueue
+from .queue import MAX_OUTSTANDING_PER_SLICE, FeedbackQueue, QueueOverflowError
 from .store import (
     MAX_FEEDBACK_MUTATION_BYTES,
     MAX_GRAPH_BYTES,
@@ -36,6 +36,8 @@ from .store import (
     CorruptDocumentError,
     PayloadTooLargeError,
     StoreError,
+    TooManyRequestsError,
+    ValidationError,
     parse_strict_json,
 )
 
@@ -51,6 +53,14 @@ STATIC_FILES = {
     "/review.js": ("review.js", "application/javascript; charset=utf-8"),
 }
 DEFAULT_TICK_BUDGET_S = 600.0
+
+
+def _safe_int(val, field: str, default: int | None = None) -> int:
+    if val is None and default is not None:
+        return default
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValidationError(f"{field} must be an integer")
+    return val
 
 
 def server_json_path(repo: Path) -> Path:
@@ -177,9 +187,11 @@ class CanvasServer:
         self.latencies: dict[str, dict] = {}
         self.lat_lock = threading.Lock()
         self._last_seq = 0
+        self._owner_epoch: str | None = None
         self._opened_checkpoints: set[tuple[str, str, str]] = set()
         self._open_lock = threading.Lock()
         self._checkpoint_lock = threading.Lock()
+        self._submit_lock = threading.Lock()
 
     def acquire_lock(self) -> None:
         self.lock_fh = open(self.dir / "server.lock", "a", encoding="utf-8")
@@ -212,6 +224,8 @@ class CanvasServer:
             return "awaiting_signature"
         if q.count_state("delivery_uncertain"):
             return "delivery_uncertain"
+        if any(b["batch_id"] != self.active_batch_id for b in q.open_batches()):
+            return "reconcile_needed"
         if q.flag("foreign_driver"):
             return "foreign_driver"
         if q.pending_approvals():
@@ -265,7 +279,7 @@ class CanvasServer:
             return
         bctx = bridge_context(self.repo)
         for th in fb.get("threads") or []:
-            if th.get("state") != "open":
+            if th.get("state") == "resolved":
                 continue
             for m in th.get("messages") or []:
                 if m.get("author_role") == "human" and m.get("delivery_status") == "queued" and self.queue.message(m["id"]) is None:
@@ -278,19 +292,19 @@ class CanvasServer:
                     with self.lat_lock:
                         self.latencies[m["id"]] = {"message_id": m["id"], "submitted_at": now, "receipt_ms": 0.0}
 
+    def _dispatch_once(self) -> None:
+        if not self.auto_dispatch or not self.is_connected():
+            return
+        if self.queue.queued_count() == 0 or self._current_blocker() is not None:
+            return
+        owner_mod.request(self.repo, {"op": "tick", "now": time.time(), "budget": DEFAULT_TICK_BUDGET_S}, timeout=None)
+
     def _dispatch_loop(self) -> None:
         while not self.stopping.wait(0.05):
-            if not self.auto_dispatch or not self.is_connected():
-                continue
-            if self.queue.queued_count() == 0 or self._current_blocker() is not None:
-                continue
-            now = time.time()
-            with self.lat_lock:
-                for entry in self.latencies.values():
-                    if "dispatched_at" not in entry:
-                        entry["dispatched_at"] = now
-                        entry["dispatch_ms"] = round((now - entry["submitted_at"]) * 1000.0, 2)
-            owner_mod.request(self.repo, {"op": "tick", "now": now, "budget": DEFAULT_TICK_BUDGET_S}, timeout=None)
+            try:
+                self._dispatch_once()
+            except (StoreError, OSError):
+                pass
 
     def _handle_completed_batch(self, co: dict, host_label: str) -> None:
         bid = co["batch_id"]
@@ -298,10 +312,17 @@ class CanvasServer:
         st, sl = hs["stage"], hs["slice"]
         now = time.time()
         if co.get("status") != "completed":
+            for r in co.get("results") or []:
+                mid, r_st = r.get("message_id"), r.get("status")
+                if mid and r_st and st and sl:
+                    self.store.update_message_status(st, sl, mid, r_st)
+            self.broadcast("feedback_updated", {"batch_id": bid})
             return
         for r in co.get("results") or []:
-            mid = r.get("message_id")
-            if r.get("status") == "answered" and mid and st and sl:
+            mid, r_st = r.get("message_id"), r.get("status")
+            if not (mid and st and sl):
+                continue
+            if r_st == "answered":
                 self.store.record_agent_reply(st, sl, message_id=mid, turn_id=co["turn_id"],
                                               body=r.get("reply") or "", author_label=host_label)
                 with self.lat_lock:
@@ -309,6 +330,8 @@ class CanvasServer:
                     if entry:
                         entry["answered_at"] = now
                         entry["answered_ms"] = round((now - entry["submitted_at"]) * 1000.0, 2)
+            elif r_st == "unacknowledged":
+                self.store.update_message_status(st, sl, mid, "unacknowledged")
         try:
             payload = extract_graph_payload(co.get("text") or "")
             if payload is not None and st and sl:
@@ -323,32 +346,62 @@ class CanvasServer:
             self.broadcast("checkpoint_error", err)
         self.broadcast("feedback_updated", {"batch_id": bid})
 
+    def _fetch_events(self, since_seq: int) -> dict | None:
+        resp = owner_mod.request(self.repo, {"op": "events", "since_seq": since_seq}, timeout=3.0)
+        return resp if resp and "error" not in resp else None
+
+    def _poll_events_once(self) -> None:
+        ev_resp = self._fetch_events(self._last_seq)
+        if ev_resp is None:
+            return
+        epoch = ev_resp.get("epoch")
+        owner_seq = int(ev_resp.get("seq") or 0)
+        if (self._owner_epoch is not None and epoch and epoch != self._owner_epoch) or owner_seq < self._last_seq:
+            self._last_seq = 0
+            ev_resp = self._fetch_events(0)
+            if ev_resp is None:
+                return
+            epoch = ev_resp.get("epoch")
+        if epoch:
+            self._owner_epoch = epoch
+        self.active_batch_id = ev_resp.get("active_batch_id")
+        now = time.time()
+        host_label = ev_resp.get("host") or "agent"
+        for ev in ev_resp.get("events") or []:
+            self._last_seq = int(ev.get("seq") or self._last_seq)
+            kind = ev.get("kind")
+            if kind == "batch_dispatched":
+                ts = float(ev.get("ts") or now)
+                with self.lat_lock:
+                    for mid in ev.get("message_ids") or []:
+                        entry = self.latencies.get(mid)
+                        if entry and "dispatched_at" not in entry:
+                            entry["dispatched_at"] = ts
+                            entry["dispatch_ms"] = round(max(0.0, (ts - entry["submitted_at"]) * 1000.0), 2)
+            elif kind == "text_delta" and ev.get("delta"):
+                mids = ev.get("message_ids") or []
+                with self.lat_lock:
+                    for mid in mids:
+                        entry = self.latencies.get(mid)
+                        if entry and "first_delta_at" not in entry:
+                            entry["first_delta_at"] = now
+                            entry["first_delta_ms"] = round((now - entry["submitted_at"]) * 1000.0, 2)
+                delta_ev = {
+                    "batch_id": ev.get("batch_id"), "turn_id": ev.get("turn_id"),
+                    "message_ids": mids, "delta": ev["delta"],
+                }
+                with self.lat_lock:
+                    self.recent_deltas.append(delta_ev)
+                self.broadcast("delivery_delta", delta_ev)
+            elif kind == "turn_completed":
+                self._handle_completed_batch(ev, host_label)
+
     def _event_pump_loop(self) -> None:
         while not self.stopping.is_set():
-            ev_resp = owner_mod.request(self.repo, {"op": "events", "since_seq": self._last_seq}, timeout=3.0)
-            if ev_resp and "error" not in ev_resp:
-                self.active_batch_id = ev_resp.get("active_batch_id")
-                now = time.time()
-                host_label = ev_resp.get("host") or "agent"
-                for ev in ev_resp.get("events") or []:
-                    self._last_seq = int(ev.get("seq") or self._last_seq)
-                    if ev.get("kind") == "text_delta" and ev.get("delta"):
-                        mids = ev.get("message_ids") or []
-                        with self.lat_lock:
-                            for mid in mids:
-                                entry = self.latencies.get(mid)
-                                if entry and "first_delta_at" not in entry:
-                                    entry["first_delta_at"] = now
-                                    entry["first_delta_ms"] = round((now - entry["submitted_at"]) * 1000.0, 2)
-                        delta_ev = {
-                            "batch_id": ev.get("batch_id"), "turn_id": ev.get("turn_id"),
-                            "message_ids": mids, "delta": ev["delta"],
-                        }
-                        with self.lat_lock:
-                            self.recent_deltas.append(delta_ev)
-                        self.broadcast("delivery_delta", delta_ev)
-                    elif ev.get("kind") == "turn_completed":
-                        self._handle_completed_batch(ev, host_label)
+            try:
+                self._poll_events_once()
+            except (StoreError, OSError):
+                pass
             self.stopping.wait(0.05)
 
     def _write_server_json(self) -> Path:
@@ -401,7 +454,7 @@ class CanvasServer:
 
             def _check_host_and_origin(self) -> bool:
                 host = self.headers.get("Host") or ""
-                if host and host not in {f"127.0.0.1:{server_ref.port}", f"localhost:{server_ref.port}"}:
+                if host not in {f"127.0.0.1:{server_ref.port}", f"localhost:{server_ref.port}"}:
                     self._send_json(403, {"error": "forbidden host"})
                     return False
                 origin = self.headers.get("Origin")
@@ -441,7 +494,13 @@ class CanvasServer:
                 return True
 
             def _read_json(self, max_bytes: int) -> dict:
-                length = int(self.headers.get("Content-Length") or "0")
+                cl_raw = self.headers.get("Content-Length")
+                try:
+                    length = int(cl_raw) if cl_raw is not None else 0
+                except ValueError:
+                    raise ValidationError("invalid Content-Length") from None
+                if length < 0:
+                    raise ValidationError("invalid Content-Length")
                 if length > max_bytes:
                     rem = min(length, max_bytes + 16 * 1024 * 1024)
                     while rem > 0:
@@ -479,8 +538,11 @@ class CanvasServer:
                         self._send_json(404, {"error": "no graph published"}) if doc is None else self._send_json(200, doc)
                     elif path == "/api/feedback":
                         st, sl = self._slice()
+                        qs = urllib.parse.parse_qs(parsed.query)
+                        st = (qs.get("stage") or [st])[0]
+                        sl = (qs.get("slice") or [sl])[0]
                         fb = server_ref.store.read_feedback(st, sl)
-                        wanted = (urllib.parse.parse_qs(parsed.query).get("state") or ["all"])[0]
+                        wanted = (qs.get("state") or ["all"])[0]
                         if wanted != "all":
                             fb = {**fb, "threads": [t for t in fb["threads"] if t.get("state") == wanted]}
                         self._send_json(200, fb)
@@ -565,7 +627,7 @@ class CanvasServer:
                     st, sl = self._slice()
                     res = server_ref.store.write_graph(
                         st, sl, data.get("graph"),
-                        base_revision=int(data.get("base_revision", -1)),
+                        base_revision=_safe_int(data.get("base_revision"), "base_revision", -1),
                         base_document_hash=str(data.get("base_document_hash", "")),
                         expected_context=data.get("expected_context"),
                         client_request_id=str(data.get("client_request_id", "")),
@@ -612,7 +674,7 @@ class CanvasServer:
                                 st, sl, action=action, thread_id=str(data.get("thread_id", "")),
                                 author_role=str(data.get("author_role", "")),
                                 author_label=str(data.get("author_label", "")),
-                                base_revision=int(data.get("base_revision", -1)),
+                                base_revision=_safe_int(data.get("base_revision"), "base_revision", -1),
                                 base_document_hash=str(data.get("base_document_hash", "")),
                                 expected_context=data.get("expected_context"),
                                 client_request_id=str(data.get("client_request_id", "")),
@@ -624,43 +686,45 @@ class CanvasServer:
                             if isinstance(body_text, str) and len(body_text.encode("utf-8")) > MAX_MESSAGE_BYTES:
                                 raise PayloadTooLargeError(f"message body exceeds {MAX_MESSAGE_BYTES} bytes")
                             role = str(data.get("author_role", "human"))
-                            enqueue = server_ref.is_connected() and role == "human"
+                            obs_rev = _safe_int(data.get("observed_graph_revision"), "observed_graph_revision", 0)
+                            base_rev = _safe_int(data.get("base_revision"), "base_revision", -1)
                             rid = str(data.get("client_request_id", ""))
-                            if enqueue:
-                                fb_now = server_ref.store.read_feedback(st, sl)
-                                already_known = any(m.get("id") == rid for m in (fb_now.get("mutation_ids") or []))
-                                if not already_known and server_ref.queue.outstanding_count(sl) >= MAX_OUTSTANDING_PER_SLICE:
-                                    self._send_json(429, {"error": "queue_full: too many outstanding messages"})
-                                    return
-                            t_sub = time.time()
-                            d_status = "answered" if role == "agent" else ("queued" if enqueue else "saved_disconnected")
-                            res = server_ref.store.add_comment(
-                                st, sl, view=str(data.get("view", "after")),
-                                anchor_kind=str(data.get("anchor_kind", "node")),
-                                anchor_id=str(data.get("anchor_id", "")),
-                                author_role=role, author_label=str(data.get("author_label", role)),
-                                body=body_text, observed_graph_revision=int(data.get("observed_graph_revision", 0)),
-                                base_revision=int(data.get("base_revision", -1)),
-                                base_document_hash=str(data.get("base_document_hash", "")),
-                                expected_context=data.get("expected_context"),
-                                client_request_id=rid, thread_id=data.get("thread_id"),
-                                delivery_status=d_status,
-                            )
-                            if res.get("duplicate"):
-                                self._send_json(200, res)
-                                return
-                            if enqueue:
-                                server_ref.queue.submit(
-                                    slice_name=sl, thread_id=res["thread_id"],
-                                    anchor_id=str(data.get("anchor_id", "")), body=body_text,
-                                    client_request_id=rid, context=bridge_context(server_ref.repo),
-                                    now=t_sub, message_id=res["message_id"],
+                            with server_ref._submit_lock:
+                                enqueue = server_ref.is_connected() and role == "human"
+
+                                def check_cap():
+                                    if enqueue and server_ref.queue.outstanding_count(sl) >= MAX_OUTSTANDING_PER_SLICE:
+                                        raise TooManyRequestsError("queue_full: too many outstanding messages")
+
+                                t_sub = time.time()
+                                d_status = "answered" if role == "agent" else ("queued" if enqueue else "saved_disconnected")
+                                res = server_ref.store.add_comment(
+                                    st, sl, view=str(data.get("view", "after")),
+                                    anchor_kind=str(data.get("anchor_kind", "node")),
+                                    anchor_id=str(data.get("anchor_id", "")),
+                                    author_role=role, author_label=str(data.get("author_label", role)),
+                                    body=body_text, observed_graph_revision=obs_rev,
+                                    base_revision=base_rev,
+                                    base_document_hash=str(data.get("base_document_hash", "")),
+                                    expected_context=data.get("expected_context"),
+                                    client_request_id=rid, thread_id=data.get("thread_id"),
+                                    delivery_status=d_status, precheck=check_cap,
                                 )
-                                with server_ref.lat_lock:
-                                    server_ref.latencies[res["message_id"]] = {
-                                        "message_id": res["message_id"], "submitted_at": t_sub,
-                                        "receipt_ms": round((time.time() - t_sub) * 1000.0, 2),
-                                    }
+                                if res.get("duplicate"):
+                                    self._send_json(200, res)
+                                    return
+                                if enqueue:
+                                    server_ref.queue.submit(
+                                        slice_name=sl, thread_id=res["thread_id"],
+                                        anchor_id=str(data.get("anchor_id", "")), body=body_text,
+                                        client_request_id=rid, context=bridge_context(server_ref.repo),
+                                        now=t_sub, message_id=res["message_id"],
+                                    )
+                                    with server_ref.lat_lock:
+                                        server_ref.latencies[res["message_id"]] = {
+                                            "message_id": res["message_id"], "submitted_at": t_sub,
+                                            "receipt_ms": round((time.time() - t_sub) * 1000.0, 2),
+                                        }
                             server_ref.broadcast("feedback_updated", {"revision": res["revision"]})
                             self._send_json(201, res)
                         else:
@@ -670,10 +734,10 @@ class CanvasServer:
                         st, sl = self._slice()
                         res = server_ref.store.add_acknowledgment(
                             st, sl, agent_label=str(data.get("agent_label", "agent")),
-                            feedback_revision=int(data.get("feedback_revision", -1)),
+                            feedback_revision=_safe_int(data.get("feedback_revision"), "feedback_revision"),
                             feedback_hash=str(data.get("feedback_hash", "")),
                             message_ids=data.get("message_ids") or [],
-                            base_revision=int(data.get("base_revision", -1)),
+                            base_revision=_safe_int(data.get("base_revision"), "base_revision", -1),
                             base_document_hash=str(data.get("base_document_hash", "")),
                             expected_context=data.get("expected_context"),
                             client_request_id=str(data.get("client_request_id", "")),
@@ -690,8 +754,8 @@ class CanvasServer:
                             self._send_json(409, {"error": "no connected bridge owner"})
                             return
                         st, sl = self._slice()
-                        if "error" not in resp and st and sl:
-                            server_ref.store.update_message_status(st, sl, mid, resp.get("status", "cancelled"))
+                        if resp.get("status") == "cancelled" and st and sl:
+                            server_ref.store.update_message_status(st, sl, mid, "cancelled")
                             server_ref.broadcast("feedback_updated", {"message_id": mid})
                         self._send_json(200 if "error" not in resp else 409, resp)
                     elif path in ("/api/agent/pause", "/api/agent/resume"):
@@ -702,6 +766,8 @@ class CanvasServer:
                         self._send_json(404, {"error": "not found"})
                 except StoreError as exc:
                     self._send_json(exc.status_code, {"error": str(exc)})
+                except QueueOverflowError as exc:
+                    self._send_json(429, {"error": str(exc)})
 
         class LoopbackServer(ThreadingHTTPServer):
             allow_reuse_address = True
@@ -717,6 +783,15 @@ class CanvasServer:
             "url": f"http://127.0.0.1:{self.port}", "port": self.port, "pid": os.getpid(),
             "connection_file": str(conn_file), "mode": self.capabilities()["mode"], "status": "running",
         }
+
+    def install_signal_handlers(self) -> None:
+        def on_term(*_):
+            self.stopping.set()
+            if self.httpd is not None:
+                threading.Thread(target=self.httpd.shutdown).start()
+
+        signal.signal(signal.SIGTERM, on_term)
+        signal.signal(signal.SIGINT, on_term)
 
     def serve_forever(self) -> None:
         try:
@@ -777,12 +852,7 @@ def main(argv: list[str] | None = None) -> int:
         srv.shutdown()
         return 1
 
-    def on_term(*_):
-        srv.stopping.set()
-        threading.Thread(target=srv.httpd.shutdown, daemon=True).start()
-
-    signal.signal(signal.SIGTERM, on_term)
-    signal.signal(signal.SIGINT, on_term)
+    srv.install_signal_handlers()
     emit(report)
     srv.serve_forever()
     return 0

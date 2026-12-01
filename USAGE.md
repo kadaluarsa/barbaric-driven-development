@@ -912,3 +912,17 @@ lesson's day, a prompt line is not enough: the event needs a check (a hook rule 
   until you remove it.
 - **The code.** The rule and the text are in `tests/lib/escalate.py`, so `bash tests/mutants.sh` (B28) can test them.
 
+### B30. Optional connected canvas review (t111–t113)
+
+The interactive architecture canvas is an optional, loopback-only (`127.0.0.1`) review surface layered beside the
+existing BDD flow. Turning it off or deleting `canvas/` never changes any BDD hook, gate, or law (`D1` prompt budget is
+untouched).
+
+- **Entry point.** Run `bdd canvas <subcommand>` (when `install-global.sh` is installed) or `python3 -m canvas <subcommand>`. Every subcommand emits a single JSON object on stdout and exits nonzero on error.
+- **Verify a native host once.** `bdd canvas probe --host codex --live` or `bdd canvas probe --host claude-code --live` verifies host version, hooks, auth, and phase scope, writing `.cascade/canvas/probe-<host>.json`.
+- **Connected review (bridge + server).** `bdd canvas start --host <codex|claude-code> --serve --open` launches the detached `BridgeOwner` (`.cascade/canvas/owner.sock`, mode `0600`) and the loopback HTTP/SSE server (`.cascade/canvas/server.json`, mode `0600`). Reconnect to an existing bridge session with `bdd canvas connect --host <host> --session <id> --serve`. Stop with `bdd canvas serve-stop` and `bdd canvas stop`.
+- **Disconnected review (server only).** `bdd canvas serve --open` starts the loopback review UI without a live host bridge (`--foreground` stays attached and cleans up `server.json`/`server.pid` on `SIGTERM`).
+- **Canonical artifacts & CLI helpers.** Canonical graphs and feedback threads live under `docs/cascade/canvas/<stage>-<slice>/{graph,feedback}.json` with atomic writes and live SHA-256 `document_hash` concurrency checks. Use `bdd canvas context`, `publish`, `feedback [--stage S --slice L --state ...]`, `acknowledge`, `reply`, and `ask` for scripted or offline handoffs.
+- **Operator controls & recovery.** Use `bdd canvas status`, `pause`, `resume`, `reconcile`, `approve --request <id> --decision <accept|decline>`, and `cancel --message <id>`.
+- **Security & governance boundary.** Loopback `127.0.0.1` only; strict `Host`/`Origin` + restrictive CSP + one-time `#launch=` cookie bootstrap; source inspection blocks `.env*`, `.git/`, `.ssh/`, `secrets/`, `credentials/`, keys, symlinks escaping the repo, and binary files; canvas actions never sign hop edges, laws, or approvals — those stay in the existing human-signed BDD flow (`docs/cascade/canvas-spec.md`).
+

@@ -224,6 +224,7 @@ def cmd_serve(args, repo: Path) -> dict:
     if args.foreground:
         srv = server_mod.CanvasServer(repo, port=args.port, auto_open=args.open, auto_dispatch=args.auto_dispatch)
         report = srv.start()
+        srv.install_signal_handlers()
         print(json.dumps(report), flush=True)
         srv.serve_forever()
         return {"status": "stopped"}
@@ -277,21 +278,22 @@ def cmd_publish(args, repo: Path) -> dict:
     via_http = _server_request(repo, "PUT", "/api/graph", payload)
     if via_http is not None:
         return via_http
-    try:
-        return CanvasStore(repo).write_graph(
-            ctx["stage"], ctx["slice"], graph,
-            base_revision=payload["base_revision"],
-            base_document_hash=payload["base_document_hash"],
-            expected_context=payload["expected_context"],
-            client_request_id=rid,
-        )
-    except StoreError as exc:
-        raise CliError(str(exc), status=exc.status_code) from None
+    return CanvasStore(repo).write_graph(
+        ctx["stage"], ctx["slice"], graph,
+        base_revision=payload["base_revision"],
+        base_document_hash=payload["base_document_hash"],
+        expected_context=payload["expected_context"],
+        client_request_id=rid,
+    )
 
 
 def cmd_feedback(args, repo: Path) -> dict:
-    qs = urllib.parse.urlencode({"state": args.state})
-    via_http = _server_request(repo, "GET", f"/api/feedback?{qs}")
+    params = {"state": args.state}
+    if args.stage:
+        params["stage"] = args.stage
+    if args.slice:
+        params["slice"] = args.slice
+    via_http = _server_request(repo, "GET", f"/api/feedback?{urllib.parse.urlencode(params)}")
     if via_http is not None:
         return via_http
     hs = hop_state(repo)
@@ -321,16 +323,13 @@ def cmd_acknowledge(args, repo: Path) -> dict:
     via_http = _server_request(repo, "POST", "/api/feedback/acknowledgments", payload)
     if via_http is not None:
         return via_http
-    try:
-        return CanvasStore(repo).add_acknowledgment(
-            ctx["stage"], ctx["slice"],
-            agent_label=args.agent, feedback_revision=payload["feedback_revision"],
-            feedback_hash=payload["feedback_hash"], message_ids=mids,
-            base_revision=payload["base_revision"], base_document_hash=payload["base_document_hash"],
-            expected_context=payload["expected_context"], client_request_id=rid,
-        )
-    except StoreError as exc:
-        raise CliError(str(exc), status=exc.status_code) from None
+    return CanvasStore(repo).add_acknowledgment(
+        ctx["stage"], ctx["slice"],
+        agent_label=args.agent, feedback_revision=payload["feedback_revision"],
+        feedback_hash=payload["feedback_hash"], message_ids=mids,
+        base_revision=payload["base_revision"], base_document_hash=payload["base_document_hash"],
+        expected_context=payload["expected_context"], client_request_id=rid,
+    )
 
 
 def cmd_reply(args, repo: Path) -> dict:
@@ -355,17 +354,14 @@ def cmd_reply(args, repo: Path) -> dict:
     via_http = _server_request(repo, "POST", "/api/feedback", payload)
     if via_http is not None:
         return via_http
-    try:
-        return CanvasStore(repo).add_comment(
-            ctx["stage"], ctx["slice"], view="after", anchor_kind="node", anchor_id="",
-            author_role="agent", author_label=args.agent, body=body,
-            observed_graph_revision=payload["observed_graph_revision"],
-            base_revision=payload["base_revision"], base_document_hash=payload["base_document_hash"],
-            expected_context=payload["expected_context"], client_request_id=rid,
-            thread_id=args.thread, delivery_status="answered",
-        )
-    except StoreError as exc:
-        raise CliError(str(exc), status=exc.status_code) from None
+    return CanvasStore(repo).add_comment(
+        ctx["stage"], ctx["slice"], view="after", anchor_kind="node", anchor_id="",
+        author_role="agent", author_label=args.agent, body=body,
+        observed_graph_revision=payload["observed_graph_revision"],
+        base_revision=payload["base_revision"], base_document_hash=payload["base_document_hash"],
+        expected_context=payload["expected_context"], client_request_id=rid,
+        thread_id=args.thread, delivery_status="answered",
+    )
 
 
 def cmd_simple(op: str):
@@ -461,7 +457,9 @@ def main(argv: list[str] | None = None) -> int:
         return out(args.fn(args, repo))
     except CliError as exc:
         return out({"error": str(exc), **exc.extra})
-    except UnsupportedHostError as exc:
+    except StoreError as exc:
+        return out({"error": str(exc), "status": exc.status_code})
+    except (UnsupportedHostError, OSError, ValueError, KeyError, RuntimeError) as exc:
         return out({"error": str(exc)})
 
 

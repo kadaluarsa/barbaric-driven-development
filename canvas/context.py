@@ -140,8 +140,19 @@ def _check_sensitive_parts(parts: tuple[str, ...]) -> None:
     base = lower[-1] if lower else ""
     if base == ".env" or base.startswith(".env.") or base.endswith(FORBIDDEN_SUFFIXES):
         raise SourceRefError(f"forbidden sensitive file: {base}")
-    if any(tok in base for tok in FORBIDDEN_TOKENS):
-        raise SourceRefError(f"forbidden credential file: {base}")
+    if any(tok in part for part in lower for tok in FORBIDDEN_TOKENS):
+        raise SourceRefError(f"forbidden credential path: {'/'.join(parts)}")
+
+
+def _parse_line_bound(val, default: int) -> int:
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        raise SourceRefError(f"invalid line bound: {val!r}")
+    try:
+        return max(1, int(val))
+    except (TypeError, ValueError):
+        raise SourceRefError(f"invalid line bound: {val!r}") from None
 
 
 def read_source_ref(repo: Path, ref: dict) -> dict:
@@ -157,9 +168,18 @@ def read_source_ref(repo: Path, ref: dict) -> dict:
     root_real = os.path.realpath(repo)
     target = Path(root_real) / rel
     target_real = os.path.realpath(target)
-    if not target_real.startswith(root_real + os.sep) or not os.path.isfile(target_real):
-        raise SourceRefError(f"path outside repository or not a file: {raw_path!r}")
+    if not target_real.startswith(root_real + os.sep):
+        raise SourceRefError(f"path outside repository: {raw_path!r}")
     _check_sensitive_parts(Path(os.path.relpath(target_real, root_real)).parts)
+    if not os.path.exists(target_real):
+        start = _parse_line_bound(ref.get("start_line"), 1)
+        end = max(start, _parse_line_bound(ref.get("end_line"), start))
+        return {
+            "path": raw_path, "start_line": start, "end_line": end,
+            "excerpt": "", "sha256": "", "freshness": "missing", "truncated": False,
+        }
+    if not os.path.isfile(target_real):
+        raise SourceRefError(f"not a regular file: {raw_path!r}")
     raw = Path(target_real).read_bytes()
     try:
         text = raw.decode("utf-8")
@@ -169,8 +189,8 @@ def read_source_ref(repo: Path, ref: dict) -> dict:
         raise SourceRefError(f"binary file refused: {raw_path!r}")
     digest = hashlib.sha256(raw).hexdigest()
     all_lines = text.splitlines()
-    start = max(1, int(ref.get("start_line") or 1))
-    req_end = int(ref.get("end_line") or len(all_lines) or 1)
+    start = _parse_line_bound(ref.get("start_line"), 1)
+    req_end = _parse_line_bound(ref.get("end_line"), len(all_lines) or 1)
     end = max(start, min(req_end, len(all_lines))) if all_lines else start
     selected = all_lines[start - 1 : end]
     truncated = False

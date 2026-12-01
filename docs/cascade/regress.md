@@ -104,3 +104,6 @@ REGRESS: bash tests/ac/t110_lesson_escalation.sh
 
 ### t111-canvas-session-bridge
 REGRESS: bash tests/ac/t111_canvas_session_bridge.sh
+
+### t112-canvas-review
+REGRESS: bash tests/ac/t112_canvas_review.sh

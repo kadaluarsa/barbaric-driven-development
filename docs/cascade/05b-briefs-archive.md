@@ -750,3 +750,15 @@
   human. Keep the built `canvas/` code (d3e40e8) as the starting point; product code changes only for a bug a new
   test finds.
   ACCEPT (human, 2026-11-27, GENERATE 4): spec (changes 10-11), plan, critique dispositions C1-C10, 83-mutant kill check (80/83 + 3 signed equivalents), and oracle (938e807) approved.
+- t112-canvas-review: [feature] Build connected canvas review on the accepted session bridge: auto-open at review, publish a complete graph at workflow checkpoints, and deliver a single anchored question with a streamed answer on its
+    original thread. Done when the supported journey needs zero manual terminal relay/read/publish/refresh actions after initial connection, while approvals remain in the existing BDD flow. Out of scope: advanced evidence collection, human graph
+    editing, image export, remote access, and prompt-hook changes. Design: docs/cascade/canvas-spec.md, C1 and AC-01–AC-06/AC-12/AC-14–AC-17.
+  ACCEPT (human, 2026-11-29, GENERATE 1): spec, plan, critique dispositions C1-C10, and oracle (7dc2e84) approved with recommended answers: (C1) C1 may close on deterministic fixture + loopback HTTP/SQLite/UI proof while live host
+    auth/plugin gaps persist; (C2) native approvals stay terminal-only in C1 with read-only UI display; (3) optional bdd canvas dispatch in install-global.sh and non-counting skip line in tests/doctor.sh approved.
+  SENDBACK (2026-11-29): fix check_ui.mjs ESM imports
+  ACCEPT (2026-11-29, GENERATE 2): oracle 220bc64
+  SENDBACK (2026-11-29): fix AC8 cp -R and AC7 hermetic doctor
+  ACCEPT (2026-11-30, GENERATE 3): oracle 6c10e4f
+  SENDBACK (2026-11-30): strengthen oracle for 6 mutant survivors
+  ACCEPT (2026-11-30, GENERATE 4): oracle 20dc7cd
+  ACCEPT (2026-12-01, EXECUTE): C1 55a75d6 LOOP 6/6

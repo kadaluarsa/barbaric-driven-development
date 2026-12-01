@@ -195,6 +195,7 @@ class SessionBridge:
             evs = sorted(deltas + done, key=lambda e: e["seq"])
             return {
                 "seq": self._event_seq,
+                "epoch": self.epoch,
                 "events": evs,
                 "active_batch_id": active.batch_id if active else None,
                 "active_turn_id": active.turn_id if active else None,
@@ -364,6 +365,7 @@ class SessionBridge:
             if turn_id and active.turn_id is None:
                 active.turn_id = turn_id
                 q.update_batch(bid, native_turn_id=turn_id, state="sent")
+            self._record_event("batch_dispatched", batch_id=bid, turn_id=active.turn_id, message_ids=list(mids))
         deadline = time.monotonic() + budget_s
         while not active.done.is_set():
             if active.approval.is_set():

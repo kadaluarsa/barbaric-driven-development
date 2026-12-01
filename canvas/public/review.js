@@ -9,6 +9,7 @@
     vb: { ...BASE_VB },
     context: null,
     graph: null,
+    graphError: null,
     feedback: null,
     agent: null,
     delivery: null,
@@ -34,10 +35,29 @@
     return node;
   }
 
+  function renderContextMeta() {
+    const metaEl = el('context-meta');
+    if (!metaEl) return;
+    const c = state.context;
+    metaEl.textContent = `${c.repo_name} • ${c.branch} • ${c.hop} ${c.stage} ${c.slice} • rev ${c.graph_revision}`;
+  }
+
+  function setView(v) {
+    state.view = v;
+    const isBefore = v === 'before';
+    el('tab-before').setAttribute('aria-selected', String(isBefore));
+    el('tab-before').classList.toggle('active', isBefore);
+    el('tab-after').setAttribute('aria-selected', String(!isBefore));
+    el('tab-after').classList.toggle('active', !isBefore);
+    renderGraph();
+    renderInspector();
+  }
+
   function renderGraph() {
     const svg = el('graph-svg');
     svg.replaceChildren();
     applyViewBox();
+    if (!state.graph) return;
     const viewData = state.graph.views[state.view];
     const byId = new Map();
     for (const n of viewData.nodes) byId.set(n.id, n);
@@ -91,6 +111,20 @@
     }
   }
 
+  function matchSourceRef(resolvedRefs, ref) {
+    const wantStart = ref.start_line || 1;
+    if (ref.end_line != null) {
+      const exact = resolvedRefs.find(
+        (r) => r.path === ref.path && r.start_line === wantStart && r.end_line === ref.end_line,
+      );
+      if (exact) return exact;
+    }
+    return resolvedRefs.find(
+      (r) => r.path === ref.path && r.start_line === wantStart
+        && (ref.end_line == null || r.end_line <= ref.end_line),
+    );
+  }
+
   function renderInspector() {
     const bodyEl = el('inspector-body');
     const srcEl = el('inspector-sources');
@@ -101,6 +135,10 @@
     lawEl.replaceChildren();
     thEl.replaceChildren();
 
+    if (!state.graph) {
+      bodyEl.appendChild(textEl('p', state.graphError || 'No graph published yet.'));
+      return;
+    }
     if (!state.selectedNodeId) {
       bodyEl.appendChild(textEl('p', 'Select a node to inspect details and ask anchored questions.'));
       return;
@@ -114,9 +152,7 @@
 
     const resolvedRefs = state.context.source_refs;
     for (const ref of node.source_refs) {
-      const match = resolvedRefs.find(
-        (r) => r.path === ref.path && r.start_line === ref.start_line && r.end_line === ref.end_line,
-      );
+      const match = matchSourceRef(resolvedRefs, ref);
       if (match) {
         srcEl.appendChild(textEl('div', `${match.path}:${match.start_line}-${match.end_line} (${match.freshness})`));
         srcEl.appendChild(textEl('pre', match.excerpt, 'source-block'));
@@ -194,14 +230,35 @@
       fetch('/api/delivery'),
     ]);
     state.context = await ctxR.json();
-    state.graph = await gR.json();
+    if (gR.ok) {
+      state.graph = await gR.json();
+      state.graphError = null;
+    } else {
+      const errBody = await gR.json();
+      state.graph = null;
+      state.graphError = errBody.error;
+    }
     state.feedback = await fbR.json();
     state.agent = await agR.json();
     state.delivery = await dlvR.json();
+    renderContextMeta();
     renderGraph();
     renderInspector();
     renderDrawer();
     renderAgentStatus();
+  }
+
+  function scheduleReconnect() {
+    setTimeout(async () => {
+      try {
+        await loadSnapshot();
+        el('offline-banner').hidden = true;
+        connectEvents();
+      } catch (_err) {
+        el('offline-banner').hidden = false;
+        scheduleReconnect();
+      }
+    }, 1000);
   }
 
   function connectEvents() {
@@ -212,15 +269,16 @@
       const preview = el('stream-preview');
       preview.textContent = preview.textContent + data.delta;
     });
-    es.addEventListener('feedback_updated', () => loadSnapshot());
+    es.addEventListener('feedback_updated', () => {
+      el('stream-preview').textContent = '';
+      return loadSnapshot();
+    });
     es.addEventListener('graph_updated', () => loadSnapshot());
+    es.addEventListener('checkpoint_error', () => loadSnapshot());
     es.onerror = () => {
       el('offline-banner').hidden = false;
       es.close();
-      setTimeout(async () => {
-        await loadSnapshot();
-        connectEvents();
-      }, 1000);
+      scheduleReconnect();
     };
   }
 
@@ -228,6 +286,10 @@
     ev.preventDefault();
     const input = el('composer-input');
     const status = el('composer-status');
+    if (!state.graph || !state.selectedNodeId) {
+      status.textContent = 'Select a node before submitting feedback';
+      return;
+    }
     const body = input.value.trim();
     const payload = {
       action: 'comment',
@@ -283,16 +345,8 @@
       });
     }
 
-    el('tab-before').addEventListener('click', () => {
-      state.view = 'before';
-      renderGraph();
-      renderInspector();
-    });
-    el('tab-after').addEventListener('click', () => {
-      state.view = 'after';
-      renderGraph();
-      renderInspector();
-    });
+    el('tab-before').addEventListener('click', () => setView('before'));
+    el('tab-after').addEventListener('click', () => setView('after'));
     el('btn-zoom-in').addEventListener('click', () => {
       state.vb = { ...state.vb, w: Math.round(state.vb.w * 0.8), h: Math.round(state.vb.h * 0.8) };
       applyViewBox();

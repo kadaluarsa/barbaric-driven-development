@@ -61,6 +61,10 @@ class ConflictError(StoreError):
     status_code = 409
 
 
+class TooManyRequestsError(StoreError):
+    status_code = 429
+
+
 class CorruptDocumentError(StoreError):
     status_code = 500
 
@@ -74,6 +78,8 @@ def parse_strict_json(raw: bytes) -> dict:
         obj = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
     except (UnicodeDecodeError, ValueError) as exc:
         raise ValidationError(f"invalid JSON: {exc}") from None
+    if not isinstance(obj, dict):
+        raise ValidationError("JSON body must be an object")
     return obj
 
 
@@ -206,9 +212,11 @@ class CanvasStore:
             raise CorruptDocumentError(f"corrupt JSON root in {path.name}")
         return doc, digest
 
-    def _atomic_write(self, path: Path, doc: dict) -> str:
+    def _atomic_write(self, path: Path, doc: dict, *, max_bytes: int | None = None) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
         raw = (json.dumps(doc, indent=2, allow_nan=False) + "\n").encode("utf-8")
+        if max_bytes is not None and len(raw) > max_bytes:
+            raise PayloadTooLargeError(f"{path.name} exceeds {max_bytes} bytes")
         tmp = path.parent / f".{path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
         try:
             with open(tmp, "wb") as fh:
@@ -228,6 +236,7 @@ class CanvasStore:
         self, path: Path, stage: str, slice_name: str, *,
         expected_context: dict, client_request_id: str, payload_hash: str,
         base_revision: int, base_document_hash: str, require_existing: bool, mutator,
+        max_bytes: int | None = None,
     ) -> dict:
         self._check_expected_context(expected_context, stage, slice_name)
         if not client_request_id or not isinstance(client_request_id, str):
@@ -251,7 +260,7 @@ class CanvasStore:
             mutations.append({"id": client_request_id, "payload_hash": payload_hash, "result": stored_res})
             new_doc["mutation_ids"] = mutations[-MAX_MUTATION_IDS:]
             new_doc["context"] = self._live_context(stage, slice_name, new_rev)
-            new_hash = self._atomic_write(path, new_doc)
+            new_hash = self._atomic_write(path, new_doc, max_bytes=max_bytes)
             if after_write:
                 after_write()
             return {**stored_res, "document_hash": new_hash, "duplicate": False}
@@ -277,7 +286,7 @@ class CanvasStore:
         return sorted(p.name for p in sdir.iterdir() if p.is_file() and p.name.startswith(".") and ".tmp." in p.name)
 
     # ---- graph writes ----
-    def _sync_orphans_locked(self, sdir: Path, graph: dict) -> None:
+    def _sync_orphans_locked(self, sdir: Path, stage: str, slice_name: str, graph: dict) -> None:
         fb_path = sdir / "feedback.json"
         try:
             fb_doc, _ = self._read_raw(fb_path)
@@ -298,6 +307,8 @@ class CanvasStore:
                 th["orphaned"] = orph
                 changed = True
         if changed:
+            new_rev = int(fb_doc.get("context", {}).get("revision", 0)) + 1
+            fb_doc["context"] = self._live_context(stage, slice_name, new_rev)
             self._atomic_write(fb_path, fb_doc)
 
     def write_graph(
@@ -309,13 +320,13 @@ class CanvasStore:
         payload_hash = _hash_payload({"op": "graph", "graph": graph})
 
         def mutator(_cur, _cur_rev, _cur_hash, new_rev):
-            return dict(graph), {"revision": new_rev}, lambda: self._sync_orphans_locked(sdir, graph)
+            return dict(graph), {"revision": new_rev}, lambda: self._sync_orphans_locked(sdir, stage, slice_name, graph)
 
         return self._mutate_doc(
             sdir / "graph.json", stage, slice_name,
             expected_context=expected_context, client_request_id=client_request_id, payload_hash=payload_hash,
             base_revision=base_revision, base_document_hash=base_document_hash,
-            require_existing=False, mutator=mutator,
+            require_existing=False, mutator=mutator, max_bytes=MAX_GRAPH_BYTES,
         )
 
     # ---- feedback writes ----
@@ -332,6 +343,7 @@ class CanvasStore:
         body: str, observed_graph_revision: int, base_revision: int, base_document_hash: str,
         expected_context: dict, client_request_id: str, thread_id: str | None = None,
         delivery_status: str = "saved_disconnected", message_id: str | None = None,
+        precheck=None,
     ) -> dict:
         if not isinstance(body, str) or not body.strip():
             raise ValidationError("message body is required")
@@ -346,6 +358,8 @@ class CanvasStore:
         })
 
         def mutator(cur_doc, _cur_rev, _cur_hash, new_rev):
+            if precheck is not None:
+                precheck()
             doc = cur_doc if cur_doc is not None else {
                 "schema_version": 1, "threads": [], "acknowledgments": [], "mutation_ids": [],
             }
@@ -370,8 +384,7 @@ class CanvasStore:
                 "author_label": str(author_label or author_role), "body": body, "created_at": _utc_now(),
                 "observed_graph_revision": int(observed_graph_revision), "delivery_status": delivery_status,
             })
-            if author_role == "agent":
-                thread["state"] = "answered"
+            thread["state"] = "answered" if author_role == "agent" else "open"
             res = {
                 "thread_id": thread["id"], "message_id": mid, "revision": new_rev,
                 "delivery_status": delivery_status, "state": thread["state"], "bdd_acceptance": False,
@@ -414,6 +427,8 @@ class CanvasStore:
         agent_label: str, feedback_revision: int, feedback_hash: str, message_ids: list[str],
         base_revision: int, base_document_hash: str, expected_context: dict, client_request_id: str,
     ) -> dict:
+        if type(feedback_revision) is not int or feedback_revision < 0:
+            raise ValidationError("feedback_revision must be a non-negative integer")
         if not isinstance(message_ids, list) or not message_ids:
             raise ValidationError("message_ids must be a non-empty list")
         payload_hash = _hash_payload({

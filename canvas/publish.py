@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from .context import live_expected_context
-from .store import CanvasStore
+from .store import MAX_GRAPH_BYTES, CanvasStore
 
 GRAPH_LINE = re.compile(r"^GRAPH_JSON_BASE64:\s*(\S+)\s*$", re.M)
 
@@ -31,6 +31,11 @@ def extract_graph_payload(text: str) -> dict | None:
     b64 = matches[-1]
     try:
         raw = base64.b64decode(b64.encode("ascii"), validate=True)
+    except Exception as exc:
+        raise CheckpointError(f"malformed GRAPH_JSON_BASE64 payload: {exc}") from None
+    if len(raw) > MAX_GRAPH_BYTES:
+        raise CheckpointError(f"GRAPH_JSON_BASE64 payload exceeds {MAX_GRAPH_BYTES} bytes")
+    try:
         obj = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
     except Exception as exc:
         raise CheckpointError(f"malformed GRAPH_JSON_BASE64 payload: {exc}") from None

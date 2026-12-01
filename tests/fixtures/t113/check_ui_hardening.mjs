@@ -2,15 +2,16 @@
 /**
  * C1 hardening browser verification harness (t113 frozen oracle).
  *
- * Exercises every deferred browser finding from R3, R5, and R8:
+ * Exercises every deferred browser finding from R3, R5, and R8 (and critic C7):
  *  - pre-graph 404 and corrupt 500 graph responses keep SSE bootstrap alive and render later graph_updated;
+ *  - composer submit guard blocks BOTH !state.graph AND (state.graph loaded && !state.selectedNodeId);
  *  - reconnect timer catches transient fetch failures, reschedules retry, and clears #offline-banner on recovery;
- *  - #context-meta populates live repo/branch/hop/stage/slice/revision metadata;
+ *  - #context-meta populates live repo/branch/hop/stage/slice/revision metadata (and null-guards when absent);
  *  - Before/After tabs update both .active class and aria-selected attributes;
  *  - checkpoint_error SSE event refreshes #drawer-alerts;
  *  - feedback_updated SSE event clears #stream-preview;
- *  - inspector matches truncated (>200-line), EOF-clamped, unbounded, and missing source_refs;
- *  - composer submit is safely guarded when no graph or no selected node exists.
+ *  - inspector checks exact (path, start_line, end_line) match first (distinguishing 1-5 vs 1-50),
+ *    then matches truncated (>200-line), EOF-clamped, unbounded, and missing source_refs.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -130,6 +131,7 @@ function makeSample() {
         { path: 'src/unbounded.py', start_line: 1, end_line: 4, excerpt: 'UNBOUNDED_EXCERPT', sha256: 'c', freshness: 'unverified', truncated: false },
         { path: 'src/gone.py', start_line: 1, end_line: 10, excerpt: '', sha256: '', freshness: 'missing', truncated: false },
         { path: 'src/multi.py', start_line: 1, end_line: 5, excerpt: 'MULTI_FIRST', sha256: 'd', freshness: 'current', truncated: false },
+        { path: 'src/multi.py', start_line: 1, end_line: 50, excerpt: 'MULTI_EXACT_50', sha256: 'd', freshness: 'current', truncated: false },
         { path: 'src/multi.py', start_line: 20, end_line: 25, excerpt: 'MULTI_SECOND', sha256: 'd', freshness: 'current', truncated: false },
       ],
     },
@@ -147,6 +149,7 @@ function makeSample() {
               { path: 'src/unbounded.py' },
               { path: 'src/gone.py', start_line: 1, end_line: 10 },
               { path: 'src/multi.py', start_line: 1, end_line: 5 },
+              { path: 'src/multi.py', start_line: 1, end_line: 50 },
               { path: 'src/multi.py', start_line: 20, end_line: 25 },
             ],
             law_ids: ['D1'], ac_ids: ['AC2'],
@@ -269,7 +272,7 @@ function buildHarness(data, opts = {}) {
   h404.byId.get('composer-input').value = 'Question before graph';
   await h404.byId.get('composer-form').dispatchEvent({ type: 'submit' });
   assert.ok(!h404.calls.some((c) => c.url === '/api/feedback' && c.method === 'POST'),
-    'submit without graph/selection must not POST /api/feedback');
+    'submit without graph must not POST /api/feedback');
   assert.ok(h404.byId.get('composer-status').textContent.length > 0, 'submit guard must explain why submit skipped');
 
   // Now graph becomes available and SSE delivers graph_updated
@@ -279,6 +282,14 @@ function buildHarness(data, opts = {}) {
   const nodesAfter = [];
   h404.byId.get('graph-svg').walk((n) => { if (n.getAttribute('data-node-id')) nodesAfter.push(n); });
   assert.equal(nodesAfter.length, 1, 'graph_updated SSE must render newly published graph');
+
+  // Graph is NOW loaded, but no node selected yet: submit MUST STILL be blocked (kills || -> && mutant!)
+  h404.byId.get('composer-status').textContent = '';
+  h404.byId.get('composer-input').value = 'Question with graph but no selected node';
+  await h404.byId.get('composer-form').dispatchEvent({ type: 'submit' });
+  assert.ok(!h404.calls.some((c) => c.url === '/api/feedback' && c.method === 'POST'),
+    'submit with graph loaded but no selected node must not POST /api/feedback');
+  assert.ok(h404.byId.get('composer-status').textContent.length > 0, 'unselected submit must set composer status');
 
   // 2. Corrupt 500 graph also keeps SSE alive and surfaces error text
   const h500 = buildHarness(makeSample(), { graphStatus: 500, graphErr: { error: 'corrupt JSON in graph.json' } });
@@ -306,12 +317,12 @@ function buildHarness(data, opts = {}) {
   assert.equal(h404.byId.get('tab-before').getAttribute('aria-selected'), 'false');
   assert.equal(h404.byId.get('tab-before').classList.contains('active'), false);
 
-  // 4. Truncated, EOF-clamped, unbounded, missing, and multi-range source_refs all render
+  // 4. Exact-first (1-5 vs 1-50), truncated, EOF-clamped, unbounded, missing, and multi-range source_refs all render
   const afterNodes = [];
   h404.byId.get('graph-svg').walk((n) => { if (n.getAttribute('data-node-id')) afterNodes.push(n); });
   await afterNodes[0].dispatchEvent({ type: 'click' });
   const srcText = h404.byId.get('inspector-sources').textContent;
-  for (const needle of ['TRUNCATED_LINE_1', 'EOF_CLAMPED_LINE', 'UNBOUNDED_EXCERPT', '(missing)', 'MULTI_FIRST', 'MULTI_SECOND']) {
+  for (const needle of ['TRUNCATED_LINE_1', 'EOF_CLAMPED_LINE', 'UNBOUNDED_EXCERPT', '(missing)', 'MULTI_FIRST', 'MULTI_EXACT_50', 'MULTI_SECOND']) {
     assert.ok(srcText.includes(needle), `inspector-sources missing ${needle}; got: ${srcText}`);
   }
 

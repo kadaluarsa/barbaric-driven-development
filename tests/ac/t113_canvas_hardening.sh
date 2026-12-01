@@ -147,32 +147,85 @@ try:
     assert [c["since_seq"] for c in calls] == [2, 0], calls
     assert srv._owner_epoch == "epoch-B" and any(d["delta"] == "epoch-swap" for d in srv.recent_deltas)
 
-    # 3. batch_dispatched event stamps dispatched_at ONLY on its own message_ids (not other entries!)
+    # 3. _poll_events_once: error/None responses, active_batch_id, batch_dispatched, text_delta (first_delta_at + SSE), turn_completed dispatch
+    for err_resp in (None, {"error": "owner gone"}):
+        owner_mod.request = lambda _r, _p, timeout=3.0, _e=err_resp: _e
+        srv._poll_events_once()
+
+    # Post-reset error/None response also handled cleanly
+    def req_reset_then_err(_repo, payload, timeout=3.0):
+        if payload.get("since_seq", 0) > 0:
+            return {"seq": 1, "epoch": "epoch-C", "events": []}
+        return {"error": "restarted owner crashed"}
+    owner_mod.request = req_reset_then_err
+    srv._poll_events_once()
+    assert srv._last_seq == 0
+
     now_sub = time.time() - 0.1
     srv.latencies["m_target"] = {"message_id": "m_target", "submitted_at": now_sub, "receipt_ms": 1.0}
     srv.latencies["m_other"] = {"message_id": "m_other", "submitted_at": now_sub, "receipt_ms": 1.0}
-    def req_batch_ev(_repo, payload, timeout=3.0):
+    import queue as std_queue
+    sse_q1 = std_queue.Queue(maxsize=20)
+    with srv.sse_lock:
+        srv.sse_clients.append(sse_q1)
+    completed_seen = []
+    orig_hcb = srv._handle_completed_batch
+    srv._handle_completed_batch = lambda co, hl: completed_seen.append((co["batch_id"], hl))
+    def req_full_events(_repo, payload, timeout=3.0):
         return {
-            "seq": 3, "epoch": "epoch-B", "host": "codex", "active_batch_id": "b3",
-            "events": [{"seq": 3, "kind": "batch_dispatched", "ts": now_sub + 0.05, "batch_id": "b3", "turn_id": "t3", "message_ids": ["m_target"]}],
+            "seq": 5, "epoch": "epoch-B", "host": "codex", "active_batch_id": "b3",
+            "events": [
+                {"seq": 3, "kind": "batch_dispatched", "ts": now_sub + 0.05, "batch_id": "b3", "turn_id": "t3", "message_ids": ["m_target"]},
+                {"seq": 4, "kind": "text_delta", "batch_id": "b3", "turn_id": "t3", "message_ids": ["m_target"], "delta": "tok1"},
+                {"seq": 5, "kind": "turn_completed", "batch_id": "b3", "turn_id": "t3", "status": "completed", "text": "", "results": []},
+            ],
         }
-    owner_mod.request = req_batch_ev
+    owner_mod.request = req_full_events
     srv._poll_events_once()
+    srv._handle_completed_batch = orig_hcb
+    assert srv.active_batch_id == "b3", srv.active_batch_id
     assert "dispatched_at" in srv.latencies["m_target"] and srv.latencies["m_target"]["dispatch_ms"] >= 0, srv.latencies["m_target"]
+    assert "first_delta_at" in srv.latencies["m_target"] and srv.latencies["m_target"]["first_delta_ms"] >= 0, srv.latencies["m_target"]
     assert "dispatched_at" not in srv.latencies["m_other"], f"unrelated latency entry stamped: {srv.latencies['m_other']}"
+    assert b"event: delivery_delta" in sse_q1.get(timeout=2.0)
+    assert completed_seen == [("b3", "codex")], completed_seen
 
-    # _dispatch_once() on batch_wait must NOT stamp m_other either!
-    srv.auto_dispatch = True
-    sub2 = srv.queue.submit(slice_name="s1", thread_id="th1", anchor_id="n1", body="q2", client_request_id="cr2",
-                            context=bridge_context(repo), now=time.time())
+    # _dispatch_once guards (auto_dispatch, connected, queued_count, blocker) AND actually calls tick without premature dispatched_at!
+    tick_calls = {"n": 0}
+    conn_flag = {"on": True}
     def req_wait_tick(_repo, payload, timeout=None):
         if payload.get("op") == "hello":
-            return {"owner_pid": 1, "session_id": "s1", "host": "codex"}
+            return {"owner_pid": 1, "session_id": "s1", "host": "codex"} if conn_flag["on"] else None
         if payload.get("op") == "tick":
+            tick_calls["n"] += 1
             return {"dispatched": False, "reason": "batch_wait"}
         return {}
     owner_mod.request = req_wait_tick
+    srv.active_batch_id = None
+    # Empty queue -> 0 ticks
+    srv.auto_dispatch = True
     srv._dispatch_once()
+    assert tick_calls["n"] == 0, tick_calls
+    sub2 = srv.queue.submit(slice_name="s1", thread_id="th1", anchor_id="n1", body="q2", client_request_id="cr2",
+                            context=bridge_context(repo), now=time.time())
+    # auto_dispatch=False -> 0 ticks
+    srv.auto_dispatch = False
+    srv._dispatch_once()
+    assert tick_calls["n"] == 0, tick_calls
+    # disconnected -> 0 ticks
+    srv.auto_dispatch = True
+    conn_flag["on"] = False
+    srv._dispatch_once()
+    assert tick_calls["n"] == 0, tick_calls
+    # paused blocker -> 0 ticks
+    conn_flag["on"] = True
+    srv.queue.set_flag("paused", "1")
+    srv._dispatch_once()
+    assert tick_calls["n"] == 0, tick_calls
+    srv.queue.set_flag("paused", None)
+    # unblocked + connected + queued -> tick IS called once, and m_other still has no dispatched_at!
+    srv._dispatch_once()
+    assert tick_calls["n"] == 1, tick_calls
     assert "dispatched_at" not in srv.latencies["m_other"], srv.latencies["m_other"]
 
     # 4. Deterministic fault isolation: BOTH loops must survive StoreError AND OSError and reach hit #3!
@@ -322,11 +375,12 @@ except PayloadTooLargeError:
     pass
 
 big_b64 = base64.b64encode(json.dumps(big_graph).encode("utf-8")).decode("ascii")
-try:
-    extract_graph_payload(f"GRAPH_JSON_BASE64: {big_b64}\n")
-    raise AssertionError("oversize GRAPH_JSON_BASE64 allowed in extract_graph_payload()")
-except CheckpointError:
-    pass
+for bad_cp in (f"GRAPH_JSON_BASE64: {big_b64}\n", "GRAPH_JSON_BASE64: !!!not-b64!!!\n"):
+    try:
+        extract_graph_payload(bad_cp)
+        raise AssertionError("invalid GRAPH_JSON_BASE64 allowed in extract_graph_payload()")
+    except CheckpointError:
+        pass
 
 # 3. Start in-process CanvasServer with mocked owner for fast HTTP/R4/R6 verification
 srv = CanvasServer(repo, port=0, auto_dispatch=False)
@@ -385,13 +439,37 @@ try:
             bad_cl = s.recv(4096).decode("utf-8", errors="replace")
         assert "400" in bad_cl.splitlines()[0], f"bad Content-Length {bad_len} did not return 400: {bad_cl!r}"
 
-    # Create comment; test negative/omitted/bool feedback_revision -> 400 AND valid ack -> 200 AND direct store.add_acknowledgment validation
+    # Create comment; verify receipt latency, negative/omitted/bool feedback_revision -> 400 AND valid ack -> 200 AND direct store.add_acknowledgment validation
     st, c1 = api("POST", "/api/feedback", {
         "action": "comment", "base_revision": 0, "base_document_hash": "", "expected_context": exp,
         "client_request_id": "c1", "view": "after", "anchor_kind": "node", "anchor_id": "n1",
         "author_role": "human", "author_label": "h", "body": "q1", "observed_graph_revision": 1,
     })
     assert st == 201 and c1["delivery_status"] == "queued", (st, c1)
+    assert c1["message_id"] in srv.latencies and srv.latencies[c1["message_id"]]["receipt_ms"] >= 0, srv.latencies
+
+    # Disconnected comment -> saved_disconnected, agent comment -> answered, state filter works
+    fake_owner_state["connected"] = False
+    st_d, cd = api("POST", "/api/feedback", {
+        "action": "comment", "thread_id": c1["thread_id"], "base_revision": c1["revision"],
+        "base_document_hash": c1["document_hash"], "expected_context": exp,
+        "client_request_id": "c1-disc", "view": "after", "anchor_kind": "node", "anchor_id": "n1",
+        "author_role": "human", "author_label": "h", "body": "offline q", "observed_graph_revision": 1,
+    })
+    fake_owner_state["connected"] = True
+    assert st_d == 201 and cd["delivery_status"] == "saved_disconnected", (st_d, cd)
+    st_ag, cag = api("POST", "/api/feedback", {
+        "action": "comment", "thread_id": c1["thread_id"], "base_revision": cd["revision"],
+        "base_document_hash": cd["document_hash"], "expected_context": exp,
+        "client_request_id": "c1-ag", "view": "after", "anchor_kind": "node", "anchor_id": "n1",
+        "author_role": "agent", "author_label": "codex", "body": "agent reply", "observed_graph_revision": 1,
+    })
+    assert st_ag == 201 and cag["delivery_status"] == "answered" and cag["state"] == "answered", (st_ag, cag)
+    _, fb_filt = api("GET", "/api/feedback?state=answered")
+    assert len(fb_filt["threads"]) == 1 and fb_filt["threads"][0]["state"] == "answered", fb_filt
+    _, fb_filt_open = api("GET", "/api/feedback?state=open")
+    assert fb_filt_open["threads"] == [], fb_filt_open
+    c1 = {**c1, "revision": cag["revision"], "document_hash": cag["document_hash"]}
 
     for bad_ack_rev in (-1, True, "bad"):
         try:
@@ -673,7 +751,7 @@ valid_ctx.write_text(json.dumps(read_context(repo)), encoding="utf-8")
 bad_graph = repo / ".cascade/bad_graph.json"
 bad_graph.write_text(json.dumps({"schema_version": 99}), encoding="utf-8")
 
-# Stopped-server StoreError -> single JSON error with status 400
+# Stopped-server StoreError -> single JSON error with status 400; valid stopped-server publish/acknowledge/reply also work!
 r_store = subprocess.run(
     [sys.executable, "-m", "canvas", "publish", "--repo", str(repo), "--file", str(bad_graph), "--context", str(valid_ctx)],
     capture_output=True, text=True, timeout=10,
@@ -681,6 +759,29 @@ r_store = subprocess.run(
 assert r_store.returncode == 1 and "Traceback" not in r_store.stderr, (r_store.returncode, r_store.stdout, r_store.stderr)
 p_store = json.loads(r_store.stdout)
 assert "error" in p_store and p_store.get("status") == 400, p_store
+
+good_g_path = repo / ".cascade/good_graph.json"
+good_g_path.write_text(json.dumps({**g2, "title": "CLI Stopped Publish"}), encoding="utf-8")
+r_pub_ok = subprocess.run(
+    [sys.executable, "-m", "canvas", "publish", "--repo", str(repo), "--file", str(good_g_path), "--context", str(valid_ctx)],
+    capture_output=True, text=True, timeout=10,
+)
+assert r_pub_ok.returncode == 0 and json.loads(r_pub_ok.stdout)["revision"] == 3, (r_pub_ok.stdout, r_pub_ok.stderr)
+valid_ctx.write_text(json.dumps(read_context(repo)), encoding="utf-8")
+r_ack_ok = subprocess.run(
+    [sys.executable, "-m", "canvas", "acknowledge", "--repo", str(repo), "--context", str(valid_ctx), "--agent", "codex"],
+    capture_output=True, text=True, timeout=10,
+)
+assert r_ack_ok.returncode == 0 and json.loads(r_ack_ok.stdout)["acknowledged"] is True, (r_ack_ok.stdout, r_ack_ok.stderr)
+valid_ctx.write_text(json.dumps(read_context(repo)), encoding="utf-8")
+rep_txt = repo / ".cascade/reply.txt"
+rep_txt.write_text("stopped cli reply", encoding="utf-8")
+th0_id = store.read_feedback("05b", "s1")["threads"][0]["id"]
+r_rep_ok = subprocess.run(
+    [sys.executable, "-m", "canvas", "reply", "--repo", str(repo), "--thread", th0_id, "--file", str(rep_txt), "--context", str(valid_ctx), "--agent", "codex"],
+    capture_output=True, text=True, timeout=10,
+)
+assert r_rep_ok.returncode == 0 and json.loads(r_rep_ok.stdout)["state"] == "answered", (r_rep_ok.stdout, r_rep_ok.stderr)
 
 # 2. Start serve --foreground, test --stage/--slice forwarding, test OSError/ValueError/KeyError/RuntimeError CLI errors, then SIGTERM cleanup!
 proc = subprocess.Popen(

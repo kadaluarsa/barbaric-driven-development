@@ -38,7 +38,7 @@ slice. One hop per reply, and you s``tand on every edge between them.
 ## Overnight list
 
 <EDIT>
-AUTOPILOT:
+AUTOPILOT: 05b t113-canvas-hardening, 05b t114-canvas-evidence, 05b t115-canvas-editor, 05b t116-canvas-capture, 10 audit
 </EDIT>
 
 Empty means you take every hop edge yourself. Sign a list — `AUTOPILOT: 05b checkout, 05b refunds,

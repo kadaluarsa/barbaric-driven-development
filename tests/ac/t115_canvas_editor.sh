@@ -159,16 +159,21 @@ try:
     assert any("event: graph_updated" in m for m in em_rn) and not any("event: feedback_updated" in m for m in em_rn), em_rn
     assert api("GET", "/api/feedback")[1]["revision"] == r_f2["revision"], "non-orphaning edit must not bump feedback revision"
 
-    # Idempotency check (C4): exact retry -> 200 duplicate=True; same client_request_id with different author_role or edit_summary -> 409!
+    # Idempotency check (C4 & C10): exact retry -> 200 duplicate=True; reusing client_request_id with different author_role, edit_summary, or reconcile -> 409!
     st_dup, r_dup = api("PUT", "/api/graph", {
         "base_revision": 1, "base_document_hash": r1["document_hash"], "expected_context": exp,
         "client_request_id": "human-rn", "author_role": "human", "edit_summary": summary_500, "graph": g_rename,
     })
     assert st_dup == 200 and r_dup["duplicate"] is True, (st_dup, r_dup)
-    assert api("PUT", "/api/graph", {
-        "base_revision": 1, "base_document_hash": r1["document_hash"], "expected_context": exp,
-        "client_request_id": "human-rn", "author_role": "agent", "edit_summary": summary_500, "graph": g_rename,
-    })[0] == 409, "reusing client_request_id with different author_role must 409"
+    for bad_retry in (
+        {"author_role": "agent", "edit_summary": summary_500},
+        {"author_role": "human", "edit_summary": "different summary"},
+        {"author_role": "agent", "edit_summary": summary_500, "reconcile": True},
+    ):
+        assert api("PUT", "/api/graph", {
+            "base_revision": 1, "base_document_hash": r1["document_hash"], "expected_context": exp,
+            "client_request_id": "human-rn", "graph": g_rename, **bad_retry,
+        })[0] == 409, f"reusing client_request_id with {bad_retry} must 409"
 
     # Human edit deleting n2 + incident edge e1 -> orphans BOTH node and edge threads, broadcasts feedback_updated!
     g_del = json.loads(json.dumps(g_rename))
@@ -339,8 +344,12 @@ finally:
         srv.httpd.shutdown()
     srv.shutdown()
 
-# 7. Stopped-server CLI `canvas publish --reconcile --edit-summary` path & safe handling of externally stripped reconciliation key
+# 7. Stopped-server CLI `canvas publish --reconcile --edit-summary` path & safe handling of legacy/malformed reconciliation on disk (C10)
 store = CanvasStore(repo)
+g_disk_path = repo / "docs/cascade/canvas/05b-s1/graph.json"
+legacy_doc = json.loads(g_disk_path.read_text(encoding="utf-8"))
+legacy_doc["reconciliation"] = None
+g_disk_path.write_text(json.dumps(legacy_doc, indent=2) + "\n", encoding="utf-8")
 ctx5 = read_context(repo)
 exp5 = {k: ctx5[k] for k in ("repo_id", "branch", "hop", "stage", "slice")}
 r6 = store.write_graph("05b", "s1", {**g1, "title": "Human v6"}, base_revision=ctx5["graph_revision"],

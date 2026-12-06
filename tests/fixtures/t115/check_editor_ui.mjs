@@ -39,7 +39,7 @@ const editorIds = [
   'editor-panel', 'reconciliation-banner', 'editor-status', 'btn-undo', 'btn-redo',
   'edit-node-title', 'edit-node-kind', 'edit-node-desc', 'btn-add-node', 'btn-save-node', 'btn-delete-node',
   'edit-edge-from', 'edit-edge-to', 'edit-edge-label', 'edit-edge-delivery', 'btn-add-edge',
-  'edit-edge-select', 'btn-delete-edge',
+  'edit-edge-select', 'btn-save-edge', 'btn-delete-edge',
 ];
 for (const id of editorIds) {
   assert.ok(html.includes(`id="${id}"`), `index.html missing #${id}`);
@@ -398,12 +398,14 @@ const checkNoForbiddenTags = (doc) => doc.body.walk((n) => assert.ok(!forbidden.
   assert.equal(h.serverState.graph.context.revision, 3);
   assert.equal(h.serverState.graph.views.after.nodes[2].title, 'Redis Cache');
 
-  // 3. Keyboard arrow move in all 4 directions
+  // 3. Keyboard arrow move in all 4 directions (verifies preventDefault() is called!)
   const startX = h.serverState.graph.views.after.nodes[2].x;
   const startY = h.serverState.graph.views.after.nodes[2].y;
   for (const [key, dx, dy] of [['ArrowRight', 20, 0], ['ArrowDown', 20, 20], ['ArrowLeft', 0, 20], ['ArrowUp', 0, 0]]) {
-    await h.findSvgNode(addedNode.id).dispatchEvent({ type: 'keydown', key });
+    let prevented = false;
+    await h.findSvgNode(addedNode.id).dispatchEvent({ type: 'keydown', key, preventDefault: () => { prevented = true; } });
     await flush();
+    assert.equal(prevented, true, `${key} must call preventDefault()`);
     assert.equal(h.serverState.graph.views.after.nodes[2].x, startX + dx, key);
     assert.equal(h.serverState.graph.views.after.nodes[2].y, startY + dy, key);
   }
@@ -422,7 +424,21 @@ const checkNoForbiddenTags = (doc) => doc.body.walk((n) => assert.ok(!forbidden.
   assert.equal(h.serverState.graph.views.after.nodes[2].x, startX + 40);
   assert.equal(h.serverState.graph.views.after.nodes[2].y, startY + 30);
 
-  // 5. Add incoming AND outgoing edges (with hostile label) on addedNode, test delete-edge, then delete-node pruning BOTH directions!
+  // Verify <option> children are populated in #edit-edge-from, #edit-edge-to, #edit-edge-select (C8)
+  assert.ok(h.byId.get('edit-edge-from').children.some((o) => o.tagName === 'OPTION' && o.value === addedNode.id),
+    'edit-edge-from must populate <option> elements for real browsers');
+  assert.ok(h.byId.get('edit-edge-to').children.some((o) => o.tagName === 'OPTION' && o.value === 'n1'),
+    'edit-edge-to must populate <option> elements for real browsers');
+  assert.ok(h.byId.get('edit-edge-select').children.some((o) => o.tagName === 'OPTION' && o.value === 'e1'),
+    'edit-edge-select must populate <option> elements for real browsers');
+
+  // Background SSE evidence_updated must NOT wipe user's in-progress node title draft (C8)
+  h.byId.get('edit-node-title').value = 'Unsaved Draft Title';
+  await h.eventSources[0].emit('evidence_updated', {});
+  await flush();
+  assert.equal(h.byId.get('edit-node-title').value, 'Unsaved Draft Title', 'background SSE must not clobber node draft');
+
+  // 5. Add edge, EDIT edge in-place preserving stable edge ID (C4), delete edge, then delete node pruning BOTH incoming & outgoing!
   h.byId.get('edit-edge-from').value = 'n1';
   h.byId.get('edit-edge-to').value = addedNode.id;
   h.byId.get('edit-edge-label').value = 'publishes <script>x</script>';
@@ -433,7 +449,18 @@ const checkNoForbiddenTags = (doc) => doc.body.walk((n) => assert.ok(!forbidden.
   const edgeIn = h.serverState.graph.views.after.edges[1];
   assert.equal(edgeIn.delivery, 'async');
 
-  // Delete & re-add edgeIn
+  // In-place rename/delivery update on edgeIn keeps exact edgeIn.id!
+  h.byId.get('edit-edge-select').value = edgeIn.id;
+  h.byId.get('edit-edge-label').value = 'renamed-edge';
+  h.byId.get('edit-edge-delivery').value = 'direct';
+  await h.byId.get('btn-save-edge').dispatchEvent({ type: 'click' });
+  await flush();
+  assert.equal(h.serverState.graph.views.after.edges.length, 2);
+  assert.equal(h.serverState.graph.views.after.edges[1].id, edgeIn.id, 'in-place edge save must preserve stable edge ID');
+  assert.equal(h.serverState.graph.views.after.edges[1].label, 'renamed-edge');
+  assert.equal(h.serverState.graph.views.after.edges[1].delivery, 'direct');
+
+  // Delete & re-add edges
   h.byId.get('edit-edge-select').value = edgeIn.id;
   await h.byId.get('btn-delete-edge').dispatchEvent({ type: 'click' });
   await flush();
@@ -460,7 +487,7 @@ const checkNoForbiddenTags = (doc) => doc.body.walk((n) => assert.ok(!forbidden.
   assert.equal(h.serverState.graph.views.after.nodes.length, 2);
   assert.equal(h.serverState.graph.views.after.edges.length, 1, 'both incoming AND outgoing edges must be pruned');
 
-  // 6. Undo/Redo via buttons, Ctrl+Z, Meta+Z, Ctrl+Y, Ctrl+Shift+Z — AND verify shortcuts ignored in INPUT/TEXTAREA!
+  // 6. Undo/Redo via buttons, Ctrl+Z, Meta+Z, Ctrl+Y, Ctrl+Shift+Z, Meta+Shift+Z — AND verify shortcuts ignored in INPUT/TEXTAREA (C6)
   await h.byId.get('btn-undo').dispatchEvent({ type: 'click' });
   await flush();
   assert.equal(h.serverState.graph.context.revision, revAfterDel + 1);
@@ -493,6 +520,24 @@ const checkNoForbiddenTags = (doc) => doc.body.walk((n) => assert.ok(!forbidden.
   await h.doc.dispatchEvent({ type: 'keydown', key: 'z', ctrlKey: true });
   await flush();
   assert.equal(h.serverState.graph.context.revision, revAfterDel + 5);
+  assert.equal(h.serverState.graph.views.after.nodes.length, 3);
+
+  await h.doc.dispatchEvent({ type: 'keydown', key: 'y', ctrlKey: true });
+  await flush();
+  assert.equal(h.serverState.graph.context.revision, revAfterDel + 6);
+  assert.equal(h.serverState.graph.views.after.nodes.length, 2);
+
+  await h.doc.dispatchEvent({ type: 'keydown', key: 'z', ctrlKey: true });
+  await flush();
+  assert.equal(h.serverState.graph.context.revision, revAfterDel + 7);
+  await h.doc.dispatchEvent({ type: 'keydown', key: 'z', metaKey: true, shiftKey: true });
+  await flush();
+  assert.equal(h.serverState.graph.context.revision, revAfterDel + 8);
+  assert.equal(h.serverState.graph.views.after.nodes.length, 2);
+
+  await h.doc.dispatchEvent({ type: 'keydown', key: 'z', ctrlKey: true });
+  await flush();
+  assert.equal(h.serverState.graph.context.revision, revAfterDel + 9);
   assert.equal(h.byId.get('btn-redo').disabled, false);
 
   // New forward edit while redoStack non-empty MUST clear redoStack (also test editing BEFORE view!)
@@ -505,14 +550,23 @@ const checkNoForbiddenTags = (doc) => doc.body.walk((n) => assert.ok(!forbidden.
   assert.equal(h.serverState.graph.views.before.nodes.length, 3, 'editing in BEFORE view must update views.before');
   assert.equal(h.byId.get('btn-redo').disabled, true, 'forward edit must clear redoStack');
 
-  // 7. HTTP 409 conflict reloads server snapshot AND preserves undoStack intact!
+  // 7. Non-vacuous HTTP 409 conflict test (C3 & C6): verifies GET /api/graph reload, updated #context-meta, preserved undoStack, AND subsequent PUT uses reloaded revision!
+  const callsPre409 = h.calls.length;
   h.setNextPutMode('conflict');
-  h.byId.get('edit-node-title').value = 'Conflict Node';
-  await h.byId.get('btn-add-node').dispatchEvent({ type: 'click' });
+  await h.byId.get('btn-undo').dispatchEvent({ type: 'click' });
   await flush();
+  const after409Calls = h.calls.slice(callsPre409);
   assert.ok(/409|conflict/i.test(h.byId.get('editor-status').textContent));
-  assert.ok(h.serverState.graph.title.startsWith('Server Updated v'), '409 must reload latest server snapshot');
-  assert.equal(h.byId.get('btn-undo').disabled, false, '409 must preserve prior undoStack');
+  assert.ok(after409Calls.some((c) => c.method === 'GET' && c.url === '/api/graph'), '409 must actually GET /api/graph reload');
+  const reloadedRev = h.serverState.graph.context.revision;
+  assert.ok(h.byId.get('context-meta').textContent.includes(`rev ${reloadedRev}`),
+    `#context-meta must reflect reloaded rev ${reloadedRev}: ${h.byId.get('context-meta').textContent}`);
+  assert.equal(h.byId.get('btn-undo').disabled, false, '409 on undo must not drop undoStack');
+  assert.equal(h.byId.get('btn-redo').disabled, true, '409 on undo must not push onto redoStack');
+  // Next PUT immediately succeeds using reloadedRev + hash (proves client state actually reloaded!)
+  await h.byId.get('btn-undo').dispatchEvent({ type: 'click' });
+  await flush();
+  assert.equal(h.serverState.graph.context.revision, reloadedRev + 1, 'subsequent undo must use reloaded base_revision/hash');
 
   // 8. Offline save failure reveals #offline-banner and preserves draft input
   h.setNextPutMode('offline');
@@ -564,15 +618,16 @@ const checkNoForbiddenTags = (doc) => doc.body.walk((n) => assert.ok(!forbidden.
   await h.eventSources[0].emit('graph_updated', {});
   await flush();
 
-  // 12. Pre-graph 404 & 500 with editor.js loaded (C5!) + non-2xx /api/feedback fallback & timer dedup (t113 R5)
+  // 12. Pre-graph 404 & 500 with editor.js loaded (C5 & C9!) + non-2xx /api/feedback fallback & timer dedup (t113 R5)
   for (const gs of [404, 500]) {
     const hPre = buildHarness({ graphStatus: gs });
     await hPre.doc.dispatchEvent({ type: 'DOMContentLoaded' });
     await flush();
     assert.equal(hPre.eventSources.length, 1, `SSE must connect when /api/graph is ${gs}`);
     assert.equal(hPre.byId.get('btn-undo').disabled, true);
+    await hPre.byId.get('tab-before').dispatchEvent({ type: 'click' });
     await hPre.byId.get('btn-add-node').dispatchEvent({ type: 'click' });
-    assert.equal(hPre.putCount(), 0, 'null graph click must not throw or PUT');
+    assert.equal(hPre.putCount(), 0, 'null graph click/tab-switch must not throw or PUT');
   }
   const hErr = buildHarness({ feedbackStatus: 500 });
   await hErr.doc.dispatchEvent({ type: 'DOMContentLoaded' });

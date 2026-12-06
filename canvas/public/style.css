@@ -244,6 +244,69 @@ button.active {
   color: var(--muted);
 }
 
+.evidence-section {
+  margin-bottom: 0.6rem;
+}
+
+.evidence-heading {
+  margin: 0 0 0.25rem 0;
+  font-size: 0.8rem;
+  color: var(--ink);
+}
+
+.evidence-line {
+  font-size: 0.84rem;
+  font-weight: 500;
+}
+
+.evidence-meta {
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.evidence-card {
+  margin-top: 0.4rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.evidence-warn {
+  margin-top: 0.25rem;
+  padding: 0.25rem 0.45rem;
+  border-radius: 4px;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: 0.78rem;
+}
+
+.evidence-badge {
+  display: inline-block;
+  margin-bottom: 0.35rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  font-size: 0.78rem;
+  font-family: var(--font-mono);
+  background: var(--surface-alt);
+}
+
+.badge-current {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.badge-stale {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+}
+
+.badge-unknown {
+  background: var(--surface-alt);
+  color: var(--muted);
+}
+
 .review-drawer {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

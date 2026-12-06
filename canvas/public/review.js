@@ -13,6 +13,7 @@
     feedback: null,
     agent: null,
     delivery: null,
+    evidence: null,
     es: null,
   };
 
@@ -51,6 +52,7 @@
     el('tab-after').classList.toggle('active', !isBefore);
     renderGraph();
     renderInspector();
+    renderEvidence();
   }
 
   function renderGraph() {
@@ -215,19 +217,25 @@
     }
   }
 
+  function renderEvidence() {
+    if (window.CanvasEvidence) window.CanvasEvidence.render(state);
+  }
+
   function selectNode(nodeId) {
     state.selectedNodeId = nodeId;
     renderGraph();
     renderInspector();
+    renderEvidence();
   }
 
   async function loadSnapshot() {
-    const [ctxR, gR, fbR, agR, dlvR] = await Promise.all([
+    const [ctxR, gR, fbR, agR, dlvR, evR] = await Promise.all([
       fetch('/api/context'),
       fetch('/api/graph'),
       fetch('/api/feedback'),
       fetch('/api/agent'),
       fetch('/api/delivery'),
+      fetch('/api/evidence'),
     ]);
     state.context = await ctxR.json();
     if (gR.ok) {
@@ -241,11 +249,13 @@
     state.feedback = await fbR.json();
     state.agent = await agR.json();
     state.delivery = await dlvR.json();
+    state.evidence = evR.ok ? await evR.json() : null;
     renderContextMeta();
     renderGraph();
     renderInspector();
     renderDrawer();
     renderAgentStatus();
+    renderEvidence();
   }
 
   function scheduleReconnect() {
@@ -275,6 +285,7 @@
     });
     es.addEventListener('graph_updated', () => loadSnapshot());
     es.addEventListener('checkpoint_error', () => loadSnapshot());
+    es.addEventListener('evidence_updated', () => loadSnapshot());
     es.onerror = () => {
       el('offline-banner').hidden = false;
       es.close();

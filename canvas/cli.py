@@ -21,6 +21,7 @@ from .adapters import HOSTS, make_adapter
 from .adapters.base import ProbeFailed, ProbeResult, TransportError, UnsupportedHostError, platform_id
 from .bridge import context, hop_state, read_only_phase
 from .context import read_context
+from .evidence import DEFAULT_TIMEOUT_S, EvidenceError, collect_evidence, read_evidence_bundle
 from .queue import ConflictError, FeedbackQueue, PayloadTooLargeError, QueueOverflowError
 from .store import CanvasStore, StoreError
 
@@ -29,6 +30,11 @@ class CliError(Exception):
     def __init__(self, message: str, **extra):
         super().__init__(message)
         self.extra = extra
+
+
+class _JsonParser(argparse.ArgumentParser):
+    def error(self, message: str):
+        raise CliError(message)
 
 
 def out(obj: dict) -> int:
@@ -364,6 +370,19 @@ def cmd_reply(args, repo: Path) -> dict:
     )
 
 
+def cmd_evidence(args, repo: Path) -> dict | tuple[dict, int]:
+    if args.collect:
+        rec = collect_evidence(Path(args.repo), args.collect, slice_name=args.slice, timeout=args.timeout)
+        payload = {
+            **rec,
+            "executed": True,
+            "warning": "executed allowlisted repository script tests/scorecard.sh",
+        }
+        rc = rec["exit_code"] if rec["status"] in ("pass", "fail", "incomplete") else 1
+        return payload, int(rc)
+    return read_evidence_bundle(repo, stage=args.stage, slice_name=args.slice)
+
+
 def cmd_simple(op: str):
     def run(args, repo: Path) -> dict:
         return owner_call(repo, {"op": op}, timeout=None if op == "reconcile" else 30.0)
@@ -371,7 +390,7 @@ def cmd_simple(op: str):
 
 
 def parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="canvas", description="BDD canvas session bridge and connected review")
+    ap = _JsonParser(prog="canvas", description="BDD canvas session bridge and connected review")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def add(name, fn, host=False):
@@ -447,19 +466,32 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--context", required=True)
     p.add_argument("--agent", default="agent")
     p.add_argument("--client-request-id")
+
+    p = add("evidence", cmd_evidence)
+    p.add_argument("--collect")
+    p.add_argument("--stage")
+    p.add_argument("--slice")
+    p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S)
     return ap
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parser().parse_args(argv)
-    repo = Path(os.path.realpath(args.repo))
     try:
-        return out(args.fn(args, repo))
+        args = parser().parse_args(argv)
+        repo = Path(os.path.realpath(args.repo))
+        res = args.fn(args, repo)
+        if isinstance(res, tuple):
+            out(res[0])
+            return res[1]
+        return out(res)
     except CliError as exc:
         return out({"error": str(exc), **exc.extra})
     except StoreError as exc:
         return out({"error": str(exc), "status": exc.status_code})
-    except (UnsupportedHostError, OSError, ValueError, KeyError, RuntimeError) as exc:
+    except (
+        EvidenceError, QueueOverflowError, UnsupportedHostError,
+        OSError, ValueError, KeyError, TypeError, RuntimeError,
+    ) as exc:
         return out({"error": str(exc)})
 
 

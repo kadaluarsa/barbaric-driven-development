@@ -25,7 +25,7 @@ ALLOWED_COLLECTORS = ("scorecard",)
 DEFAULT_TIMEOUT_S = 60.0
 MAX_OUTPUT_BYTES = 131072
 MAX_MIRRORED_EVENTS = 50
-SAFE_SLICE = re.compile(r"^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]*$")
+SAFE_SLICE = re.compile(r"^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 
 _SCORECARD_CODES = {1: "fail", 2: "incomplete"}
 _SCORECARD_LINES = {"SCORECARD fail": "fail", "SCORECARD incomplete": "incomplete"}
@@ -59,7 +59,7 @@ def _parse_scorecard_status(rc: int, full_stdout: str) -> str:
     last = lines[-1] if lines else ""
     if (rc, last) == (0, "SCORECARD pass"):
         return "pass"
-    return _SCORECARD_CODES.get(rc) or _SCORECARD_LINES.get(last, "error")
+    return _SCORECARD_LINES.get(last) or _SCORECARD_CODES.get(rc, "error")
 
 
 def _atomic_write_json(path: Path, obj: dict) -> None:
@@ -142,7 +142,7 @@ def collect_evidence(
         "branch": live_before["branch"],
         "hop": live_before["hop"],
         "stage": live_before["stage"],
-        "slice": live_before["slice"],
+        "slice": sl or live_before["slice"],
         "head_sha": live_before["head_sha"],
         "worktree_before": live_before["source_tree_fingerprint"],
         "worktree_after": live_after["source_tree_fingerprint"],
@@ -170,7 +170,7 @@ def read_mirrored_events(repo: Path, live: dict) -> list[dict]:
         if len(cols) < 8:
             continue
         epoch, hop_base, st, sl, score, fp, fail_hash, first_fail = cols[:8]
-        if not fp or live_fp == "unknown":
+        if fp in ("", "-") or live_fp == "unknown":
             fresh = "unknown"
         elif st == live.get("stage") and sl == live.get("slice") and fp == live_fp:
             fresh = "current"
@@ -249,6 +249,7 @@ def read_evidence_bundle(repo: Path, *, stage: str | None = None, slice_name: st
     st = stage or live["stage"]
     sl = slice_name or live["slice"]
     fp = live["source_tree_fingerprint"]
+    live_eval = {**live, "stage": st, "slice": sl}
     gate = read_evidence(root, hop=live["hop"], stage=st, fingerprint=fp)
     return {
         "freshness": gate["freshness"],
@@ -256,6 +257,6 @@ def read_evidence_bundle(repo: Path, *, stage: str | None = None, slice_name: st
         "source_tree_fingerprint": fp,
         "gate_evidence": {"freshness": gate["freshness"], "receipt": gate["receipt"]},
         "source_snapshot": _read_source_snapshot(root, st, sl, fp),
-        "collections": _read_collections(root, live),
-        "mirrored_events": read_mirrored_events(root, live),
+        "collections": _read_collections(root, live_eval),
+        "mirrored_events": read_mirrored_events(root, live_eval),
     }

@@ -79,7 +79,7 @@
         if (c.changed_during_collection) {
           card.appendChild(textEl('div', 'Worktree changed during collection (stale)', 'evidence-warn'));
         }
-        const snippet = (c.stdout || c.stderr).slice(0, 400);
+        const snippet = String(c.stdout || c.stderr || '').slice(0, 400);
         if (snippet) {
           card.appendChild(textEl('pre', snippet, 'source-block'));
         }

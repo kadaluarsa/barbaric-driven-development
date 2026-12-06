@@ -370,6 +370,9 @@ def cmd_reply(args, repo: Path) -> dict:
     )
 
 
+_EVIDENCE_EXIT = {"pass": 0, "fail": 1, "incomplete": 2}
+
+
 def cmd_evidence(args, repo: Path) -> dict | tuple[dict, int]:
     if args.collect:
         rec = collect_evidence(Path(args.repo), args.collect, slice_name=args.slice, timeout=args.timeout)
@@ -378,8 +381,7 @@ def cmd_evidence(args, repo: Path) -> dict | tuple[dict, int]:
             "executed": True,
             "warning": "executed allowlisted repository script tests/scorecard.sh",
         }
-        rc = rec["exit_code"] if rec["status"] in ("pass", "fail", "incomplete") else 1
-        return payload, int(rc)
+        return payload, _EVIDENCE_EXIT.get(rec["status"], 1)
     return read_evidence_bundle(repo, stage=args.stage, slice_name=args.slice)
 
 

@@ -4,12 +4,14 @@
  *
  * Verifies canvas/public/{index.html,evidence.js,review.js}:
  *  - static hygiene: index.html includes #inspector-evidence and /evidence.js, zero remote URLs, zero inline scripts;
- *  - evidence.js never assigns innerHTML and renders zero <button>/<form> execution controls;
- *  - separates Claim, Source Snapshot, and Observed BDD Checks & Freshness (pass/fail/incomplete/stale/unknown);
- *  - surfaces changed_during_collection warning and mirrored native check events labeled projection only;
- *  - never claims Accepted or Verified on a claim or evidence block;
- *  - refreshes via SSE evidence_updated using strictly GET requests (zero POST/PUT or execution triggers);
- *  - escapes hostile stdout/event text without inserting forbidden DOM tags.
+ *  - evidence.js never assigns innerHTML and renders zero <button>/<form>/<input> execution controls;
+ *  - separates Claim ("Claim — not verified by itself"), Source Snapshot (matches_current_tree true & false,
+ *    current/stale/missing refs), and Observed BDD Checks & Freshness (pass/fail/incomplete/timeout, exit_code,
+ *    truncated notice, changed_during_collection warning, current/stale/unknown badges, mirrored .cascade/loop-history
+ *    projection events);
+ *  - updates on selectNode(), setView() tab switching, and SSE evidence_updated via strictly GET requests;
+ *  - handles state.evidence === null, state.graph === null, and empty collections/events without throwing;
+ *  - escapes hostile stdout/event text without inserting forbidden DOM tags and never claims Accepted/Verified.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -134,7 +136,13 @@ const sample = {
     schema_version: 1, document_hash: 'gh2', context: { revision: 2, stage: '05b', slice: 't114-canvas-evidence' },
     title: 'Evidence C2', spec_ref: 'docs/cascade/05b-t114-canvas-evidence.md', source_tree_fingerprint: 't2:oldtree',
     views: {
-      before: { nodes: [], edges: [] },
+      before: {
+        nodes: [{
+          id: 'n_before', title: 'Legacy Evidence', kind: 'service', x: 40, y: 40,
+          description: 'Old receipt only', source_refs: [], law_ids: [], ac_ids: [],
+        }],
+        edges: [],
+      },
       after: {
         nodes: [{
           id: 'n_ev', title: 'Evidence Collector', kind: 'service', x: 100, y: 100,
@@ -157,9 +165,18 @@ const sample = {
     source_snapshot: {
       graph_fingerprint: 't2:oldtree',
       matches_current_tree: false,
-      refs: [{ path: 'canvas/evidence.py', start_line: 1, end_line: 20, freshness: 'current', sha256: 'abc' }],
+      refs: [
+        { path: 'canvas/evidence.py', start_line: 1, end_line: 20, freshness: 'current', sha256: 'abc' },
+        { path: 'canvas/stale.py', start_line: 1, end_line: 5, freshness: 'stale', sha256: 'def' },
+        { path: 'canvas/gone.py', start_line: 1, end_line: 5, freshness: 'missing', sha256: '' },
+      ],
     },
     collections: [
+      {
+        id: 'ev_pass0', kind: 'scorecard', status: 'pass', exit_code: 0, freshness: 'current',
+        changed_during_collection: false, collector_version: '1',
+        stdout: 'SCORECARD pass', stderr: '', truncated: true,
+      },
       {
         id: 'ev_fail1', kind: 'scorecard', status: 'fail', exit_code: 1, freshness: 'stale',
         changed_during_collection: true, collector_version: '1',
@@ -178,14 +195,15 @@ const sample = {
     ],
     mirrored_events: [
       {
-        event_id: 'me_1', kind: 'loop', original_status: 'LOOP 6/6',
-        freshness: 'stale', is_gate_verdict: false, batch_id: 'b1',
+        source: '.cascade/loop-history', stage: '05b', slice: 't114-canvas-evidence',
+        score: '6/6', fingerprint: 't2:oldtree', first_fail: '-',
+        freshness: 'stale', is_gate_verdict: false,
       },
     ],
   },
 };
 
-function buildHarness(data) {
+function buildHarness(data, { evidenceStatus = 200, graphStatus = 200 } = {}) {
   const byId = new Map();
   const root = new FakeNode('body');
   for (const id of requiredIds) {
@@ -210,14 +228,14 @@ function buildHarness(data) {
   const fetch = async (url, opts = {}) => {
     const method = (opts.method || 'GET').toUpperCase();
     calls.push({ url, method });
-    const ok = (obj) => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(obj)) });
-    if (url === '/api/context') return ok(state.context);
-    if (url === '/api/graph') return ok(state.graph);
-    if (url.startsWith('/api/feedback')) return ok(state.feedback);
-    if (url === '/api/agent') return ok(state.agent);
-    if (url === '/api/delivery') return ok(state.delivery);
-    if (url === '/api/evidence') return ok(state.evidence);
-    return { ok: false, status: 404, json: async () => ({ error: 'not found' }) };
+    const mk = (st, obj) => ({ ok: st >= 200 && st < 300, status: st, json: async () => JSON.parse(JSON.stringify(obj)) });
+    if (url === '/api/context') return mk(200, state.context);
+    if (url === '/api/graph') return graphStatus === 200 ? mk(200, state.graph) : mk(graphStatus, { error: 'no graph' });
+    if (url.startsWith('/api/feedback')) return mk(200, state.feedback);
+    if (url === '/api/agent') return mk(200, state.agent);
+    if (url === '/api/delivery') return mk(200, state.delivery);
+    if (url === '/api/evidence') return evidenceStatus === 200 ? mk(200, state.evidence) : mk(evidenceStatus, { error: 'unavailable' });
+    return mk(404, { error: 'not found' });
   };
 
   const domListeners = [];
@@ -241,27 +259,38 @@ function buildHarness(data) {
 }
 
 (async () => {
+  // 1. Full connected evidence panel with selection, tab switch, SSE evidence_updated, XSS checks
   const h = buildHarness(sample);
   for (const fn of h.domListeners) await fn();
   await new Promise((r) => setImmediate(r));
 
-  // Verify GET /api/evidence fetched on load and zero mutating calls made
   assert.ok(h.calls.some((c) => c.url === '/api/evidence' && c.method === 'GET'), 'must fetch GET /api/evidence');
   assert.ok(h.calls.every((c) => c.method === 'GET'), `unexpected non-GET calls on load: ${JSON.stringify(h.calls)}`);
 
-  // Select node so Claim section populates alongside Source Snapshot and Observed Checks
+  // Before selecting a node, Claim section shows unselected prompt
+  assert.ok(/Claim — not verified by itself/i.test(h.byId.get('inspector-evidence').textContent));
+  assert.ok(/Select a node/i.test(h.byId.get('inspector-evidence').textContent));
+
+  // Click node -> selectNode() must update #inspector-evidence Claim section immediately!
   const nodes = [];
   h.byId.get('graph-svg').walk((n) => { if (n.getAttribute('data-node-id')) nodes.push(n); });
   await nodes[0].dispatchEvent({ type: 'click' });
 
   const evEl = h.byId.get('inspector-evidence');
   const txt = evEl.textContent;
-  assert.ok(/Claim/i.test(txt) && txt.includes('Evidence Collector') && txt.includes('AC-07'), `Claim section missing: ${txt}`);
-  assert.ok(/Source Snapshot/i.test(txt) && txt.includes('t2:oldtree') && txt.includes('canvas/evidence.py'), `Source Snapshot missing: ${txt}`);
-  assert.ok(/Observed/i.test(txt) && txt.includes('fail') && txt.includes('incomplete') && txt.includes('timeout'), `Observed statuses missing: ${txt}`);
+  assert.ok(txt.includes('Claim — not verified by itself') && txt.includes('Evidence Collector') && txt.includes('AC-07') && txt.includes('D1'),
+    `Claim section incomplete: ${txt}`);
+  assert.ok(/Source Snapshot/i.test(txt) && txt.includes('t2:oldtree') && /differs|mismatch/i.test(txt),
+    `Source Snapshot mismatch label missing: ${txt}`);
+  assert.ok(txt.includes('canvas/evidence.py') && txt.includes('canvas/stale.py') && txt.includes('canvas/gone.py'),
+    `Source Snapshot refs missing: ${txt}`);
+  assert.ok(/Observed/i.test(txt) && txt.includes('pass') && txt.includes('fail') && txt.includes('incomplete') && txt.includes('timeout'),
+    `Observed statuses missing: ${txt}`);
+  assert.ok(txt.includes('exit 0') && txt.includes('exit 1') && txt.includes('exit 2') && /truncated/i.test(txt),
+    `exit_code or truncated indicator missing: ${txt}`);
   assert.ok(txt.includes('stale') && txt.includes('current') && txt.includes('unknown'), `Freshness badges missing: ${txt}`);
   assert.ok(/changed during collection/i.test(txt), `Mid-collection edit warning missing: ${txt}`);
-  assert.ok(txt.includes('LOOP 6/6') && /projection/i.test(txt), `Mirrored native event missing: ${txt}`);
+  assert.ok(txt.includes('LOOP 6/6') && /projection only/i.test(txt), `Mirrored loop-history projection missing: ${txt}`);
   assert.ok(!/\b(Accepted|Approved|Ready to merge)\b/i.test(txt), `Evidence panel must not claim BDD acceptance: ${txt}`);
 
   // No forbidden tags or execution buttons inside #inspector-evidence
@@ -271,30 +300,48 @@ function buildHarness(data) {
   });
   assert.ok(txt.includes('<script>alert(1)</script>'), 'hostile stdout must render as inert text');
 
-  // SSE evidence_updated refreshes evidence panel using GET only
+  // Switch to Before tab -> setView() re-renders #inspector-evidence cleanly (n_ev not in Before view -> unselected claim prompt)
+  await h.byId.get('tab-before').dispatchEvent({ type: 'click' });
+  assert.ok(/Select a node/i.test(h.byId.get('inspector-evidence').textContent),
+    'switching to view without selected node must clear stale Claim');
+  await h.byId.get('tab-after').dispatchEvent({ type: 'click' });
+
+  // SSE evidence_updated refreshes evidence panel using GET only (and test matches_current_tree: true label!)
   const beforeCalls = h.calls.length;
+  h.state.evidence.source_snapshot.matches_current_tree = true;
   h.state.evidence.mirrored_events.push({
-    event_id: 'me_2', kind: 'dsharp', original_status: 'DSHARP 1/1', freshness: 'current', is_gate_verdict: false, batch_id: 'b2',
+    source: '.cascade/loop-history', stage: '05b', slice: 't114-canvas-evidence',
+    score: '5/6', fingerprint: 't2:newtree', first_fail: 'FAIL bash tests/mutants.sh',
+    freshness: 'current', is_gate_verdict: false,
   });
-  await h.eventSources[0].emit('evidence_updated', { count: 1, batch_id: 'b2' });
+  await h.eventSources[0].emit('evidence_updated', { changed: true });
   await new Promise((r) => setImmediate(r));
   const afterCalls = h.calls.slice(beforeCalls);
   assert.ok(afterCalls.some((c) => c.url === '/api/evidence' && c.method === 'GET'), 'evidence_updated must reload /api/evidence');
   assert.ok(afterCalls.every((c) => c.method === 'GET'), 'evidence_updated must never execute mutating calls');
-  assert.ok(h.byId.get('inspector-evidence').textContent.includes('DSHARP 1/1'), 'evidence_updated must render new mirrored event');
+  const txt2 = h.byId.get('inspector-evidence').textContent;
+  assert.ok(txt2.includes('LOOP 5/6') && txt2.includes('FAIL bash tests/mutants.sh') && /matches current tree/i.test(txt2),
+    `evidence_updated render incomplete: ${txt2}`);
 
-  // Also test empty evidence state (no collections, no mirrored events, no graph selected) cleanly without throwing
+  // 2. Empty evidence state + graph === null
   const emptySample = JSON.parse(JSON.stringify(sample));
   emptySample.evidence.collections = [];
   emptySample.evidence.mirrored_events = [];
   emptySample.evidence.source_snapshot.refs = [];
+  emptySample.evidence.source_snapshot.graph_fingerprint = '';
   emptySample.evidence.gate_evidence.receipt = null;
   emptySample.evidence.gate_evidence.freshness = 'unknown';
-  const hEmpty = buildHarness(emptySample);
+  const hEmpty = buildHarness(emptySample, { graphStatus: 404 });
   for (const fn of hEmpty.domListeners) await fn();
   await new Promise((r) => setImmediate(r));
   const emptyTxt = hEmpty.byId.get('inspector-evidence').textContent;
   assert.ok(/No collected|none/i.test(emptyTxt) && /unknown/i.test(emptyTxt), `empty state unclear: ${emptyTxt}`);
+
+  // 3. state.evidence === null (HTTP 404 on /api/evidence) renders gracefully without crashing
+  const hNoEv = buildHarness(sample, { evidenceStatus: 404 });
+  for (const fn of hNoEv.domListeners) await fn();
+  await new Promise((r) => setImmediate(r));
+  assert.ok(/unavailable|none/i.test(hNoEv.byId.get('inspector-evidence').textContent));
 
   console.log('EVIDENCE UI CHECK PASS');
 })().catch((err) => {

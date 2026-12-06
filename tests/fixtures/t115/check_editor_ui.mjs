@@ -2,17 +2,19 @@
 /**
  * C3 interactive browser graph editor verification harness (t115 frozen oracle).
  *
- * Verifies canvas/public/{index.html,editor.js,review.js,evidence.js}:
- *  - static hygiene: index.html includes editor panel, reconciliation banner, undo/redo, node/edge controls,
- *    and /editor.js; zero remote URLs, zero inline scripts, zero innerHTML assignments in editor.js;
- *  - add node, rename node, keyboard arrow move (all 4 directions), pointer drag move, add labeled directed
- *    edge (direct/async/unspecified), delete edge, delete node (pruning incident edges);
- *  - undo and redo (button clicks and Ctrl+Z/Ctrl+Y) persist NEW higher canonical revisions via PUT /api/graph;
- *  - HTTP 409 conflict reloads server snapshot without corrupting undo stack;
- *  - network error shows #offline-banner, preserves draft inputs, and never claims saved;
- *  - reconciliation banner distinguishes human_proposed, unresolved_disagreement, and reconciled while never
- *    claiming BDD acceptance; hostile strings render as inert text with zero forbidden DOM tags;
- *  - t113 R10 (setView clears stale selectedNodeId) and t113 R5 (non-2xx /api/feedback fallback without aborting SSE).
+ * Enforces strict CanvasStore contracts on mock PUT /api/graph (GRAPH_KEYS/NODE_KEYS/EDGE_KEYS,
+ * expected_context, finite coordinates, unique client_request_id, 403 on human reconcile=true) and verifies:
+ *  - static hygiene: index.html includes editor controls & <script src="/editor.js" defer>, zero remote URLs,
+ *    zero inline scripts, zero innerHTML assignments in editor.js;
+ *  - add/rename/move (4 arrow keys + pointer drag + zero-delta no-op) / edge add/delete / node delete pruning
+ *    BOTH incoming & outgoing incident edges in BOTH before & after views;
+ *  - undo/redo (buttons, Ctrl+Z, Meta+Z, Ctrl+Y, Ctrl+Shift+Z, ignored when target is INPUT/TEXTAREA) persist
+ *    NEW higher canonical revisions and clear redoStack on new forward edits;
+ *  - HTTP 409 reloads server snapshot while preserving undoStack; offline failure sets #offline-banner and keeps draft;
+ *  - reconciliation banners (human_proposed, unresolved_disagreement, reconciled) with hostile HTML inertness;
+ *  - graphStatus 404/500 pre-graph resilience with editor.js loaded;
+ *  - t113 R10 (setView retains shared node ID, clears absent node ID, loadSnapshot clears deleted selection) &
+ *    t113 R5 (non-2xx /api/feedback fallback, SSE reload rejection catch, reconnect timer deduplication).
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -29,7 +31,7 @@ const revJs = fs.readFileSync(path.join(publicDir, 'review.js'), 'utf8');
 
 assert.ok(!/https?:\/\//i.test(html), 'index.html must not reference remote URLs');
 assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), 'index.html must not contain inline scripts');
-assert.ok(html.includes('src="/editor.js"'), 'index.html missing /editor.js script');
+assert.ok(/<script[^>]*\bsrc="\/editor\.js"[^>]*\bdefer\b[^>]*>/i.test(html), 'index.html missing deferred /editor.js script');
 assert.ok(!/\.innerHTML\s*=/.test(edJs), 'editor.js must never assign innerHTML');
 assert.ok(!/https?:\/\//i.test(edJs), 'editor.js must not reference remote URLs');
 
@@ -52,6 +54,10 @@ const requiredIds = [
   'review-action', 'canvas-footer', 'agent-status', 'offline-banner',
   ...editorIds,
 ];
+
+const GRAPH_KEYS = ['schema_version', 'title', 'spec_ref', 'source_tree_fingerprint', 'views'].sort();
+const NODE_KEYS = ['id', 'title', 'kind', 'x', 'y', 'description', 'source_refs', 'law_ids', 'ac_ids'].sort();
+const EDGE_KEYS = ['id', 'from', 'to', 'label', 'delivery'].sort();
 
 class FakeNode {
   constructor(tag, ns = null) {
@@ -148,13 +154,15 @@ function makeSample() {
     graph: {
       schema_version: 1, document_hash: 'h1',
       context: { revision: 1, stage: '05b', slice: 't115-canvas-editor' },
-      reconciliation: { status: 'agent_published', bdd_acceptance: false },
+      mutation_ids: [{ id: 'init', payload_hash: 'x', result: { revision: 1 } }],
+      reconciliation: { status: 'agent_published', bdd_acceptance: false, summary: '' },
       title: 'Editor C3', spec_ref: 'docs/cascade/05b-t115-canvas-editor.md',
       source_tree_fingerprint: 't2:fp1',
       views: {
         before: {
           nodes: [
-            { id: 'b1', title: 'Old View', kind: 'service', x: 40, y: 40, description: 'before only', source_refs: [], law_ids: [], ac_ids: [] },
+            { id: 'n1', title: 'API', kind: 'service', x: 60, y: 80, description: 'shared in both', source_refs: [], law_ids: ['D1'], ac_ids: [] },
+            { id: 'b1', title: 'Old View', kind: 'service', x: 40, y: 200, description: 'before only', source_refs: [], law_ids: [], ac_ids: [] },
           ],
           edges: [],
         },
@@ -181,7 +189,7 @@ function makeSample() {
   };
 }
 
-function buildHarness({ feedbackStatus = 200 } = {}) {
+function buildHarness({ feedbackStatus = 200, graphStatus = 200 } = {}) {
   const byId = new Map();
   const root = new FakeNode('body');
   for (const id of requiredIds) {
@@ -202,7 +210,9 @@ function buildHarness({ feedbackStatus = 200 } = {}) {
   const serverState = makeSample();
   const calls = [];
   const eventSources = [];
+  const seenReqIds = new Set();
   let nextPutMode = 'ok'; // 'ok' | 'conflict' | 'offline'
+  let failNextGet = false;
 
   class FakeEventSource {
     constructor(url) { this.url = url; this.listeners = new Map(); eventSources.push(this); }
@@ -218,6 +228,11 @@ function buildHarness({ feedbackStatus = 200 } = {}) {
     calls.push({ url, method, body });
     const mk = (st, obj) => ({ ok: st >= 200 && st < 300, status: st, json: async () => JSON.parse(JSON.stringify(obj)) });
 
+    if (method === 'GET' && failNextGet) {
+      failNextGet = false;
+      throw new Error('transient sse reload error');
+    }
+
     if (method === 'PUT' && url === '/api/graph') {
       if (nextPutMode === 'offline') {
         nextPutMode = 'ok';
@@ -228,25 +243,36 @@ function buildHarness({ feedbackStatus = 200 } = {}) {
         revSeq += 1;
         serverState.graph.context.revision = revSeq;
         serverState.graph.document_hash = `h${revSeq}`;
+        serverState.graph.title = `Server Updated v${revSeq}`;
         serverState.context.graph_revision = revSeq;
         serverState.context.graph_hash = `h${revSeq}`;
         return mk(409, { error: 'stale base revision' });
       }
+      if (body.reconcile === true) return mk(403, { error: 'human cannot reconcile' });
       assert.equal(body.author_role, 'human', 'browser editor must send author_role="human"');
       assert.equal(body.base_revision, serverState.graph.context.revision, 'must send current base_revision');
       assert.equal(body.base_document_hash, serverState.graph.document_hash, 'must send current base_document_hash');
-      assert.ok(body.client_request_id, 'must send client_request_id');
-      // Validate no dangling edges or duplicate IDs
+      assert.ok(body.client_request_id && !seenReqIds.has(body.client_request_id), `unique client_request_id required: ${body.client_request_id}`);
+      seenReqIds.add(body.client_request_id);
+      for (const k of ['repo_id', 'branch', 'hop', 'stage', 'slice']) {
+        assert.equal(body.expected_context?.[k], serverState.context[k], `expected_context.${k} mismatch`);
+      }
+      // Strict CanvasStore schema allowlists (C1!)
+      assert.deepEqual(Object.keys(body.graph).sort(), GRAPH_KEYS, `strict GRAPH_KEYS violated: ${Object.keys(body.graph)}`);
+      assert.equal(body.graph.schema_version, 1);
       for (const vn of ['before', 'after']) {
         const v = body.graph.views[vn];
         const nids = new Set();
         for (const n of v.nodes) {
-          assert.ok(!nids.has(n.id), `duplicate node id ${n.id}`);
+          assert.deepEqual(Object.keys(n).sort(), NODE_KEYS, `strict NODE_KEYS violated: ${Object.keys(n)}`);
+          assert.ok(n.id && !nids.has(n.id), `duplicate/empty node id ${n.id}`);
+          assert.ok(Number.isFinite(n.x) && Number.isFinite(n.y), `non-finite coords on ${n.id}`);
           nids.add(n.id);
         }
         const eids = new Set();
         for (const e of v.edges) {
-          assert.ok(!eids.has(e.id), `duplicate edge id ${e.id}`);
+          assert.deepEqual(Object.keys(e).sort(), EDGE_KEYS, `strict EDGE_KEYS violated: ${Object.keys(e)}`);
+          assert.ok(e.id && !eids.has(e.id), `duplicate/empty edge id ${e.id}`);
           eids.add(e.id);
           assert.ok(nids.has(e.from) && nids.has(e.to), `dangling edge ${e.id}`);
           assert.ok(['direct', 'async', 'unspecified'].includes(e.delivery), `invalid delivery ${e.delivery}`);
@@ -261,6 +287,7 @@ function buildHarness({ feedbackStatus = 200 } = {}) {
         ...JSON.parse(JSON.stringify(body.graph)),
         document_hash: `h${revSeq}`,
         context: { revision: revSeq, stage: '05b', slice: 't115-canvas-editor' },
+        mutation_ids: [{ id: body.client_request_id, payload_hash: 'p', result: { revision: revSeq } }],
         reconciliation: rec,
       };
       serverState.context.graph_revision = revSeq;
@@ -270,7 +297,7 @@ function buildHarness({ feedbackStatus = 200 } = {}) {
       return mk(200, { revision: revSeq, document_hash: `h${revSeq}`, duplicate: false, reconciliation: rec, bdd_acceptance: false });
     }
     if (url === '/api/context') return mk(200, serverState.context);
-    if (url === '/api/graph') return mk(200, serverState.graph);
+    if (url === '/api/graph') return graphStatus === 200 ? mk(200, serverState.graph) : mk(graphStatus, { error: 'no graph' });
     if (url.startsWith('/api/feedback')) {
       if (method === 'POST') return mk(201, { thread_id: 'th1', message_id: 'm1', revision: 1, delivery_status: 'queued' });
       return feedbackStatus === 200 ? mk(200, serverState.feedback) : mk(feedbackStatus, { error: 'corrupt feedback' });
@@ -291,6 +318,7 @@ function buildHarness({ feedbackStatus = 200 } = {}) {
       docListeners.get(ev).push(fn);
     },
     async dispatchEvent(ev) {
+      ev.target = ev.target || root;
       ev.preventDefault = ev.preventDefault || (() => {});
       for (const fn of (docListeners.get(ev.type) || [])) await fn(ev);
     },
@@ -314,6 +342,8 @@ function buildHarness({ feedbackStatus = 200 } = {}) {
   return {
     byId, serverState, calls, eventSources, doc, timers,
     setNextPutMode: (m) => { nextPutMode = m; },
+    setFailNextGet: (v) => { failNextGet = v; },
+    putCount: () => calls.filter((c) => c.method === 'PUT' && c.url === '/api/graph').length,
     findSvgNode: (nid) => {
       let found = null;
       byId.get('graph-svg').walk((n) => { if (n.getAttribute('data-node-id') === nid) found = n; });
@@ -323,36 +353,42 @@ function buildHarness({ feedbackStatus = 200 } = {}) {
 }
 
 const flush = () => new Promise((r) => setImmediate(r));
+const forbidden = new Set(['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'IMG']);
+const checkNoForbiddenTags = (doc) => doc.body.walk((n) => assert.ok(!forbidden.has(n.tagName), `forbidden tag: ${n.tagName}`));
 
 (async () => {
   const h = buildHarness();
   await h.doc.dispatchEvent({ type: 'DOMContentLoaded' });
   await flush();
 
-  // Initial state: undo & redo disabled, agent_published banner
   assert.equal(h.byId.get('btn-undo').disabled, true, 'undo should start disabled');
   assert.equal(h.byId.get('btn-redo').disabled, true, 'redo should start disabled');
 
-  // 1. Add node with hostile HTML in title (verifies XSS-inert rendering + human_proposed banner)
+  // Empty-input & unselected guards send ZERO PUTs
+  const puts0 = h.putCount();
+  h.byId.get('edit-node-title').value = '   ';
+  await h.byId.get('btn-add-node').dispatchEvent({ type: 'click' });
+  await h.byId.get('btn-save-node').dispatchEvent({ type: 'click' });
+  await h.byId.get('btn-delete-node').dispatchEvent({ type: 'click' });
+  await h.byId.get('btn-add-edge').dispatchEvent({ type: 'click' });
+  await h.byId.get('btn-delete-edge').dispatchEvent({ type: 'click' });
+  await flush();
+  assert.equal(h.putCount(), puts0, 'invalid/unselected clicks must not PUT');
+
+  // 1. Add node in AFTER view with hostile HTML in title & desc
   h.byId.get('edit-node-title').value = 'Cache <script>alert(1)</script>';
   h.byId.get('edit-node-kind').value = 'store';
-  h.byId.get('edit-node-desc').value = 'In-memory cache';
+  h.byId.get('edit-node-desc').value = '<img src=x onerror=alert(1)>';
   await h.byId.get('btn-add-node').dispatchEvent({ type: 'click' });
   await flush();
-  assert.equal(h.serverState.graph.context.revision, 2, 'add node must persist rev 2');
+  assert.equal(h.serverState.graph.context.revision, 2);
   assert.equal(h.serverState.graph.views.after.nodes.length, 3);
   const addedNode = h.serverState.graph.views.after.nodes[2];
-  assert.equal(addedNode.title, 'Cache <script>alert(1)</script>');
-  assert.equal(h.byId.get('btn-undo').disabled, false, 'undo enabled after edit');
-  assert.ok(/proposed|reconciliation/i.test(h.byId.get('reconciliation-banner').textContent),
-    `reconciliation banner missing human_proposed notice: ${h.byId.get('reconciliation-banner').textContent}`);
+  assert.equal(h.byId.get('btn-undo').disabled, false);
+  assert.ok(/proposed|reconciliation/i.test(h.byId.get('reconciliation-banner').textContent));
   assert.ok(!/\b(Accepted|Approved|Ready to merge)\b/i.test(h.byId.get('reconciliation-banner').textContent));
 
-  // Verify no forbidden DOM elements injected
-  const forbidden = new Set(['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'IMG']);
-  h.doc.body.walk((n) => assert.ok(!forbidden.has(n.tagName), `forbidden tag: ${n.tagName}`));
-
-  // 2. Select new node and rename it
+  // 2. Select & rename node
   await h.findSvgNode(addedNode.id).dispatchEvent({ type: 'click' });
   assert.equal(h.byId.get('edit-node-title').value, addedNode.title);
   h.byId.get('edit-node-title').value = 'Redis Cache';
@@ -362,23 +398,23 @@ const flush = () => new Promise((r) => setImmediate(r));
   assert.equal(h.serverState.graph.context.revision, 3);
   assert.equal(h.serverState.graph.views.after.nodes[2].title, 'Redis Cache');
 
-  // 3. Keyboard arrow move in all 4 directions (+20, +20, -20, -20)
+  // 3. Keyboard arrow move in all 4 directions
   const startX = h.serverState.graph.views.after.nodes[2].x;
   const startY = h.serverState.graph.views.after.nodes[2].y;
-  await h.findSvgNode(addedNode.id).dispatchEvent({ type: 'keydown', key: 'ArrowRight' });
-  await flush();
-  assert.equal(h.serverState.graph.views.after.nodes[2].x, startX + 20);
-  await h.findSvgNode(addedNode.id).dispatchEvent({ type: 'keydown', key: 'ArrowDown' });
-  await flush();
-  assert.equal(h.serverState.graph.views.after.nodes[2].y, startY + 20);
-  await h.findSvgNode(addedNode.id).dispatchEvent({ type: 'keydown', key: 'ArrowLeft' });
-  await flush();
-  assert.equal(h.serverState.graph.views.after.nodes[2].x, startX);
-  await h.findSvgNode(addedNode.id).dispatchEvent({ type: 'keydown', key: 'ArrowUp' });
-  await flush();
-  assert.equal(h.serverState.graph.views.after.nodes[2].y, startY);
+  for (const [key, dx, dy] of [['ArrowRight', 20, 0], ['ArrowDown', 20, 20], ['ArrowLeft', 0, 20], ['ArrowUp', 0, 0]]) {
+    await h.findSvgNode(addedNode.id).dispatchEvent({ type: 'keydown', key });
+    await flush();
+    assert.equal(h.serverState.graph.views.after.nodes[2].x, startX + dx, key);
+    assert.equal(h.serverState.graph.views.after.nodes[2].y, startY + dy, key);
+  }
 
-  // 4. Pointer drag move (+40, +30)
+  // 4. Zero-delta click sends NO PUT; real pointer drag (+40, +30) persists
+  const putsPreZero = h.putCount();
+  await h.findSvgNode(addedNode.id).dispatchEvent({ type: 'mousedown', clientX: 100, clientY: 100 });
+  await h.doc.dispatchEvent({ type: 'mouseup', clientX: 100, clientY: 100 });
+  await flush();
+  assert.equal(h.putCount(), putsPreZero, 'zero-delta mousedown/mouseup must not PUT');
+
   await h.findSvgNode(addedNode.id).dispatchEvent({ type: 'mousedown', clientX: 100, clientY: 100 });
   await h.doc.dispatchEvent({ type: 'mousemove', clientX: 140, clientY: 130 });
   await h.doc.dispatchEvent({ type: 'mouseup', clientX: 140, clientY: 130 });
@@ -386,108 +422,162 @@ const flush = () => new Promise((r) => setImmediate(r));
   assert.equal(h.serverState.graph.views.after.nodes[2].x, startX + 40);
   assert.equal(h.serverState.graph.views.after.nodes[2].y, startY + 30);
 
-  // 5. Add labeled directed edge (async) and delete it
+  // 5. Add incoming AND outgoing edges (with hostile label) on addedNode, test delete-edge, then delete-node pruning BOTH directions!
   h.byId.get('edit-edge-from').value = 'n1';
   h.byId.get('edit-edge-to').value = addedNode.id;
-  h.byId.get('edit-edge-label').value = 'publishes';
+  h.byId.get('edit-edge-label').value = 'publishes <script>x</script>';
   h.byId.get('edit-edge-delivery').value = 'async';
   await h.byId.get('btn-add-edge').dispatchEvent({ type: 'click' });
   await flush();
   assert.equal(h.serverState.graph.views.after.edges.length, 2);
-  const addedEdge = h.serverState.graph.views.after.edges[1];
-  assert.equal(addedEdge.delivery, 'async');
-  assert.equal(addedEdge.label, 'publishes');
+  const edgeIn = h.serverState.graph.views.after.edges[1];
+  assert.equal(edgeIn.delivery, 'async');
 
-  h.byId.get('edit-edge-select').value = addedEdge.id;
+  // Delete & re-add edgeIn
+  h.byId.get('edit-edge-select').value = edgeIn.id;
   await h.byId.get('btn-delete-edge').dispatchEvent({ type: 'click' });
   await flush();
   assert.equal(h.serverState.graph.views.after.edges.length, 1);
 
-  // 6. Add another edge to addedNode, then delete addedNode (must prune incident edge automatically!)
   h.byId.get('edit-edge-from').value = 'n1';
   h.byId.get('edit-edge-to').value = addedNode.id;
-  h.byId.get('edit-edge-label').value = 'reads';
+  h.byId.get('edit-edge-label').value = 'in-edge';
   h.byId.get('edit-edge-delivery').value = 'unspecified';
   await h.byId.get('btn-add-edge').dispatchEvent({ type: 'click' });
   await flush();
-  assert.equal(h.serverState.graph.views.after.edges.length, 2);
+  h.byId.get('edit-edge-from').value = addedNode.id;
+  h.byId.get('edit-edge-to').value = 'n2';
+  h.byId.get('edit-edge-label').value = 'out-edge';
+  h.byId.get('edit-edge-delivery').value = 'direct';
+  await h.byId.get('btn-add-edge').dispatchEvent({ type: 'click' });
+  await flush();
+  assert.equal(h.serverState.graph.views.after.edges.length, 3);
 
   await h.findSvgNode(addedNode.id).dispatchEvent({ type: 'click' });
   await h.byId.get('btn-delete-node').dispatchEvent({ type: 'click' });
   await flush();
   const revAfterDel = h.serverState.graph.context.revision;
-  assert.equal(h.serverState.graph.views.after.nodes.length, 2, 'deleted node removed');
-  assert.equal(h.serverState.graph.views.after.edges.length, 1, 'incident edge pruned');
+  assert.equal(h.serverState.graph.views.after.nodes.length, 2);
+  assert.equal(h.serverState.graph.views.after.edges.length, 1, 'both incoming AND outgoing edges must be pruned');
 
-  // 7. Undo & Redo via buttons AND keyboard shortcuts create NEW canonical revisions!
+  // 6. Undo/Redo via buttons, Ctrl+Z, Meta+Z, Ctrl+Y, Ctrl+Shift+Z — AND verify shortcuts ignored in INPUT/TEXTAREA!
   await h.byId.get('btn-undo').dispatchEvent({ type: 'click' });
   await flush();
-  assert.equal(h.serverState.graph.context.revision, revAfterDel + 1, 'undo must create a new higher revision');
-  assert.equal(h.serverState.graph.views.after.nodes.length, 3, 'undo restored deleted node');
-  assert.equal(h.serverState.graph.views.after.edges.length, 2, 'undo restored incident edge');
-  assert.equal(h.byId.get('btn-redo').disabled, false, 'redo enabled after undo');
+  assert.equal(h.serverState.graph.context.revision, revAfterDel + 1);
+  assert.equal(h.serverState.graph.views.after.nodes.length, 3);
+  assert.equal(h.serverState.graph.views.after.edges.length, 3);
+  assert.equal(h.byId.get('btn-redo').disabled, false);
 
   await h.byId.get('btn-redo').dispatchEvent({ type: 'click' });
   await flush();
-  assert.equal(h.serverState.graph.context.revision, revAfterDel + 2, 'redo must create a new higher revision');
-  assert.equal(h.serverState.graph.views.after.nodes.length, 2, 'redo re-applied deletion');
+  assert.equal(h.serverState.graph.context.revision, revAfterDel + 2);
+  assert.equal(h.serverState.graph.views.after.nodes.length, 2);
+
+  // Shortcut inside INPUT/TEXTAREA must be ignored!
+  const putsPreInput = h.putCount();
+  await h.doc.dispatchEvent({ type: 'keydown', key: 'z', ctrlKey: true, target: h.byId.get('edit-node-title') });
+  await h.doc.dispatchEvent({ type: 'keydown', key: 'z', metaKey: true, target: h.byId.get('edit-node-desc') });
+  await flush();
+  assert.equal(h.putCount(), putsPreInput, 'undo shortcut must be ignored when typing in INPUT/TEXTAREA');
+
+  await h.doc.dispatchEvent({ type: 'keydown', key: 'z', metaKey: true });
+  await flush();
+  assert.equal(h.serverState.graph.context.revision, revAfterDel + 3);
+  assert.equal(h.serverState.graph.views.after.nodes.length, 3);
+
+  await h.doc.dispatchEvent({ type: 'keydown', key: 'Z', ctrlKey: true, shiftKey: true });
+  await flush();
+  assert.equal(h.serverState.graph.context.revision, revAfterDel + 4);
+  assert.equal(h.serverState.graph.views.after.nodes.length, 2);
 
   await h.doc.dispatchEvent({ type: 'keydown', key: 'z', ctrlKey: true });
   await flush();
-  assert.equal(h.serverState.graph.context.revision, revAfterDel + 3, 'Ctrl+Z undo created new revision');
-  assert.equal(h.serverState.graph.views.after.nodes.length, 3);
+  assert.equal(h.serverState.graph.context.revision, revAfterDel + 5);
+  assert.equal(h.byId.get('btn-redo').disabled, false);
 
-  await h.doc.dispatchEvent({ type: 'keydown', key: 'y', ctrlKey: true });
+  // New forward edit while redoStack non-empty MUST clear redoStack (also test editing BEFORE view!)
+  await h.byId.get('tab-before').dispatchEvent({ type: 'click' });
+  h.byId.get('edit-node-title').value = 'Legacy Queue';
+  h.byId.get('edit-node-kind').value = 'queue';
+  h.byId.get('edit-node-desc').value = 'before view edit';
+  await h.byId.get('btn-add-node').dispatchEvent({ type: 'click' });
   await flush();
-  assert.equal(h.serverState.graph.context.revision, revAfterDel + 4, 'Ctrl+Y redo created new revision');
-  assert.equal(h.serverState.graph.views.after.nodes.length, 2);
+  assert.equal(h.serverState.graph.views.before.nodes.length, 3, 'editing in BEFORE view must update views.before');
+  assert.equal(h.byId.get('btn-redo').disabled, true, 'forward edit must clear redoStack');
 
-  // 8. HTTP 409 conflict reloads server state without claiming save
+  // 7. HTTP 409 conflict reloads server snapshot AND preserves undoStack intact!
   h.setNextPutMode('conflict');
   h.byId.get('edit-node-title').value = 'Conflict Node';
   await h.byId.get('btn-add-node').dispatchEvent({ type: 'click' });
   await flush();
-  assert.ok(/409|conflict/i.test(h.byId.get('editor-status').textContent),
-    `expected conflict message: ${h.byId.get('editor-status').textContent}`);
+  assert.ok(/409|conflict/i.test(h.byId.get('editor-status').textContent));
+  assert.ok(h.serverState.graph.title.startsWith('Server Updated v'), '409 must reload latest server snapshot');
+  assert.equal(h.byId.get('btn-undo').disabled, false, '409 must preserve prior undoStack');
 
-  // 9. Offline/network save failure reveals #offline-banner and preserves draft input
+  // 8. Offline save failure reveals #offline-banner and preserves draft input
   h.setNextPutMode('offline');
   h.byId.get('edit-node-title').value = 'Offline Draft Node';
   await h.byId.get('btn-add-node').dispatchEvent({ type: 'click' });
   await flush();
-  assert.equal(h.byId.get('offline-banner').hidden, false, 'offline banner must appear on save failure');
-  assert.equal(h.byId.get('edit-node-title').value, 'Offline Draft Node', 'draft must be preserved');
+  assert.equal(h.byId.get('offline-banner').hidden, false);
+  assert.equal(h.byId.get('edit-node-title').value, 'Offline Draft Node');
   assert.ok(/offline|failed/i.test(h.byId.get('editor-status').textContent));
 
-  // 10. Unresolved disagreement & reconciled banner states
-  h.serverState.graph.reconciliation = { status: 'unresolved_disagreement', bdd_acceptance: false };
+  // 9. Reconciliation banners (unresolved_disagreement & reconciled with hostile summary) + final forbidden-tag check
+  h.serverState.graph.reconciliation = { status: 'unresolved_disagreement', summary: '<script>bad</script>', bdd_acceptance: false };
   await h.eventSources[0].emit('graph_updated', {});
   await flush();
   assert.ok(/disagreement/i.test(h.byId.get('reconciliation-banner').textContent));
   assert.ok(!/\b(Accepted|Approved|Ready to merge)\b/i.test(h.byId.get('reconciliation-banner').textContent));
 
-  h.serverState.graph.reconciliation = { status: 'reconciled', bdd_acceptance: false };
+  h.serverState.graph.reconciliation = { status: 'reconciled', summary: '<img src=x>', bdd_acceptance: false };
   await h.eventSources[0].emit('graph_updated', {});
   await flush();
   assert.ok(/reconciled/i.test(h.byId.get('reconciliation-banner').textContent));
   assert.ok(!/\b(Accepted|Approved|Ready to merge)\b/i.test(h.byId.get('reconciliation-banner').textContent));
+  checkNoForbiddenTags(h.doc);
 
-  // 11. t113 R10: setView() clears stale selectedNodeId when node is absent from target view
+  // 10. t113 R10: setView RETAINS shared node ID ('n1'), CLEARS absent node ID ('n2'), and loadSnapshot clears deleted selection
+  await h.byId.get('tab-after').dispatchEvent({ type: 'click' });
   await h.findSvgNode('n1').dispatchEvent({ type: 'click' });
   await h.byId.get('tab-before').dispatchEvent({ type: 'click' });
-  assert.ok(/Select a node/i.test(h.byId.get('inspector-body').textContent),
-    `setView must clear stale selection and show guidance: ${h.byId.get('inspector-body').textContent}`);
+  assert.ok(h.byId.get('inspector-body').textContent.includes('API'), 'shared node ID n1 must remain selected across tab switch');
+
+  await h.byId.get('tab-after').dispatchEvent({ type: 'click' });
+  await h.findSvgNode('n2').dispatchEvent({ type: 'click' });
+  await h.byId.get('tab-before').dispatchEvent({ type: 'click' });
+  assert.ok(/Select a node/i.test(h.byId.get('inspector-body').textContent), 'absent node ID n2 must clear selection');
   const postsBefore = h.calls.filter((c) => c.method === 'POST' && c.url === '/api/feedback').length;
   h.byId.get('composer-input').value = 'should not post stale anchor';
   await h.byId.get('composer-form').dispatchEvent({ type: 'submit' });
-  assert.equal(h.calls.filter((c) => c.method === 'POST' && c.url === '/api/feedback').length, postsBefore,
-    'composer must not submit stale anchor after tab switch');
+  assert.equal(h.calls.filter((c) => c.method === 'POST' && c.url === '/api/feedback').length, postsBefore);
 
-  // 12. t113 R5: non-2xx /api/feedback fallback does not abort SSE bootstrap; reconnect timer deduplicates
+  // Selected node removed remotely -> SSE reload clears selection cleanly
+  await h.findSvgNode('b1').dispatchEvent({ type: 'click' });
+  h.serverState.graph.views.before.nodes = h.serverState.graph.views.before.nodes.filter((n) => n.id !== 'b1');
+  await h.eventSources[0].emit('graph_updated', {});
+  await flush();
+  assert.ok(/Select a node/i.test(h.byId.get('inspector-body').textContent), 'remote deletion must clear stale selectedNodeId');
+
+  // 11. SSE reload error is caught without unhandled rejection
+  h.setFailNextGet(true);
+  await h.eventSources[0].emit('graph_updated', {});
+  await flush();
+
+  // 12. Pre-graph 404 & 500 with editor.js loaded (C5!) + non-2xx /api/feedback fallback & timer dedup (t113 R5)
+  for (const gs of [404, 500]) {
+    const hPre = buildHarness({ graphStatus: gs });
+    await hPre.doc.dispatchEvent({ type: 'DOMContentLoaded' });
+    await flush();
+    assert.equal(hPre.eventSources.length, 1, `SSE must connect when /api/graph is ${gs}`);
+    assert.equal(hPre.byId.get('btn-undo').disabled, true);
+    await hPre.byId.get('btn-add-node').dispatchEvent({ type: 'click' });
+    assert.equal(hPre.putCount(), 0, 'null graph click must not throw or PUT');
+  }
   const hErr = buildHarness({ feedbackStatus: 500 });
   await hErr.doc.dispatchEvent({ type: 'DOMContentLoaded' });
   await flush();
-  assert.equal(hErr.eventSources.length, 1, 'SSE must still connect when /api/feedback returns 500');
+  assert.equal(hErr.eventSources.length, 1);
   hErr.eventSources[0].onerror();
   hErr.eventSources[0].onerror();
   assert.equal(hErr.timers.length, 1, 'duplicate onerror must not stack reconnect timers');

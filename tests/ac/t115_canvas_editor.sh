@@ -54,7 +54,7 @@ SH
   REPOS+=("$d")
 }
 
-# ---------- AC1: Human edits, validation, orphan preservation & undo-restore, 409 conflict, evidence & spec integrity ----------
+# ---------- AC1: Human edits, validation, node+edge orphan preservation & undo-restore, idempotency, 409, evidence & protected-file integrity ----------
 ok=1
 R1="$TMP/r1"; mkrepo "$R1"
 python3 - "$R1" <<'PY' || ok=0
@@ -66,12 +66,17 @@ from canvas.server import CanvasServer
 from canvas.store import CanvasStore
 
 repo = Path(sys.argv[1])
-spec_path = repo / "docs/cascade/05b-s1.md"
-crit_path = repo / "docs/cascade/05b-s1-critique.md"
-spec_bytes_0 = spec_path.read_bytes()
-crit_bytes_0 = crit_path.read_bytes()
+protected_files = [
+    repo / "docs/cascade/05b-s1.md",
+    repo / "docs/cascade/05b-s1-critique.md",
+    repo / "docs/cascade/hop-state.md",
+    repo / "docs/cascade/envelope.md",
+]
+protected_0 = {p: p.read_bytes() for p in protected_files}
 
-srv = CanvasServer(repo, port=0, auto_dispatch=False)
+open_calls = []
+srv = CanvasServer(repo, port=0, auto_open=True, auto_dispatch=False)
+srv.maybe_auto_open = lambda st, sl, hop: open_calls.append((st, sl, hop)) or True
 srv.start()
 threading.Thread(target=srv.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 port, token = srv.port, srv.bearer_token
@@ -107,87 +112,128 @@ try:
         "base_revision": 0, "base_document_hash": "", "expected_context": exp,
         "client_request_id": "g1", "graph": g1,
     })
-    assert st1 == 200 and r1["revision"] == 1 and r1["bdd_acceptance"] is False and r1["reconciliation"]["status"] == "agent_published", (st1, r1)
+    assert st1 == 200 and r1["revision"] == 1 and r1["bdd_acceptance"] is False, (st1, r1)
+    assert r1["reconciliation"]["status"] == "agent_published" and r1["reconciliation"]["bdd_acceptance"] is False
+    assert len(open_calls) == 1, "agent publish should trigger maybe_auto_open"
 
-    # Anchor a feedback thread to n2
-    st_f, r_f = api("POST", "/api/feedback", {
+    # Anchor feedback threads to BOTH node n2 AND edge e1
+    st_f1, r_f1 = api("POST", "/api/feedback", {
         "action": "comment", "base_revision": 0, "base_document_hash": "", "expected_context": exp,
-        "client_request_id": "fb1", "view": "after", "anchor_kind": "node", "anchor_id": "n2",
+        "client_request_id": "fb-node", "view": "after", "anchor_kind": "node", "anchor_id": "n2",
         "author_role": "human", "author_label": "reviewer", "body": "Keep n2 durable?", "observed_graph_revision": 1,
     })
-    assert st_f == 201, (st_f, r_f)
+    assert st_f1 == 201
+    st_f2, r_f2 = api("POST", "/api/feedback", {
+        "action": "comment", "base_revision": r_f1["revision"], "base_document_hash": r_f1["document_hash"], "expected_context": exp,
+        "client_request_id": "fb-edge", "view": "after", "anchor_kind": "edge", "anchor_id": "e1",
+        "author_role": "human", "author_label": "reviewer", "body": "Should e1 be async?", "observed_graph_revision": 1,
+    })
+    assert st_f2 == 201
 
     # Commit clean state and record green gate receipt + current scorecard receipt
     subprocess.run(["git", "-C", str(repo), "add", "docs/cascade/canvas"], check=True)
     subprocess.run(["git", "-C", str(repo), "commit", "-qm", "seed graph"], check=True)
     fp_clean = worktree_fingerprint(repo)
-    (repo / ".cascade/loop-receipt").write_text(f"EXECUTE 05b {fp_clean}\n", encoding="utf-8")
+    receipt_path = repo / ".cascade/loop-receipt"
+    receipt_path.write_text(f"EXECUTE 05b {fp_clean}\n", encoding="utf-8")
+    receipt_bytes_0 = receipt_path.read_bytes()
     rec_pre = collect_evidence(repo, "scorecard", slice_name="s1")
     assert rec_pre["freshness"] == "current" and read_evidence_bundle(repo)["gate_evidence"]["freshness"] == "current"
 
-    # Attach SSE subscriber and perform human edit deleting n2 + incident edge e1
+    # Attach SSE subscriber and perform NON-orphaning human edit (500-char summary boundary!) -> graph_updated ONLY, NO feedback_updated, NO duplicate auto_open!
     sse_q = std_queue.Queue(maxsize=50)
     with srv.sse_lock:
         srv.sse_clients.append(sse_q)
-    g2 = json.loads(json.dumps(g1))
-    g2["views"]["after"]["nodes"] = [g1["views"]["after"]["nodes"][0]]
-    g2["views"]["after"]["edges"] = []
-    st2, r2 = api("PUT", "/api/graph", {
+    summary_500 = "s" * 500
+    g_rename = json.loads(json.dumps(g1)); g_rename["title"] = "Arch v2"
+    st_rn, r_rn = api("PUT", "/api/graph", {
         "base_revision": 1, "base_document_hash": r1["document_hash"], "expected_context": exp,
-        "client_request_id": "human-del-n2", "author_role": "human", "edit_summary": "drop Store", "graph": g2,
+        "client_request_id": "human-rn", "author_role": "human", "edit_summary": summary_500, "graph": g_rename,
     })
-    assert st2 == 200 and r2["revision"] == 2 and r2["bdd_acceptance"] is False, (st2, r2)
-    assert r2["reconciliation"]["status"] == "human_proposed" and r2["reconciliation"]["proposed_by"] == "human"
-    assert r2["reconciliation"]["proposed_revision"] == 2 and r2["reconciliation"]["summary"] == "drop Store"
-
-    # Orphan thread preserved & feedback revision bumped; SSE got both graph_updated and feedback_updated
-    _, fb_after_del = api("GET", "/api/feedback")
-    assert fb_after_del["revision"] == r_f["revision"] + 1 and fb_after_del["threads"][0]["orphaned"] is True, fb_after_del
-    emitted = []
+    assert st_rn == 200 and r_rn["revision"] == 2 and r_rn["reconciliation"]["status"] == "human_proposed"
+    assert r_rn["reconciliation"]["bdd_acceptance"] is False and r_rn["reconciliation"]["summary"] == summary_500
+    assert len(open_calls) == 1, "human edit must NOT trigger duplicate maybe_auto_open"
+    em_rn = []
     while not sse_q.empty():
-        emitted.append(sse_q.get_nowait().decode("utf-8"))
-    assert any("event: graph_updated" in m for m in emitted) and any("event: feedback_updated" in m for m in emitted), emitted
+        em_rn.append(sse_q.get_nowait().decode("utf-8"))
+    assert any("event: graph_updated" in m for m in em_rn) and not any("event: feedback_updated" in m for m in em_rn), em_rn
+    assert api("GET", "/api/feedback")[1]["revision"] == r_f2["revision"], "non-orphaning edit must not bump feedback revision"
 
-    # Spec Mermaid & critique files untouched; evidence immediately invalidated to stale (never verified!)
-    assert spec_path.read_bytes() == spec_bytes_0 and crit_path.read_bytes() == crit_bytes_0
+    # Idempotency check (C4): exact retry -> 200 duplicate=True; same client_request_id with different author_role or edit_summary -> 409!
+    st_dup, r_dup = api("PUT", "/api/graph", {
+        "base_revision": 1, "base_document_hash": r1["document_hash"], "expected_context": exp,
+        "client_request_id": "human-rn", "author_role": "human", "edit_summary": summary_500, "graph": g_rename,
+    })
+    assert st_dup == 200 and r_dup["duplicate"] is True, (st_dup, r_dup)
+    assert api("PUT", "/api/graph", {
+        "base_revision": 1, "base_document_hash": r1["document_hash"], "expected_context": exp,
+        "client_request_id": "human-rn", "author_role": "agent", "edit_summary": summary_500, "graph": g_rename,
+    })[0] == 409, "reusing client_request_id with different author_role must 409"
+
+    # Human edit deleting n2 + incident edge e1 -> orphans BOTH node and edge threads, broadcasts feedback_updated!
+    g_del = json.loads(json.dumps(g_rename))
+    g_del["views"]["after"]["nodes"] = [g_rename["views"]["after"]["nodes"][0]]
+    g_del["views"]["after"]["edges"] = []
+    st_del, r_del = api("PUT", "/api/graph", {
+        "base_revision": 2, "base_document_hash": r_rn["document_hash"], "expected_context": exp,
+        "client_request_id": "human-del-n2", "author_role": "human", "edit_summary": "drop Store", "graph": g_del,
+    })
+    assert st_del == 200 and r_del["revision"] == 3 and r_del["bdd_acceptance"] is False and r_del["reconciliation"]["bdd_acceptance"] is False
+    assert r_del["reconciliation"]["status"] == "human_proposed" and r_del["reconciliation"]["proposed_revision"] == 3
+    _, fb_after_del = api("GET", "/api/feedback")
+    assert fb_after_del["revision"] == r_f2["revision"] + 1 and all(t["orphaned"] is True for t in fb_after_del["threads"]), fb_after_del
+    em_del = []
+    while not sse_q.empty():
+        em_del.append(sse_q.get_nowait().decode("utf-8"))
+    assert any("event: graph_updated" in m for m in em_del) and any("event: feedback_updated" in m for m in em_del), em_del
+
+    # Protected BDD files & loop-receipt byte-identical; evidence immediately invalidated to stale (never verified!)
+    for p, b0 in protected_0.items():
+        assert p.read_bytes() == b0, f"protected file mutated: {p}"
+    assert receipt_path.read_bytes() == receipt_bytes_0
     ev_after = read_evidence_bundle(repo)
     assert ev_after["gate_evidence"]["freshness"] == "stale" and ev_after["collections"][0]["freshness"] == "stale", ev_after
 
-    # Undo as NEW canonical revision (rev 3) restores n2 and un-orphans thread!
-    st3, r3 = api("PUT", "/api/graph", {
-        "base_revision": 2, "base_document_hash": r2["document_hash"], "expected_context": exp,
-        "client_request_id": "human-undo-n2", "author_role": "human", "edit_summary": "undo", "graph": g1,
+    # Undo as NEW canonical revision (rev 4) restores n2 + e1 and un-orphans BOTH threads!
+    st_un, r_un = api("PUT", "/api/graph", {
+        "base_revision": 3, "base_document_hash": r_del["document_hash"], "expected_context": exp,
+        "client_request_id": "human-undo-n2", "author_role": "human", "edit_summary": "undo", "graph": g_rename,
     })
-    assert st3 == 200 and r3["revision"] == 3 and r3["reconciliation"]["status"] == "human_proposed", (st3, r3)
+    assert st_un == 200 and r_un["revision"] == 4 and r_un["reconciliation"]["status"] == "human_proposed"
     _, fb_after_undo = api("GET", "/api/feedback")
-    assert fb_after_undo["threads"][0]["orphaned"] is False and fb_after_undo["revision"] == fb_after_del["revision"] + 1
+    assert all(t["orphaned"] is False for t in fb_after_undo["threads"]) and fb_after_undo["revision"] == fb_after_del["revision"] + 1
 
-    # Negative checks: stale 409, duplicate node/edge IDs, dangling edge, bad delivery, bad author_role, oversize summary, bad reconcile, human reconcile 403
-    h3 = r3["document_hash"]
+    # Persisted graph.json has reconciliation.bdd_acceptance is False
+    disk_g = json.loads((repo / "docs/cascade/canvas/05b-s1/graph.json").read_text(encoding="utf-8"))
+    assert disk_g["reconciliation"]["bdd_acceptance"] is False and disk_g["reconciliation"]["status"] == "human_proposed"
+
+    # Negative checks: stale 409, dup node/edge, dangling edge, bad delivery, bad author_role, oversize/non-str summary, non-bool reconcile (str & int 1), human reconcile 403
+    h4 = r_un["document_hash"]
     assert api("PUT", "/api/graph", {"base_revision": 1, "base_document_hash": r1["document_hash"], "expected_context": exp, "client_request_id": "stale", "author_role": "human", "graph": g1})[0] == 409
     bad_dup_node = json.loads(json.dumps(g1)); bad_dup_node["views"]["after"]["nodes"].append(bad_dup_node["views"]["after"]["nodes"][0])
-    assert api("PUT", "/api/graph", {"base_revision": 3, "base_document_hash": h3, "expected_context": exp, "client_request_id": "dn", "author_role": "human", "graph": bad_dup_node})[0] == 400
+    assert api("PUT", "/api/graph", {"base_revision": 4, "base_document_hash": h4, "expected_context": exp, "client_request_id": "dn", "author_role": "human", "graph": bad_dup_node})[0] == 400
     bad_dup_edge = json.loads(json.dumps(g1)); bad_dup_edge["views"]["after"]["edges"].append(bad_dup_edge["views"]["after"]["edges"][0])
-    assert api("PUT", "/api/graph", {"base_revision": 3, "base_document_hash": h3, "expected_context": exp, "client_request_id": "de", "author_role": "human", "graph": bad_dup_edge})[0] == 400
+    assert api("PUT", "/api/graph", {"base_revision": 4, "base_document_hash": h4, "expected_context": exp, "client_request_id": "de", "author_role": "human", "graph": bad_dup_edge})[0] == 400
     bad_dangle = json.loads(json.dumps(g1)); bad_dangle["views"]["after"]["edges"][0]["to"] = "missing"
-    assert api("PUT", "/api/graph", {"base_revision": 3, "base_document_hash": h3, "expected_context": exp, "client_request_id": "dg", "author_role": "human", "graph": bad_dangle})[0] == 400
+    assert api("PUT", "/api/graph", {"base_revision": 4, "base_document_hash": h4, "expected_context": exp, "client_request_id": "dg", "author_role": "human", "graph": bad_dangle})[0] == 400
     bad_deliv = json.loads(json.dumps(g1)); bad_deliv["views"]["after"]["edges"][0]["delivery"] = "magic"
-    assert api("PUT", "/api/graph", {"base_revision": 3, "base_document_hash": h3, "expected_context": exp, "client_request_id": "dv", "author_role": "human", "graph": bad_deliv})[0] == 400
-    assert api("PUT", "/api/graph", {"base_revision": 3, "base_document_hash": h3, "expected_context": exp, "client_request_id": "ar", "author_role": "system", "graph": g1})[0] == 400
-    assert api("PUT", "/api/graph", {"base_revision": 3, "base_document_hash": h3, "expected_context": exp, "client_request_id": "es", "author_role": "human", "edit_summary": "x" * 501, "graph": g1})[0] == 400
-    assert api("PUT", "/api/graph", {"base_revision": 3, "base_document_hash": h3, "expected_context": exp, "client_request_id": "es2", "author_role": "human", "edit_summary": 123, "graph": g1})[0] == 400
-    assert api("PUT", "/api/graph", {"base_revision": 3, "base_document_hash": h3, "expected_context": exp, "client_request_id": "rcb", "author_role": "agent", "reconcile": "yes", "graph": g1})[0] == 400
-    assert api("PUT", "/api/graph", {"base_revision": 3, "base_document_hash": h3, "expected_context": exp, "client_request_id": "hrc", "author_role": "human", "reconcile": True, "graph": g1})[0] == 403
-    assert CanvasStore(repo).read_graph("05b", "s1")["context"]["revision"] == 3, "rejected writes must not mutate disk"
+    assert api("PUT", "/api/graph", {"base_revision": 4, "base_document_hash": h4, "expected_context": exp, "client_request_id": "dv", "author_role": "human", "graph": bad_deliv})[0] == 400
+    assert api("PUT", "/api/graph", {"base_revision": 4, "base_document_hash": h4, "expected_context": exp, "client_request_id": "ar", "author_role": "system", "graph": g1})[0] == 400
+    assert api("PUT", "/api/graph", {"base_revision": 4, "base_document_hash": h4, "expected_context": exp, "client_request_id": "es", "author_role": "human", "edit_summary": "x" * 501, "graph": g1})[0] == 400
+    assert api("PUT", "/api/graph", {"base_revision": 4, "base_document_hash": h4, "expected_context": exp, "client_request_id": "es2", "author_role": "human", "edit_summary": 123, "graph": g1})[0] == 400
+    assert api("PUT", "/api/graph", {"base_revision": 4, "base_document_hash": h4, "expected_context": exp, "client_request_id": "rcb", "author_role": "agent", "reconcile": "yes", "graph": g1})[0] == 400
+    assert api("PUT", "/api/graph", {"base_revision": 4, "base_document_hash": h4, "expected_context": exp, "client_request_id": "rci", "author_role": "agent", "reconcile": 1, "graph": g1})[0] == 400
+    assert api("PUT", "/api/graph", {"base_revision": 4, "base_document_hash": h4, "expected_context": exp, "client_request_id": "hrc", "author_role": "human", "reconcile": True, "graph": g1})[0] == 403
+    assert CanvasStore(repo).read_graph("05b", "s1")["context"]["revision"] == 4
 finally:
     srv.stopping.set()
     if srv.httpd:
         srv.httpd.shutdown()
     srv.shutdown()
 PY
-t AC1 "$ok" "human PUT /api/graph edits, orphan preserve/undo-restore, strict validation, 409 conflict, spec Mermaid & evidence freshness integrity"
+t AC1 "$ok" "human PUT /api/graph edits, node+edge orphan preserve/undo-restore, strict validation, idempotency, 409, protected files & stale evidence"
 
-# ---------- AC2: Reconciliation lifecycle (unresolved_disagreement -> reconciled), CLI publish --reconcile, /editor.js CSP ----------
+# ---------- AC2: Full reconciliation state machine, CLI publish with & without --reconcile, GET /api/graph & /api/context, /editor.js CSP ----------
 ok=1
 R2="$TMP/r2"; mkrepo "$R2"
 python3 - "$R2" <<'PY' || ok=0
@@ -216,13 +262,17 @@ def api(method, path, body=None):
     return r.status, json.loads(b) if b else {}
 
 try:
-    # 1. Static /editor.js served with CSP
+    # 1. Static /editor.js served with CSP, JS content-type, nosniff
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     c.request("GET", "/editor.js")
-    r_js = c.getresponse(); js_bytes = r_js.read(); js_csp = r_js.getheader("Content-Security-Policy") or ""; c.close()
-    assert r_js.status == 200 and len(js_bytes) > 50 and "default-src 'self'" in js_csp, (r_js.status, js_csp)
+    r_js = c.getresponse(); js_bytes = r_js.read()
+    js_csp = r_js.getheader("Content-Security-Policy") or ""
+    js_ct = r_js.getheader("Content-Type") or ""
+    js_ns = r_js.getheader("X-Content-Type-Options") or ""
+    c.close()
+    assert r_js.status == 200 and len(js_bytes) > 50 and "default-src 'self'" in js_csp and "application/javascript" in js_ct and js_ns == "nosniff", (r_js.status, js_csp, js_ct, js_ns)
 
-    # 2. Human proposes rev 1
+    # 2. Empty context & CURRENT_HOP: NONE context both report reconciliation=None safely (C7)
     ctx0 = read_context(repo)
     assert ctx0["reconciliation"] is None
     exp = {k: ctx0[k] for k in ("repo_id", "branch", "hop", "stage", "slice")}
@@ -234,52 +284,72 @@ try:
     }
     st1, r1 = api("PUT", "/api/graph", {
         "base_revision": 0, "base_document_hash": "", "expected_context": exp,
-        "client_request_id": "hp1", "author_role": "human", "edit_summary": "new flow", "graph": g1,
+        "client_request_id": "hp1", "author_role": "human", "edit_summary": "human intent", "graph": g1,
     })
-    assert st1 == 200 and r1["reconciliation"]["status"] == "human_proposed"
+    assert st1 == 200 and r1["reconciliation"]["status"] == "human_proposed" and r1["reconciliation"]["bdd_acceptance"] is False
 
-    # 3. Agent blind overwrite (reconcile=False) -> unresolved_disagreement (surfaced in GET /api/context!)
-    st2, r2 = api("PUT", "/api/graph", {
-        "base_revision": 1, "base_document_hash": r1["document_hash"], "expected_context": exp,
-        "client_request_id": "ag-blind", "graph": {**g1, "title": "Agent Blind"},
-    })
-    assert st2 == 200 and r2["reconciliation"]["status"] == "unresolved_disagreement" and r2["reconciliation"]["proposed_revision"] == 1 and r2["bdd_acceptance"] is False, r2
-    _, ctx_dis = api("GET", "/api/context")
-    assert ctx_dis["reconciliation"]["status"] == "unresolved_disagreement", ctx_dis
-
-    # 4. Agent explicit CLI `canvas publish --reconcile --edit-summary` over running server -> reconciled!
+    # 3. CLI `canvas publish` WITHOUT `--reconcile` over `human_proposed` -> unresolved_disagreement (proves default reconcile=False!)
     ctx_file = repo / ".cascade/ctx.json"
-    g_file = repo / ".cascade/g_rec.json"
-    ctx_file.write_text(json.dumps(ctx_dis), encoding="utf-8")
-    g_file.write_text(json.dumps({**g1, "title": "Reconciled v3"}), encoding="utf-8")
-    p_run = subprocess.run(
-        [sys.executable, "-m", "canvas", "publish", "--repo", str(repo), "--file", str(g_file),
-         "--context", str(ctx_file), "--reconcile", "--edit-summary", "reconciled against spec"],
+    g_file = repo / ".cascade/g.json"
+    ctx_file.write_text(json.dumps(api("GET", "/api/context")[1]), encoding="utf-8")
+    g_file.write_text(json.dumps({**g1, "title": "Agent Blind"}), encoding="utf-8")
+    p_blind = subprocess.run(
+        [sys.executable, "-m", "canvas", "publish", "--repo", str(repo), "--file", str(g_file), "--context", str(ctx_file)],
         capture_output=True, text=True, timeout=15,
     )
-    assert p_run.returncode == 0, (p_run.returncode, p_run.stdout, p_run.stderr)
-    j_rec = json.loads(p_run.stdout)
-    assert j_rec["revision"] == 3 and j_rec["bdd_acceptance"] is False, j_rec
-    assert j_rec["reconciliation"]["status"] == "reconciled" and j_rec["reconciliation"]["reconciled_by"] == "agent"
-    assert j_rec["reconciliation"]["reconciled_revision"] == 3 and j_rec["reconciliation"]["reconciled_at"]
-    assert j_rec["reconciliation"]["summary"] == "reconciled against spec"
+    assert p_blind.returncode == 0, (p_blind.returncode, p_blind.stdout, p_blind.stderr)
+    j_dis = json.loads(p_blind.stdout)
+    assert j_dis["reconciliation"]["status"] == "unresolved_disagreement" and j_dis["reconciliation"]["bdd_acceptance"] is False
+    assert j_dis["reconciliation"]["proposed_revision"] == 1 and j_dis["reconciliation"]["summary"] == "human intent"
+    _, g_get = api("GET", "/api/graph")
+    _, ctx_dis = api("GET", "/api/context")
+    assert g_get["reconciliation"]["status"] == "unresolved_disagreement" and g_get["reconciliation"]["bdd_acceptance"] is False
+    assert ctx_dis["reconciliation"]["status"] == "unresolved_disagreement" and ctx_dis["reconciliation"]["bdd_acceptance"] is False
+
+    # 4. Another blind agent publish over `unresolved_disagreement` STAYS `unresolved_disagreement`
+    st_d2, r_d2 = api("PUT", "/api/graph", {
+        "base_revision": 2, "base_document_hash": j_dis["document_hash"], "expected_context": exp,
+        "client_request_id": "ag-blind2", "graph": {**g1, "title": "Agent Blind 2"},
+    })
+    assert st_d2 == 200 and r_d2["reconciliation"]["status"] == "unresolved_disagreement" and r_d2["reconciliation"]["bdd_acceptance"] is False
+
+    # 5. CLI `canvas publish --reconcile` WITHOUT `--edit-summary` preserves prior summary & transitions to `reconciled`!
+    ctx_file.write_text(json.dumps(api("GET", "/api/context")[1]), encoding="utf-8")
+    g_file.write_text(json.dumps({**g1, "title": "Reconciled v4"}), encoding="utf-8")
+    p_rec = subprocess.run(
+        [sys.executable, "-m", "canvas", "publish", "--repo", str(repo), "--file", str(g_file), "--context", str(ctx_file), "--reconcile"],
+        capture_output=True, text=True, timeout=15,
+    )
+    assert p_rec.returncode == 0, (p_rec.returncode, p_rec.stdout, p_rec.stderr)
+    j_rec = json.loads(p_rec.stdout)
+    assert j_rec["revision"] == 4 and j_rec["bdd_acceptance"] is False
+    assert j_rec["reconciliation"]["status"] == "reconciled" and j_rec["reconciliation"]["bdd_acceptance"] is False
+    assert j_rec["reconciliation"]["reconciled_by"] == "agent" and j_rec["reconciliation"]["reconciled_revision"] == 4
+    assert j_rec["reconciliation"]["reconciled_at"] and j_rec["reconciliation"]["summary"] == "human intent"
+
+    # 6. Next normal agent publish after `reconciled` returns to `agent_published`
+    st_ap, r_ap = api("PUT", "/api/graph", {
+        "base_revision": 4, "base_document_hash": j_rec["document_hash"], "expected_context": exp,
+        "client_request_id": "ag-normal", "graph": {**g1, "title": "Normal v5"},
+    })
+    assert st_ap == 200 and r_ap["reconciliation"]["status"] == "agent_published" and r_ap["reconciliation"]["bdd_acceptance"] is False
 finally:
     srv.stopping.set()
     if srv.httpd:
         srv.httpd.shutdown()
     srv.shutdown()
 
-# 5. Stopped-server CLI `canvas publish --reconcile` path (offline direct CanvasStore write)
+# 7. Stopped-server CLI `canvas publish --reconcile --edit-summary` path & safe handling of externally stripped reconciliation key
 store = CanvasStore(repo)
-ctx3 = read_context(repo)
-exp3 = {k: ctx3[k] for k in ("repo_id", "branch", "hop", "stage", "slice")}
-r4 = store.write_graph("05b", "s1", {**g1, "title": "Human v4"}, base_revision=ctx3["graph_revision"],
-                       base_document_hash=ctx3["graph_hash"], expected_context=exp3,
-                       client_request_id="hp4", author_role="human", edit_summary="tweak offline")
-assert r4["reconciliation"]["status"] == "human_proposed"
-ctx4 = read_context(repo)
-ctx_file.write_text(json.dumps(ctx4), encoding="utf-8")
-g_file.write_text(json.dumps({**g1, "title": "Reconciled v5"}), encoding="utf-8")
+ctx5 = read_context(repo)
+exp5 = {k: ctx5[k] for k in ("repo_id", "branch", "hop", "stage", "slice")}
+r6 = store.write_graph("05b", "s1", {**g1, "title": "Human v6"}, base_revision=ctx5["graph_revision"],
+                       base_document_hash=ctx5["graph_hash"], expected_context=exp5,
+                       client_request_id="hp6", author_role="human", edit_summary="tweak offline")
+assert r6["reconciliation"]["status"] == "human_proposed"
+ctx6 = read_context(repo)
+ctx_file.write_text(json.dumps(ctx6), encoding="utf-8")
+g_file.write_text(json.dumps({**g1, "title": "Reconciled v7"}), encoding="utf-8")
 p_off = subprocess.run(
     [sys.executable, "-m", "canvas", "publish", "--repo", str(repo), "--file", str(g_file),
      "--context", str(ctx_file), "--reconcile", "--edit-summary", "offline reconcile"],
@@ -287,10 +357,18 @@ p_off = subprocess.run(
 )
 assert p_off.returncode == 0, (p_off.returncode, p_off.stdout, p_off.stderr)
 j_off = json.loads(p_off.stdout)
-assert j_off["revision"] == 5 and j_off["reconciliation"]["status"] == "reconciled" and j_off["reconciliation"]["reconciled_revision"] == 5
+assert j_off["revision"] == 7 and j_off["reconciliation"]["status"] == "reconciled" and j_off["reconciliation"]["bdd_acceptance"] is False
+assert j_off["reconciliation"]["summary"] == "offline reconcile"
 assert (repo / "docs/cascade/05b-s1.md").read_bytes() == spec_bytes_0
+
+# Verify read_context with empty stage/slice (CURRENT_HOP: NONE) returns reconciliation=None without error
+hs_path = repo / "docs/cascade/hop-state.md"
+hs_orig = hs_path.read_text(encoding="utf-8")
+hs_path.write_text("CURRENT_HOP: NONE\nCURRENT_STAGE: \nCURRENT_SLICE: \n", encoding="utf-8")
+assert read_context(repo)["reconciliation"] is None
+hs_path.write_text(hs_orig, encoding="utf-8")
 PY
-t AC2 "$ok" "reconciliation lifecycle (unresolved_disagreement -> reconciled), running & stopped CLI publish --reconcile, /editor.js CSP"
+t AC2 "$ok" "reconciliation state machine, CLI publish with/without --reconcile (running & stopped), GET /api/graph & /api/context, /editor.js headers"
 
 # ---------- AC3: Interactive browser editor UI + t112/t113/t114 UI regressions ----------
 ok=1
@@ -302,9 +380,9 @@ ui_113="$(node "$ROOT/tests/fixtures/t113/check_ui_hardening.mjs" "$ROOT/canvas/
   || { ok=0; echo "  t113 check_ui_hardening.mjs failed: $ui_113"; }
 ui_114="$(node "$ROOT/tests/fixtures/t114/check_evidence_ui.mjs" "$ROOT/canvas/public" 2>&1)" \
   || { ok=0; echo "  t114 check_evidence_ui.mjs failed: $ui_114"; }
-t AC3 "$ok" "browser editor UI (add/rename/pointer+keyboard move/edge/delete/undo+redo revisions/409/offline/R5+R10) + t112-t114 UI regressions"
+t AC3 "$ok" "browser editor UI (strict schema/before+after/drag+arrows/undo+redo/409/offline/404+500/R5+R10) + t112-t114 UI regressions"
 
-# ---------- AC4: Carryover hardening (t114 R5, t114 R9, t113 R7) & USAGE.md §B30 docs ----------
+# ---------- AC4: Carryover hardening (t114 R5 full matrix, t114 R9, t113 R7) & USAGE.md §B30 docs ----------
 ok=1
 R4="$TMP/r4"; mkrepo "$R4"
 python3 - "$R4" "$ROOT" <<'PY' || ok=0
@@ -318,26 +396,47 @@ from canvas.server import CanvasServer
 
 repo, root = Path(sys.argv[1]), Path(sys.argv[2])
 
-# 1. t114 R5: _dispatch_once passes hello into _current_blocker so host_alive=False blocks tick RPCs!
+# 1. t114 R5: exhaustive _dispatch_once guard matrix (auto_dispatch=False, empty queue, disconnected hello=None, host_alive=False, host_alive=True)
 srv = CanvasServer(repo, port=0, auto_dispatch=True)
-srv.queue.submit(slice_name="s1", thread_id="th1", anchor_id="n1", body="q", client_request_id="r1", context=bridge_context(repo), now=time.time())
-ticks = {"n": 0}
-alive_flag = {"v": False}
+counts = {"hello": 0, "tick": 0}
+hello_mode = {"val": {"owner_pid": 1, "session_id": "s1", "host": "codex", "host_alive": True}}
 orig_req = owner_mod.request
 def fake_req(_r, payload, timeout=30.0):
-    if payload.get("op") == "hello":
-        return {"owner_pid": 1, "session_id": "s1", "host": "codex", "host_alive": alive_flag["v"]}
-    if payload.get("op") == "tick":
-        ticks["n"] += 1
+    op = payload.get("op")
+    if op == "hello":
+        counts["hello"] += 1
+        return hello_mode["val"]
+    if op == "tick":
+        counts["tick"] += 1
         return {"dispatched": True}
     return {}
 owner_mod.request = fake_req
 try:
+    # (a) empty queue -> 0 ticks
     srv._dispatch_once()
-    assert ticks["n"] == 0, f"dead host must block _dispatch_once: {ticks}"
-    alive_flag["v"] = True
+    assert counts["tick"] == 0, counts
+    srv.queue.submit(slice_name="s1", thread_id="th1", anchor_id="n1", body="q", client_request_id="r1", context=bridge_context(repo), now=time.time())
+    # (b) auto_dispatch=False -> 0 hello, 0 ticks
+    counts["hello"] = counts["tick"] = 0
+    srv.auto_dispatch = False
     srv._dispatch_once()
-    assert ticks["n"] == 1, f"alive host should dispatch once: {ticks}"
+    assert counts["hello"] == 0 and counts["tick"] == 0, counts
+    srv.auto_dispatch = True
+    # (c) disconnected (hello=None) -> 1 hello, 0 ticks
+    counts["hello"] = counts["tick"] = 0
+    hello_mode["val"] = None
+    srv._dispatch_once()
+    assert counts["hello"] == 1 and counts["tick"] == 0, counts
+    # (d) host_alive=False -> 1 hello, 0 ticks
+    counts["hello"] = counts["tick"] = 0
+    hello_mode["val"] = {"owner_pid": 1, "session_id": "s1", "host": "codex", "host_alive": False}
+    srv._dispatch_once()
+    assert counts["hello"] == 1 and counts["tick"] == 0, counts
+    # (e) host_alive=True -> 1 hello, 1 tick!
+    counts["hello"] = counts["tick"] = 0
+    hello_mode["val"] = {"owner_pid": 1, "session_id": "s1", "host": "codex", "host_alive": True}
+    srv._dispatch_once()
+    assert counts["hello"] == 1 and counts["tick"] == 1, counts
 finally:
     owner_mod.request = orig_req
 
@@ -347,7 +446,6 @@ assert _stat_sig(f_watch) is None
 f_watch.write_text("abcd", encoding="utf-8")
 sig1 = _stat_sig(f_watch)
 assert sig1 is not None and len(sig1) == 4, sig1
-# Replace with same-size new file (new inode!)
 f_tmp = repo / ".cascade/watch_test.new"
 f_tmp.write_text("wxyz", encoding="utf-8")
 os.replace(f_tmp, f_watch)
@@ -360,8 +458,8 @@ try:
 finally:
     os.stat = orig_stat
 
-# 3. t113 R7: strict int line bounds & .env* blocking across all segments
-assert _parse_line_bound(None, 1) == 1 and _parse_line_bound(5, 1) == 5
+# 3. t113 R7: strict int line bounds (including 0 -> 1 clamping) & .env* blocking across all segments & uppercase
+assert _parse_line_bound(None, 1) == 1 and _parse_line_bound(5, 1) == 5 and _parse_line_bound(0, 1) == 1
 for bad in (True, False, 3.9, "5", float("inf")):
     try:
         _parse_line_bound(bad, 1)
@@ -370,9 +468,10 @@ for bad in (True, False, 3.9, "5", float("inf")):
         pass
 (repo / ".envrc").write_text("SECRET=1\n", encoding="utf-8")
 (repo / ".env_prod").write_text("SECRET=2\n", encoding="utf-8")
+(repo / ".ENV").write_text("SECRET=4\n", encoding="utf-8")
 (repo / ".env").mkdir()
 (repo / ".env/token.txt").write_text("SECRET=3\n", encoding="utf-8")
-for bad_p in (".envrc", ".env_prod", ".env/token.txt"):
+for bad_p in (".envrc", ".env_prod", ".ENV", ".env/token.txt"):
     try:
         read_source_ref(repo, {"path": bad_p, "start_line": 1, "end_line": 1})
         raise AssertionError(f"expected SourceRefError for {bad_p}")
@@ -385,7 +484,7 @@ assert ok_ref["path"] == "src/app.py" and "def app" in ok_ref["excerpt"]
 usage = (root / "USAGE.md").read_text(encoding="utf-8")
 assert "publish --reconcile" in usage and "human_proposed" in usage, "USAGE.md §B30 missing C3 editor/reconcile docs"
 PY
-t AC4 "$ok" "carryover hardening (t114 R5 dead-host _dispatch_once, t114 R9 TOCTOU _stat_sig, t113 R7 strict bounds & .env*) + USAGE.md §B30"
+t AC4 "$ok" "carryover hardening (t114 R5 full _dispatch_once matrix, t114 R9 TOCTOU _stat_sig, t113 R7 strict bounds & .env*) + USAGE.md §B30"
 
 if [[ "$fail" -eq 0 ]]; then
   echo "T115 AC all PASS"

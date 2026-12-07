@@ -18,6 +18,7 @@
   const undoStack = [];
   const redoStack = [];
   let lastSelKey = null;
+  let lastCtxKey = null;
   let drag = null;
 
   function el(id) {
@@ -78,6 +79,14 @@
   }
 
   function render(state) {
+    if (state.context) {
+      const ctxKey = `${state.context.repo_id}:${state.context.branch}:${state.context.hop}:${state.context.stage}:${state.context.slice}`;
+      if (lastCtxKey !== null && ctxKey !== lastCtxKey) {
+        undoStack.length = 0;
+        redoStack.length = 0;
+      }
+      lastCtxKey = ctxKey;
+    }
     renderBanner(state.graph);
     syncButtons();
     if (!state.graph) return;

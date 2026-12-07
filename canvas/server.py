@@ -21,6 +21,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import capture as cap_mod
 from . import owner as owner_mod
 from .bridge import context as bridge_context
 from .bridge import halted, hop_state, signature_pending
@@ -54,6 +55,7 @@ STATIC_FILES = {
     "/review.js": ("review.js", "application/javascript; charset=utf-8"),
     "/evidence.js": ("evidence.js", "application/javascript; charset=utf-8"),
     "/editor.js": ("editor.js", "application/javascript; charset=utf-8"),
+    "/export.js": ("export.js", "application/javascript; charset=utf-8"),
 }
 DEFAULT_TICK_BUDGET_S = 600.0
 _UNSET = object()
@@ -251,6 +253,10 @@ class CanvasServer:
                     q.put_nowait(msg)
                 except std_queue.Full:
                     pass
+
+    def browser_client_count(self) -> int:
+        with self.sse_lock:
+            return len(self.sse_clients)
 
     def _check_evidence_watch(self) -> None:
         token = evidence_watch_token(self.repo)
@@ -602,6 +608,22 @@ class CanvasServer:
                         })
                     elif path == "/api/evidence":
                         self._send_json(200, read_evidence_bundle(server_ref.repo))
+                    elif path == "/api/export":
+                        qs = urllib.parse.parse_qs(parsed.query)
+                        fmt = (qs.get("format") or [""])[0]
+                        if fmt not in ("json", "md", "svg"):
+                            self._send_json(400, {"error": f"unsupported browser export format: {fmt!r}"})
+                            return
+                        view = (qs.get("view") or ["after"])[0]
+                        with server_ref.auth_lock:
+                            sess_secrets = list(server_ref.sessions)
+                        raw_out, ctype, _ = cap_mod.export_review(
+                            server_ref.repo, fmt=fmt, view=view, include_stderr=False, extra_secrets=sess_secrets,
+                        )
+                        self._send_bytes(200, raw_out, ctype)
+                    elif path.startswith("/api/captures/"):
+                        cid = path[len("/api/captures/"):]
+                        self._send_json(200, cap_mod.get_capture(server_ref.repo, cid))
                     elif path == "/api/events":
                         self._handle_sse()
                     else:
@@ -789,12 +811,45 @@ class CanvasServer:
                             server_ref.store.update_message_status(st, sl, mid, "cancelled")
                             server_ref.broadcast("feedback_updated", {"message_id": mid})
                         self._send_json(200 if "error" not in resp else 409, resp)
+                    elif path == "/api/captures":
+                        data = self._read_json(65536)
+                        opts = cap_mod.parse_capture_create(data)
+                        st, sl = self._slice()
+                        connected = server_ref.browser_client_count() > 0
+                        rec = cap_mod.create_capture(
+                            server_ref.repo, stage=st, slice_name=sl, browser_connected=connected, **opts,
+                        )
+                        if not connected:
+                            self._send_json(503, rec)
+                        else:
+                            server_ref.broadcast("capture_requested", {
+                                "capture_id": rec["capture_id"], "stage": st, "slice": sl,
+                                "view": rec["view"], "revision": rec["revision"],
+                                "document_hash": rec["document_hash"],
+                                "evidence_freshness": rec["evidence_freshness"],
+                                "max_edge": cap_mod.MAX_PNG_EDGE,
+                            })
+                            self._send_json(202, rec)
+                    elif path.startswith("/api/captures/") and path.endswith("/upload"):
+                        cid = path[len("/api/captures/"):-len("/upload")]
+                        data = self._read_json(cap_mod.MAX_CAPTURE_UPLOAD_BYTES)
+                        up = cap_mod.parse_capture_upload(data)
+                        rec = cap_mod.upload_capture(server_ref.repo, cid, **up)
+                        server_ref.broadcast("capture_updated", {"capture_id": cid, "status": rec["status"]})
+                        self._send_json(200, rec)
                     elif path in ("/api/agent/pause", "/api/agent/resume"):
                         op = "pause" if path.endswith("/pause") else "resume"
                         resp = owner_mod.request(server_ref.repo, {"op": op})
-                        if resp is not None:
-                            server_ref._poll_events_once()
-                        self._send_json(409, {"error": "no connected bridge owner"}) if resp is None else self._send_json(200, resp)
+                        if resp is None:
+                            self._send_json(409, {"error": "no connected bridge owner"})
+                        elif "error" in resp:
+                            self._send_json(409, resp)
+                        else:
+                            try:
+                                server_ref._poll_events_once()
+                            except (StoreError, OSError):
+                                pass
+                            self._send_json(200, resp)
                     else:
                         self._send_json(404, {"error": "not found"})
                 except StoreError as exc:

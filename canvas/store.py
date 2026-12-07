@@ -561,3 +561,56 @@ class CanvasStore:
             cur_doc["context"] = self._live_context(stage, slice_name, new_rev)
             self._atomic_write(fb_path, cur_doc)
             return True
+
+    def import_review_docs(
+        self, stage: str, slice_name: str, *, graph: dict, threads: list[dict], acknowledgments: list[dict],
+        expected_context: dict, base_graph_revision: int, base_graph_hash: str,
+        base_feedback_revision: int, base_feedback_hash: str,
+    ) -> dict:
+        self._check_expected_context(expected_context, stage, slice_name)
+        sdir = self.slice_dir(stage, slice_name)
+        g_path, fb_path = sdir / "graph.json", sdir / "feedback.json"
+        with self.lock():
+            cur_g, cur_g_hash = self._read_raw(g_path)
+            cur_fb, cur_fb_hash = self._read_raw(fb_path)
+            cur_g_rev = int(cur_g["context"]["revision"]) if cur_g else 0
+            cur_fb_rev = int(cur_fb["context"]["revision"]) if cur_fb else 0
+            if (base_graph_revision, base_graph_hash, base_feedback_revision, base_feedback_hash) != (
+                cur_g_rev, cur_g_hash, cur_fb_rev, cur_fb_hash
+            ):
+                raise ConflictError("stale graph or feedback base revision/hash")
+
+            new_g_rev = cur_g_rev + 1
+            rec = _build_reconciliation(
+                cur_g, graph, new_g_rev, author_role="human", edit_summary="imported review bundle", reconcile=False,
+            )
+            g_doc = {
+                **graph, "reconciliation": rec,
+                "mutation_ids": list((cur_g or {}).get("mutation_ids") or [])[-MAX_MUTATION_IDS:],
+                "context": self._live_context(stage, slice_name, new_g_rev),
+            }
+            anchors = {
+                vname: ({n["id"] for n in graph["views"][vname]["nodes"]},
+                        {e["id"] for e in graph["views"][vname]["edges"]})
+                for vname in VIEWS
+            }
+            synced_threads = []
+            for th in threads:
+                nodes_v, edges_v = anchors.get(th["view"], (set(), set()))
+                orph = th["anchor_id"] not in (nodes_v if th["anchor_kind"] == "node" else edges_v)
+                synced_threads.append({**th, "orphaned": orph})
+            new_fb_rev = cur_fb_rev + 1
+            fb_doc = {
+                "schema_version": 1,
+                "context": self._live_context(stage, slice_name, new_fb_rev),
+                "threads": synced_threads,
+                "acknowledgments": list(acknowledgments),
+                "mutation_ids": list((cur_fb or {}).get("mutation_ids") or [])[-MAX_MUTATION_IDS:],
+            }
+            new_g_hash = self._atomic_write(g_path, g_doc, max_bytes=MAX_GRAPH_BYTES)
+            new_fb_hash = self._atomic_write(fb_path, fb_doc, max_bytes=MAX_FEEDBACK_MUTATION_BYTES)
+            return {
+                "imported": True, "graph_revision": new_g_rev, "graph_document_hash": new_g_hash,
+                "feedback_revision": new_fb_rev, "feedback_document_hash": new_fb_hash,
+                "thread_count": len(synced_threads), "reconciliation": rec, "bdd_acceptance": False,
+            }

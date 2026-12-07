@@ -330,6 +330,11 @@ button.active {
   margin-bottom: 0.45rem;
 }
 
+#export-panel .composer-status {
+  display: block;
+  min-height: 1.1rem;
+}
+
 .editor-group {
   display: flex;
   flex-direction: column;

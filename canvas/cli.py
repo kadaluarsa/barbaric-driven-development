@@ -15,6 +15,7 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
+from . import capture as cap_mod
 from . import owner as owner_mod
 from . import server as server_mod
 from .adapters import HOSTS, make_adapter
@@ -39,7 +40,7 @@ class _JsonParser(argparse.ArgumentParser):
 
 def out(obj: dict) -> int:
     print(json.dumps(obj))
-    return 1 if "error" in obj else 0
+    return 1 if obj.get("error") is not None else 0
 
 
 def probe_file(repo: Path, host: str) -> Path:
@@ -200,7 +201,7 @@ def cmd_cancel(args, repo: Path) -> dict:
     return owner_call(repo, {"op": "cancel", "message": args.message})
 
 
-def _server_request(repo: Path, method: str, path: str, body: dict | None = None) -> dict | None:
+def _server_request_raw(repo: Path, method: str, path: str, body: dict | None = None) -> tuple[int, dict] | None:
     info = server_mod.read_server_info(repo)
     if not info:
         return None
@@ -217,8 +218,16 @@ def _server_request(repo: Path, method: str, path: str, body: dict | None = None
         raise CliError(f"canvas server request failed: {exc}") from None
     finally:
         conn.close()
-    if resp.status >= 400:
-        raise CliError(data.get("error") or f"HTTP {resp.status}", status=resp.status)
+    return resp.status, data
+
+
+def _server_request(repo: Path, method: str, path: str, body: dict | None = None) -> dict | None:
+    res = _server_request_raw(repo, method, path, body)
+    if res is None:
+        return None
+    status, data = res
+    if status >= 400:
+        raise CliError(data.get("error") or f"HTTP {status}", status=status)
     return data
 
 
@@ -378,7 +387,7 @@ _EVIDENCE_EXIT = {"pass": 0, "fail": 1, "incomplete": 2}
 
 
 def cmd_evidence(args, repo: Path) -> dict | tuple[dict, int]:
-    if args.collect:
+    if args.collect is not None:
         rec = collect_evidence(Path(args.repo), args.collect, slice_name=args.slice, timeout=args.timeout)
         payload = {
             **rec,
@@ -387,6 +396,68 @@ def cmd_evidence(args, repo: Path) -> dict | tuple[dict, int]:
         }
         return payload, _EVIDENCE_EXIT.get(rec["status"], 1)
     return read_evidence_bundle(repo, stage=args.stage, slice_name=args.slice)
+
+
+def cmd_capture(args, repo: Path) -> dict | tuple[dict, int]:
+    if args.inspect:
+        return cap_mod.record_visual_inspection(
+            repo, args.inspect, host_image_tool=args.host_image_tool, notes=args.notes or "",
+        )
+    payload: dict = {"view": args.view, "timeout_seconds": args.timeout}
+    if args.revision is not None:
+        payload["revision"] = args.revision
+    if args.hash is not None:
+        payload["document_hash"] = args.hash
+    resp = _server_request_raw(repo, "POST", "/api/captures", payload)
+    if resp is None:
+        return {"error": "no connected canvas server/browser for capture", "status": "unavailable"}, 1
+    status, rec = resp
+    if status >= 400:
+        return {"error": rec.get("error") or f"HTTP {status}", **rec, "status": rec.get("status", status)}, 1
+    if not args.wait:
+        return rec
+    cid = rec["capture_id"]
+    deadline = time.monotonic() + float(args.timeout) + 1.0
+    while rec.get("status") == "pending" and time.monotonic() < deadline:
+        time.sleep(0.05)
+        polled = _server_request_raw(repo, "GET", f"/api/captures/{cid}")
+        if polled is None:
+            break
+        rec = polled[1]
+    if rec.get("status") != "ready":
+        return {"error": rec.get("error") or f"capture {rec.get('status')}", **rec}, 1
+    if args.text_only:
+        rec = cap_mod.record_visual_inspection(repo, cid, host_image_tool="none")
+    return rec
+
+
+def cmd_export(args, repo: Path) -> dict:
+    out_path = Path(args.output) if args.output else None
+    raw, _, meta = cap_mod.export_review(
+        repo, fmt=args.format, stage=args.stage, slice_name=args.slice,
+        view=args.view, output=out_path, capture_id=args.capture_id,
+        include_stderr=args.include_stderr,
+    )
+    if out_path is None and args.format != "png":
+        return {**meta, "content": raw.decode("utf-8")}
+    return meta
+
+
+def cmd_import(args, repo: Path) -> dict:
+    if server_mod.read_server_info(repo) is not None:
+        raise CliError("active canvas server running; stop server with serve-stop before importing", status=409)
+    ctx = json.loads(Path(args.context).read_text(encoding="utf-8"))
+    raw = Path(args.file).read_bytes()
+    return cap_mod.import_review(
+        repo, raw,
+        expected_context=_expected_ctx(ctx),
+        base_graph_revision=int(ctx["graph_revision"]),
+        base_graph_hash=str(ctx["graph_hash"]),
+        base_feedback_revision=int(ctx["feedback_revision"]),
+        base_feedback_hash=str(ctx["feedback_hash"]),
+        stage=args.stage or ctx.get("stage"),
+        slice_name=args.slice or ctx.get("slice"),
+    )
 
 
 def cmd_simple(op: str):
@@ -480,6 +551,33 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--stage")
     p.add_argument("--slice")
     p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S)
+
+    p = add("capture", cmd_capture)
+    p.add_argument("--view", choices=("before", "after"), default="after")
+    p.add_argument("--revision", type=int)
+    p.add_argument("--hash")
+    p.add_argument("--timeout", type=float, default=cap_mod.CAPTURE_TIMEOUT_S)
+    p.add_argument("--wait", dest="wait", action="store_true", default=True)
+    p.add_argument("--no-wait", dest="wait", action="store_false")
+    p.add_argument("--text-only", action="store_true")
+    p.add_argument("--inspect")
+    p.add_argument("--host-image-tool")
+    p.add_argument("--notes", default="")
+
+    p = add("export", cmd_export)
+    p.add_argument("--format", choices=cap_mod.EXPORT_FORMATS, required=True)
+    p.add_argument("--stage")
+    p.add_argument("--slice")
+    p.add_argument("--view", choices=("before", "after"), default="after")
+    p.add_argument("--output")
+    p.add_argument("--capture-id")
+    p.add_argument("--include-stderr", action="store_true")
+
+    p = add("import", cmd_import)
+    p.add_argument("--file", required=True)
+    p.add_argument("--context", required=True)
+    p.add_argument("--stage")
+    p.add_argument("--slice")
     return ap
 
 

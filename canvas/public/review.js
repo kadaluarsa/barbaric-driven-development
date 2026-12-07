@@ -316,6 +316,9 @@
     es.addEventListener('graph_updated', () => safeReload());
     es.addEventListener('checkpoint_error', () => safeReload());
     es.addEventListener('evidence_updated', () => safeReload());
+    es.addEventListener('capture_requested', (ev) => {
+      if (window.CanvasExport) return window.CanvasExport.handleCaptureRequest(JSON.parse(ev.data));
+    });
     es.onerror = () => {
       el('offline-banner').hidden = false;
       es.close();
@@ -403,6 +406,9 @@
     el('composer-form').addEventListener('submit', handleSubmit);
     if (window.CanvasEditor) {
       window.CanvasEditor.init({ getState: () => state, reload: loadSnapshot, selectNode });
+    }
+    if (window.CanvasExport) {
+      window.CanvasExport.init({ getState: () => state, reload: loadSnapshot });
     }
 
     await loadSnapshot();

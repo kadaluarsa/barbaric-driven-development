@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import time
 import uuid
@@ -18,7 +19,7 @@ from pathlib import Path
 from . import owner as owner_mod
 from .bridge import git, hop_state
 from .context import SourceRefError, read_evidence, read_source_ref, worktree_fingerprint
-from .store import CanvasStore, CorruptDocumentError, repo_id
+from .store import CanvasStore, CorruptDocumentError, ForbiddenPathError, _reject_constant, repo_id
 
 COLLECTOR_VERSION = "1"
 ALLOWED_COLLECTORS = ("scorecard",)
@@ -83,20 +84,21 @@ def _live_provenance(repo: Path) -> dict:
 
 
 def evaluate_receipt_freshness(receipt: dict, live: dict) -> str:
-    if (
-        receipt.get("schema_version") != 1
-        or receipt.get("collector_version") != COLLECTOR_VERSION
-        or receipt.get("status") in ("timeout", "error")
-        or receipt.get("exit_code") is None
-        or not receipt.get("worktree_before")
-        or not receipt.get("worktree_after")
-        or live.get("source_tree_fingerprint") == "unknown"
-    ):
+    live_fp = live.get("source_tree_fingerprint")
+    if not all((
+        (type(receipt.get("schema_version")), receipt.get("schema_version")) == (int, 1),
+        receipt.get("collector_version") == COLLECTOR_VERSION,
+        receipt.get("status") in ("pass", "fail", "incomplete"),
+        type(receipt.get("exit_code")) is int,
+        receipt.get("worktree_before") not in ("", None, "unknown"),
+        receipt.get("worktree_after") not in ("", None, "unknown"),
+        live_fp not in ("", None, "unknown"),
+    )):
         return "unknown"
     if (
         receipt.get("changed_during_collection")
         or receipt.get("worktree_before") != receipt.get("worktree_after")
-        or receipt.get("worktree_after") != live.get("source_tree_fingerprint")
+        or receipt.get("worktree_after") != live_fp
         or any(receipt.get(k) != live.get(k) for k in ("repo_id", "branch", "hop", "stage", "slice", "head_sha"))
     ):
         return "stale"
@@ -107,6 +109,8 @@ def collect_evidence(
     repo: Path, collector: str, *, slice_name: str | None = None, timeout: float = DEFAULT_TIMEOUT_S,
 ) -> dict:
     root = Path(os.path.abspath(repo))
+    if not root.is_dir():
+        raise EvidenceError(f"repository directory does not exist: {root}")
     if collector not in ALLOWED_COLLECTORS:
         raise EvidenceError(f"unsupported collector {collector!r} (allowed: {', '.join(ALLOWED_COLLECTORS)})")
     sl = _validate_slice(slice_name)
@@ -120,13 +124,21 @@ def collect_evidence(
     if not script.is_file():
         status, raw_out, raw_err = "error", b"", f"missing collector script: {script}".encode("utf-8")
     else:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=str(root), shell=False, start_new_session=True,
+        )
         try:
-            proc = subprocess.run(cmd, capture_output=True, cwd=str(root), timeout=timeout, shell=False)
+            raw_out, raw_err = proc.communicate(timeout=timeout)
             exit_code = proc.returncode
-            raw_out, raw_err = proc.stdout, proc.stderr
             status = _parse_scorecard_status(exit_code, raw_out.decode("utf-8", errors="replace"))
-        except subprocess.TimeoutExpired as exc:
-            status, raw_out, raw_err = "timeout", exc.stdout, exc.stderr
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            raw_out, raw_err = proc.communicate()
+            status = "timeout"
 
     stdout_text, out_trunc = _bounded_text(raw_out)
     stderr_text, err_trunc = _bounded_text(raw_err)
@@ -205,18 +217,22 @@ def evidence_watch_token(repo: Path) -> tuple:
     )
 
 
+def _safe_ns(val) -> int:
+    return val if type(val) is int else 0
+
+
 def _read_collections(repo: Path, live: dict) -> list[dict]:
     items: list[dict] = []
     for p in evidence_dir(repo).glob("ev_*.json"):
         try:
-            rec = json.loads(p.read_text(encoding="utf-8"))
+            rec = json.loads(p.read_text(encoding="utf-8"), parse_constant=_reject_constant)
             items.append({**rec, "freshness": evaluate_receipt_freshness(rec, live)})
         except (OSError, ValueError, TypeError, AttributeError):
             items.append({
                 "id": p.stem, "kind": "scorecard", "status": "error", "exit_code": None,
                 "freshness": "unknown", "stdout": "", "stderr": "corrupt receipt JSON", "collected_at_ns": 0,
             })
-    items.sort(key=lambda r: (int(r.get("collected_at_ns") or 0), str(r.get("id") or "")), reverse=True)
+    items.sort(key=lambda r: (_safe_ns(r.get("collected_at_ns")), str(r.get("id") or "")), reverse=True)
     return items
 
 
@@ -226,20 +242,25 @@ def _read_source_snapshot(repo: Path, st: str, sl: str, fp: str) -> dict:
     if all((st, sl)):
         try:
             g_doc = CanvasStore(repo).read_graph(st, sl)
-        except CorruptDocumentError:
+        except (CorruptDocumentError, ForbiddenPathError):
             g_doc = None
         if g_doc is not None:
             graph_fp = str(g_doc.get("source_tree_fingerprint") or "")
-            for vname in ("before", "after"):
-                for node in g_doc.get("views", {}).get(vname, {}).get("nodes") or []:
-                    for ref in node.get("source_refs") or []:
-                        try:
-                            refs.append(read_source_ref(repo, ref))
-                        except SourceRefError:
-                            pass
+            views = g_doc.get("views")
+            if isinstance(views, dict):
+                for vname in ("before", "after"):
+                    vdata = views.get(vname)
+                    nodes = vdata.get("nodes") if isinstance(vdata, dict) else None
+                    for node in (nodes if isinstance(nodes, list) else []):
+                        srefs = node.get("source_refs") if isinstance(node, dict) else None
+                        for ref in (srefs if isinstance(srefs, list) else []):
+                            try:
+                                refs.append(read_source_ref(repo, ref))
+                            except SourceRefError:
+                                pass
     return {
         "graph_fingerprint": graph_fp,
-        "matches_current_tree": bool(graph_fp) and graph_fp == fp,
+        "matches_current_tree": bool(graph_fp) and fp != "unknown" and graph_fp == fp,
         "refs": refs,
     }
 

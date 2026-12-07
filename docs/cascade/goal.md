@@ -14,10 +14,10 @@ a cap (10, or a `GOAL_CARRY_MAX` the human signs in the envelope) — see USAGE.
 
 ```
 GOAL_STAGE: 05b
-GOAL_SLICE: t115-canvas-editor
+GOAL_SLICE: t116-canvas-capture
 ```
 
-VALIDATOR: bash tests/ac/t115_canvas_editor.sh
+VALIDATOR: bash tests/ac/t116_canvas_capture.sh
 VALIDATOR: bash tests/mutants.sh
 VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400
 VALIDATOR: bash tests/lint.sh # standing

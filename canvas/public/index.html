@@ -114,6 +114,15 @@
           </div>
         </div>
       </section>
+      <section id="export-panel" class="panel">
+        <h2>Export &amp; Capture</h2>
+        <div class="editor-actions">
+          <button id="btn-export-json" type="button">Export JSON</button>
+          <button id="btn-export-md" type="button">Export Markdown</button>
+          <button id="btn-export-svg" type="button">Export SVG</button>
+        </div>
+        <div id="export-status" class="composer-status" role="status" aria-live="polite"></div>
+      </section>
       <section class="panel review-guidance">
         <h2>Review Flow</h2>
         <div id="review-action" class="panel-body">Review feedback only — sign hop transitions and approvals in your terminal BDD flow.</div>
@@ -143,6 +152,7 @@
 
   <script src="/evidence.js" defer></script>
   <script src="/editor.js" defer></script>
+  <script src="/export.js" defer></script>
   <script src="/review.js" defer></script>
 </body>
 </html>

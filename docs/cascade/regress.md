@@ -113,3 +113,6 @@ REGRESS: bash tests/ac/t113_canvas_hardening.sh
 
 ### t114-canvas-evidence
 REGRESS: bash tests/ac/t114_canvas_evidence.sh
+
+### t115-canvas-editor
+REGRESS: bash tests/ac/t115_canvas_editor.sh

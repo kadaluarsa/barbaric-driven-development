@@ -197,6 +197,7 @@ class CanvasServer:
         self._checkpoint_lock = threading.Lock()
         self._submit_lock = threading.Lock()
         self._watch_lock = threading.Lock()
+        self._poll_lock = threading.Lock()
         self._evidence_token = evidence_watch_token(self.repo)
 
     def acquire_lock(self) -> None:
@@ -369,6 +370,10 @@ class CanvasServer:
         return resp if resp and "error" not in resp else None
 
     def _poll_events_once(self) -> None:
+        with self._poll_lock:
+            self._poll_events_locked()
+
+    def _poll_events_locked(self) -> None:
         self._check_evidence_watch()
         ev_resp = self._fetch_events(self._last_seq)
         if ev_resp is None:
@@ -787,6 +792,8 @@ class CanvasServer:
                     elif path in ("/api/agent/pause", "/api/agent/resume"):
                         op = "pause" if path.endswith("/pause") else "resume"
                         resp = owner_mod.request(server_ref.repo, {"op": op})
+                        if resp is not None:
+                            server_ref._poll_events_once()
                         self._send_json(409, {"error": "no connected bridge owner"}) if resp is None else self._send_json(200, resp)
                     else:
                         self._send_json(404, {"error": "not found"})

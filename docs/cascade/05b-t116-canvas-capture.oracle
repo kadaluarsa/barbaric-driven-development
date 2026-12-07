@@ -1,5 +1,5 @@
 # t116-canvas-capture frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
-160976148b9e42c7dc1dfe316d594578fe6205e70d6b37b89ba71d77037bf292  tests/ac/t116_canvas_capture.sh
+bbe7dc66f5611c187c5c1bdd4188294a00c404490faa310ce7e381d3f3a1444f  tests/ac/t116_canvas_capture.sh
 40f72bf333be76f14ebc0d6cfb1a88d618ec82ab6bff0434c0c5dbaed19b7d1c  tests/fixtures/t116/check_capture_export_ui.mjs
 run: bash tests/ac/t116_canvas_capture.sh
 run: bash tests/mutants.sh

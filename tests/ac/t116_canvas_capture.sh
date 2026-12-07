@@ -337,6 +337,7 @@ try:
         assert vi_none["visual_inspection"]["status"] == "unavailable"
         assert vi_none["visual_inspection"]["host_image_tool"] is None
         assert vi_none["visual_inspection"]["bdd_acceptance"] is False
+        assert "visual inspection not claimed" in vi_none["visual_inspection"]["notes"]
 
         # - real image tool with EMPTY notes MUST fail (exit 1)
         run_cli("capture", "--repo", str(repo), "--inspect", cap_id, "--host-image-tool", "read_image", expect_rc=1)
@@ -495,6 +496,8 @@ try:
             assert jb["provenance"]["graph_revision"] == 3 and jb["provenance"]["graph_document_hash"] == h3
             assert jb["provenance"]["bdd_acceptance"] is False
             assert "online=true" in jb["graph"]["views"]["after"]["nodes"][0]["description"]
+        elif fmt == "md":
+            assert "**Gateway**" in txt and "`n1`" in txt and "bdd_acceptance: false" in txt
         elif fmt == "svg":
             assert txt.startswith("<svg ") and "s1" in txt and "rev 3" in txt and "<foreignObject" not in txt
 
@@ -777,7 +780,7 @@ try:
     sent_events = False
 
     def fake_owner(r, payload, timeout=30.0):
-        nonlocal sent_events
+        global sent_events
         if payload["op"] == "events":
             if sent_events:
                 return {"epoch": "ep1", "seq": 1, "events": []}
@@ -804,7 +807,7 @@ try:
     orig_locked = srv5._poll_events_locked
 
     def slow_locked():
-        nonlocal in_cs, max_cs
+        global in_cs, max_cs
         with cs_guard:
             in_cs += 1
             max_cs = max(max_cs, in_cs)

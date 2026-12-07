@@ -477,10 +477,10 @@ for bad in (True, False, 3.9, "5", float("inf")):
         pass
 (repo / ".envrc").write_text("SECRET=1\n", encoding="utf-8")
 (repo / ".env_prod").write_text("SECRET=2\n", encoding="utf-8")
-(repo / ".ENV").write_text("SECRET=4\n", encoding="utf-8")
+(repo / ".ENV_UPPER").write_text("SECRET=4\n", encoding="utf-8")
 (repo / ".env").mkdir()
 (repo / ".env/token.txt").write_text("SECRET=3\n", encoding="utf-8")
-for bad_p in (".envrc", ".env_prod", ".ENV", ".env/token.txt"):
+for bad_p in (".envrc", ".env_prod", ".ENV_UPPER", ".env/token.txt"):
     try:
         read_source_ref(repo, {"path": bad_p, "start_line": 1, "end_line": 1})
         raise AssertionError(f"expected SourceRefError for {bad_p}")

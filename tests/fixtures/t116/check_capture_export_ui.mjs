@@ -5,13 +5,17 @@
  * Verifies:
  *  - static hygiene: index.html includes #export-panel, #export-status, #btn-export-json, #btn-export-md,
  *    #btn-export-svg, and deferred /export.js; zero remote URLs, zero inline scripts, zero innerHTML/eval in export.js;
- *  - CanvasExport.buildSvg(): 1440x900 reference viewport, <=4096 clamp for huge coordinates, slice/view/rev/freshness
- *    banner labels, XML-escaped hostile node/edge text (zero raw <script>);
- *  - SSE capture_requested -> POST /api/captures/<id>/upload with exact rendered_revision, rendered_hash, png_base64;
+ *  - CanvasExport.buildSvg(): 1440x900 reference viewport, fitted viewBox enclosing negative (-200,-100) AND far
+ *    (5200,4800) coordinates with output clamped <=4096 px, slice/view/rev/freshness banner labels, scrubbing of
+ *    Bearer tokens / cookies / launch secrets / local absolute paths BEFORE rendering, XML-escaped hostile text;
+ *  - default browser <canvas> rasterizer uses CSP-safe data:image/svg+xml;charset=utf-8, (NEVER blob: URLs) and
+ *    handles Image load error cleanly;
+ *  - SSE capture_requested reloads once when local state lags server revision, then POSTs /api/captures/<id>/upload
+ *    with exact rendered_revision, rendered_hash, png_base64;
  *  - mismatch / missing-graph / oversize-raster / raster-exception paths POST explicit failed_reason (never false-ready);
  *  - read-only browser export buttons (#btn-export-json, #btn-export-md, #btn-export-svg) fetch GET /api/export?format=...
  *    respecting current view, trigger local Blob download, and handle non-2xx errors gracefully;
- *  - t115 R1 carryover: editor.js clears undoStack/redoStack when state.context changes (slice/branch/hop).
+ *  - t115 initial R1 carryover: editor.js clears undoStack/redoStack when state.context changes (slice/branch/hop).
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -67,6 +71,8 @@ class FakeNode {
     this.disabled = false;
     this.download = '';
     this.href = '';
+    this.width = 0;
+    this.height = 0;
     this.clicked = false;
     const self = this;
     this.classList = {
@@ -156,18 +162,32 @@ function makeHarness() {
   }
   const docListeners = new Map();
   const downloads = [];
+  const rasterLog = [];
   let blobUrlSeq = 0;
+  let imageFailNext = false;
+  const fakePngB64 = Buffer.from('\x89PNG\r\n\x1a\nFAKE_CANVAS', 'latin1').toString('base64');
 
   const doc = {
     body,
     getElementById: (id) => byId.get(id) || null,
     createElement: (tag) => {
+      const lower = String(tag).toLowerCase();
       const n = new FakeNode(tag);
-      if (String(tag).toLowerCase() === 'a') {
+      if (lower === 'a') {
         n.click = () => {
           n.clicked = true;
           downloads.push({ href: n.href, download: n.download });
         };
+      }
+      if (lower === 'canvas') {
+        n.getContext = () => ({
+          fillStyle: '',
+          fillRect() {},
+          drawImage(img, x, y, w, h) {
+            rasterLog.push({ imgSrc: img._src, w, h });
+          },
+        });
+        n.toDataURL = () => `data:image/png;base64,${fakePngB64}`;
       }
       return n;
     },
@@ -182,6 +202,24 @@ function makeHarness() {
     },
   };
 
+  class FakeImage {
+    constructor() {
+      this._src = '';
+      this.onload = null;
+      this.onerror = null;
+    }
+    set src(val) {
+      this._src = String(val);
+      if (imageFailNext) {
+        imageFailNext = false;
+        if (this.onerror) this.onerror(new Error('svg image decode failed'));
+      } else if (this.onload) {
+        this.onload();
+      }
+    }
+    get src() { return this._src; }
+  }
+
   let rev = 1;
   let hash = 'h_rev1_abcdef0123456789';
   const serverState = {
@@ -191,7 +229,9 @@ function makeHarness() {
       source_refs: [], laws: [], critique: [], evidence: { freshness: 'current' },
     },
     graph: {
-      schema_version: 1, title: 'Capture Test <script>alert(1)</script>', spec_ref: 'docs/cascade/05b-s1.md',
+      schema_version: 1,
+      title: 'Capture Test Bearer secretTok999 /Users/alice/repo <script>alert(1)</script>',
+      spec_ref: 'docs/cascade/05b-s1.md',
       source_tree_fingerprint: 'fp1',
       context: { revision: rev }, document_hash: hash,
       reconciliation: { status: 'agent_published', bdd_acceptance: false },
@@ -202,10 +242,10 @@ function makeHarness() {
         },
         after: {
           nodes: [
-            { id: 'n1', title: 'API <script>x</script>', kind: 'service', x: 60, y: 120, description: 'api', source_refs: [], law_ids: [], ac_ids: [] },
+            { id: 'n1', title: 'API bdd_canvas_session=cookie999 <script>x</script>', kind: 'service', x: 60, y: 120, description: 'api', source_refs: [], law_ids: [], ac_ids: [] },
             { id: 'n2', title: 'Store & Cache', kind: 'store', x: 340, y: 120, description: 'db', source_refs: [], law_ids: [], ac_ids: [] },
           ],
-          edges: [{ id: 'e1', from: 'n1', to: 'n2', label: 'writes <img onerror=1>', delivery: 'direct' }],
+          edges: [{ id: 'e1', from: 'n1', to: 'n2', label: 'writes launch=sec888 /tmp/leak.txt <img onerror=1>', delivery: 'direct' }],
         },
       },
     },
@@ -239,6 +279,7 @@ function makeHarness() {
   const ctx = {
     window: null,
     document: doc,
+    Image: FakeImage,
     location: { hash: '', pathname: '/', search: '' },
     history: { replaceState() {} },
     EventSource: FakeEventSource,
@@ -297,7 +338,11 @@ function makeHarness() {
   vm.runInContext(edJs, ctx, { filename: 'editor.js' });
   vm.runInContext(expJs, ctx, { filename: 'export.js' });
   vm.runInContext(revJs, ctx, { filename: 'review.js' });
-  return { ctx, doc, byId, serverState, fetchCalls, downloads, getEs: () => esInstance };
+  return {
+    ctx, doc, byId, serverState, fetchCalls, downloads, rasterLog, fakePngB64,
+    setImageFailNext: (v) => { imageFailNext = v; },
+    getEs: () => esInstance,
+  };
 }
 
 (async () => {
@@ -305,7 +350,7 @@ function makeHarness() {
   await h.doc.dispatch('DOMContentLoaded');
   assert.ok(h.ctx.window.CanvasExport, 'window.CanvasExport must be exposed');
 
-  // 1. SVG snapshot builder: reference 1440x900 viewport, provenance/freshness labels, XML escaping, <=4096 clamp
+  // 1. SVG snapshot builder: 1440x900 reference viewport, secret/path scrubbing, XML escaping, fitted viewBox
   const snap = h.ctx.window.CanvasExport.buildSvg(
     { context: h.serverState.context, graph: h.serverState.graph, evidence: h.serverState.evidence, view: 'after' },
     'after',
@@ -313,65 +358,95 @@ function makeHarness() {
   assert.equal(snap.width, 1440, 'normal diagram should use 1440 reference width');
   assert.equal(snap.height, 900, 'normal diagram should use 900 reference height');
   assert.ok(snap.svg.startsWith('<svg '), 'must return valid SVG root');
-  assert.ok(!snap.svg.includes('<script'), 'hostile script tags must be XML-escaped in SVG');
-  assert.ok(snap.svg.includes('&lt;script&gt;'), 'escaped script text should remain visible as text');
+  for (const leaked of ['secretTok999', 'cookie999', 'sec888', '/Users/alice/repo', '/tmp/leak.txt', '<script']) {
+    assert.ok(!snap.svg.includes(leaked), `buildSvg leaked ${leaked}`);
+  }
+  assert.ok(snap.svg.includes('&lt;script&gt;'), 'escaped script text should remain inert text');
   assert.ok(snap.svg.includes('s1') && snap.svg.includes('after') && snap.svg.includes('rev 1') && snap.svg.includes('current'),
     'SVG header must label slice, view, revision, and evidence freshness');
 
+  // Fitted viewBox enclosing BOTH negative coordinates (-200, -100) AND far coordinates (5200, 4800), output <= 4096
   const wideGraph = JSON.parse(JSON.stringify(h.serverState.graph));
-  wideGraph.views.after.nodes.push({ id: 'n_far', title: 'Far', kind: 'service', x: 5200, y: 4800, description: '', source_refs: [], law_ids: [], ac_ids: [] });
+  wideGraph.views.after.nodes.push(
+    { id: 'n_neg', title: 'Neg', kind: 'service', x: -200, y: -100, description: '', source_refs: [], law_ids: [], ac_ids: [] },
+    { id: 'n_far', title: 'Far', kind: 'service', x: 5200, y: 4800, description: '', source_refs: [], law_ids: [], ac_ids: [] },
+  );
   const wideSnap = h.ctx.window.CanvasExport.buildSvg(
     { context: h.serverState.context, graph: wideGraph, evidence: h.serverState.evidence, view: 'after' },
     'after',
   );
-  assert.ok(wideSnap.width <= 4096 && wideSnap.height <= 4096, `dimensions must clamp to <=4096, got ${wideSnap.width}x${wideSnap.height}`);
+  assert.ok(wideSnap.width <= 4096 && wideSnap.height <= 4096, `dimensions must clamp <=4096, got ${wideSnap.width}x${wideSnap.height}`);
+  const vbMatch = wideSnap.svg.match(/viewBox="(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)"/);
+  assert.ok(vbMatch, 'SVG must carry fitted viewBox');
+  const [vbX, vbY, vbW, vbH] = vbMatch.slice(1).map(Number);
+  assert.ok(vbX <= -200 && vbY <= -100, `viewBox (${vbX},${vbY}) must include negative node (-200,-100)`);
+  assert.ok(vbX + vbW >= 5360 && vbY + vbH >= 4848, `viewBox right/bottom (${vbX + vbW},${vbY + vbH}) must enclose n_far`);
 
-  // 2. SSE capture_requested happy path with local rasterizer hook
-  const fakePngB64 = Buffer.from('\x89PNG\r\n\x1a\nFAKE', 'latin1').toString('base64');
-  h.ctx.window.CanvasExport.setRasterizer(async (svgStr, width, height) => {
-    assert.ok(svgStr.includes('<svg ') && width === 1440 && height === 900);
-    return { pngBase64: fakePngB64, width, height };
-  });
+  // 2. Default browser <canvas> rasterizer uses CSP-safe data:image/svg+xml (NEVER blob:)
+  const uploads = () => h.fetchCalls.filter((c) => c.url.startsWith('/api/captures/') && c.url.endsWith('/upload'));
   await h.getEs().emit('capture_requested', {
     capture_id: 'cap_0123456789abcdef', view: 'after', revision: 1,
     document_hash: h.serverState.graph.document_hash,
   });
-  const uploads = () => h.fetchCalls.filter((c) => c.url.startsWith('/api/captures/') && c.url.endsWith('/upload'));
-  assert.equal(uploads().length, 1, 'SSE capture_requested must POST upload');
+  assert.equal(uploads().length, 1, 'SSE capture_requested must POST upload using default rasterizer');
   assert.equal(uploads()[0].url, '/api/captures/cap_0123456789abcdef/upload');
   assert.equal(uploads()[0].body.rendered_revision, 1);
   assert.equal(uploads()[0].body.rendered_hash, h.serverState.graph.document_hash);
-  assert.equal(uploads()[0].body.png_base64, fakePngB64);
+  assert.equal(uploads()[0].body.png_base64, h.fakePngB64);
+  assert.equal(h.rasterLog.length, 1);
+  assert.ok(h.rasterLog[0].imgSrc.startsWith('data:image/svg+xml;charset=utf-8,'),
+    `default rasterizer must use CSP-safe data: URI, got ${h.rasterLog[0].imgSrc.slice(0, 40)}`);
 
-  // 3. Revision/hash mismatch reports explicit failed_reason without uploading PNG
+  // 3. Default rasterizer Image onerror path reports explicit failed_reason
+  h.setImageFailNext(true);
   await h.getEs().emit('capture_requested', {
-    capture_id: 'cap_1111111111111111', view: 'after', revision: 99,
+    capture_id: 'cap_0000000000000001', view: 'after', revision: 1,
     document_hash: h.serverState.graph.document_hash,
   });
   assert.equal(uploads().length, 2);
-  assert.ok(uploads()[1].body.failed_reason, 'revision mismatch must report failed_reason');
-  assert.equal(uploads()[1].body.png_base64, undefined);
+  assert.ok(uploads()[1].body.failed_reason, 'default rasterizer Image error must report failed_reason');
 
-  // 4. Oversize raster (>4096 px) reports explicit failed_reason
-  h.ctx.window.CanvasExport.setRasterizer(async () => ({ pngBase64: fakePngB64, width: 5000, height: 900 }));
+  // 4. Reload-once-on-lag: server advances to rev 2 before SSE reload; capture_requested reloads and succeeds
+  h.serverState.graph = { ...h.serverState.graph, context: { revision: 2 }, document_hash: 'h_rev2_lag' };
   await h.getEs().emit('capture_requested', {
-    capture_id: 'cap_2222222222222222', view: 'after', revision: 1,
-    document_hash: h.serverState.graph.document_hash,
+    capture_id: 'cap_0000000000000002', view: 'after', revision: 2,
+    document_hash: 'h_rev2_lag',
   });
   assert.equal(uploads().length, 3);
-  assert.ok(uploads()[2].body.failed_reason.includes('4096'), 'oversize raster must report failed_reason');
+  assert.equal(uploads()[2].body.rendered_revision, 2);
+  assert.equal(uploads()[2].body.rendered_hash, 'h_rev2_lag');
+  assert.equal(uploads()[2].body.png_base64, h.fakePngB64);
 
-  // 5. Rasterizer exception reports explicit failed_reason cleanly
-  h.ctx.window.CanvasExport.setRasterizer(async () => { throw new Error('canvas blocked'); });
+  // 5. True revision/hash mismatch after reload reports explicit failed_reason without uploading PNG
   await h.getEs().emit('capture_requested', {
-    capture_id: 'cap_3333333333333333', view: 'after', revision: 1,
-    document_hash: h.serverState.graph.document_hash,
+    capture_id: 'cap_1111111111111111', view: 'after', revision: 99,
+    document_hash: 'h_rev99',
   });
   assert.equal(uploads().length, 4);
-  assert.ok(uploads()[3].body.failed_reason.includes('canvas blocked'));
-  assert.ok(h.byId.get('export-status').textContent.toLowerCase().includes('failed'));
+  assert.ok(uploads()[3].body.failed_reason, 'revision mismatch must report failed_reason');
+  assert.equal(uploads()[3].body.png_base64, undefined);
 
-  // 6. Browser export buttons call read-only GET /api/export respecting active view
+  // 6. Oversize raster (>4096 px) via setRasterizer reports explicit failed_reason
+  h.ctx.window.CanvasExport.setRasterizer(async () => ({ pngBase64: h.fakePngB64, width: 5000, height: 900 }));
+  await h.getEs().emit('capture_requested', {
+    capture_id: 'cap_2222222222222222', view: 'after', revision: 2,
+    document_hash: 'h_rev2_lag',
+  });
+  assert.equal(uploads().length, 5);
+  assert.ok(uploads()[4].body.failed_reason.includes('4096'), 'oversize raster must report failed_reason');
+
+  // 7. Rasterizer exception reports explicit failed_reason cleanly
+  h.ctx.window.CanvasExport.setRasterizer(async () => { throw new Error('canvas blocked'); });
+  await h.getEs().emit('capture_requested', {
+    capture_id: 'cap_3333333333333333', view: 'after', revision: 2,
+    document_hash: 'h_rev2_lag',
+  });
+  assert.equal(uploads().length, 6);
+  assert.ok(uploads()[5].body.failed_reason.includes('canvas blocked'));
+  assert.ok(h.byId.get('export-status').textContent.toLowerCase().includes('failed'));
+  h.ctx.window.CanvasExport.setRasterizer(null);
+
+  // 8. Browser export buttons call read-only GET /api/export respecting active view
   await h.byId.get('btn-export-json').dispatch('click');
   await h.byId.get('btn-export-md').dispatch('click');
   await h.byId.get('tab-before').dispatch('click');
@@ -387,25 +462,25 @@ function makeHarness() {
   assert.ok(h.downloads[1].download.endsWith('.md'));
   assert.ok(h.downloads[2].download.endsWith('.svg'));
 
-  // 7. Export failure (HTTP 500) sets error status without throwing
+  // 9. Export failure (HTTP 500) sets error status without throwing
   h.serverState.exportFailStatus = 500;
   await h.byId.get('btn-export-json').dispatch('click');
   assert.ok(h.byId.get('export-status').textContent.includes('500'), 'export error must surface status code');
   h.serverState.exportFailStatus = 0;
 
-  // 8. Missing graph during capture reports failed_reason cleanly
+  // 10. Missing graph during capture reports failed_reason cleanly
   const savedGraph = h.serverState.graph;
   h.serverState.graph = null;
   await h.getEs().emit('graph_updated', {});
   await h.getEs().emit('capture_requested', {
-    capture_id: 'cap_4444444444444444', view: 'after', revision: 1, document_hash: 'h_rev1',
+    capture_id: 'cap_4444444444444444', view: 'after', revision: 2, document_hash: 'h_rev2_lag',
   });
-  assert.equal(uploads().length, 5);
-  assert.ok(uploads()[4].body.failed_reason);
+  assert.equal(uploads().length, 7);
+  assert.ok(uploads()[6].body.failed_reason);
   h.serverState.graph = savedGraph;
   await h.getEs().emit('graph_updated', {});
 
-  // 9. t115 R1 carryover: editor.js clears undoStack/redoStack when state.context changes
+  // 11. t115 initial R1 carryover: editor.js clears undoStack/redoStack when state.context changes
   await h.byId.get('tab-after').dispatch('click');
   h.byId.get('edit-node-title').value = 'New Component';
   h.byId.get('edit-node-kind').value = 'service';

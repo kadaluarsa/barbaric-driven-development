@@ -71,7 +71,7 @@
       for (const c of ev.collections) {
         const card = document.createElement('div');
         card.className = 'evidence-card';
-        const exitPart = c.exit_code === null ? 'no exit' : `exit ${c.exit_code}`;
+        const exitPart = c.exit_code == null ? 'no exit' : `exit ${c.exit_code}`;
         const truncPart = c.truncated ? ' • truncated' : '';
         card.appendChild(
           textEl('div', `${c.kind} [${c.status}] • ${exitPart} • freshness: ${c.freshness}${truncPart}`, 'evidence-line'),

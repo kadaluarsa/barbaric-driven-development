@@ -55,7 +55,7 @@ Then open any repo and type what you want built. That's the install.
 | Signed, measured lessons | [Lessons](USAGE.md#b24-lessons-sign-one-then-see-whether-it-worked-t106) | `tests/ac/t106_lessons.sh` |
 | Lesson recall and the context budget (law D1) | [Recall](USAGE.md#b25-lesson-recall-and-the-context-budget-t107) | `tests/ac/t107_lesson_recall.sh` |
 | A question is not a hop | [Stop hook](USAGE.md#b26-a-question-is-not-a-hop-t105) | `tests/ac/t105_question_not_a_hop.sh` |
-| Optional connected canvas review | [Canvas review](USAGE.md#b30-optional-connected-canvas-review-t111t113), [canvas spec](docs/cascade/canvas-spec.md) | `tests/ac/t111_canvas_session_bridge.sh`, `tests/ac/t112_canvas_review.sh`, `tests/ac/t113_canvas_hardening.sh` |
+| Optional connected canvas review, evidence, editing & capture | [Canvas review](USAGE.md#b30-optional-connected-canvas-review-evidence-editing--capture-t111t116), [canvas spec](docs/cascade/canvas-spec.md) | `tests/ac/t111_canvas_session_bridge.sh`, `tests/ac/t112_canvas_review.sh`, `tests/ac/t113_canvas_hardening.sh`, `tests/ac/t114_canvas_evidence.sh`, `tests/ac/t115_canvas_editor.sh`, `tests/ac/t116_canvas_capture.sh` |
 
 Each T# is mapped to its implementation and acceptance test in [`CONTROL-LINE.md`](CONTROL-LINE.md); later slices name
 their acceptance test directly. Current release: **3.5.12**. Releases: t96 in 3.5.1, t99 in 3.5.2, t101 in 3.5.3, t102 in 3.5.4,

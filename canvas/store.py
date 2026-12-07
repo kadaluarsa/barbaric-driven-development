@@ -607,6 +607,10 @@ class CanvasStore:
                 "acknowledgments": list(acknowledgments),
                 "mutation_ids": list((cur_fb or {}).get("mutation_ids") or [])[-MAX_MUTATION_IDS:],
             }
+            if len((json.dumps(g_doc, indent=2, allow_nan=False) + "\n").encode("utf-8")) > MAX_GRAPH_BYTES:
+                raise PayloadTooLargeError(f"graph.json exceeds {MAX_GRAPH_BYTES} bytes")
+            if len((json.dumps(fb_doc, indent=2, allow_nan=False) + "\n").encode("utf-8")) > MAX_FEEDBACK_MUTATION_BYTES:
+                raise PayloadTooLargeError(f"feedback.json exceeds {MAX_FEEDBACK_MUTATION_BYTES} bytes")
             new_g_hash = self._atomic_write(g_path, g_doc, max_bytes=MAX_GRAPH_BYTES)
             new_fb_hash = self._atomic_write(fb_path, fb_doc, max_bytes=MAX_FEEDBACK_MUTATION_BYTES)
             return {

@@ -33,6 +33,7 @@ from .store import (
     MAX_MESSAGE_BYTES,
     VIEWS,
     CanvasStore,
+    CorruptDocumentError,
     StoreError,
     parse_strict_json,
     validate_graph,
@@ -140,7 +141,13 @@ def _load_capture_meta(repo: Path, capture_id: str) -> tuple[Path, dict]:
     meta_path = captures_dir(repo) / f"{cid}.json"
     if not meta_path.is_file():
         raise CaptureNotFoundError(f"unknown capture_id: {cid}")
-    return meta_path, json.loads(meta_path.read_text(encoding="utf-8"))
+    try:
+        rec = json.loads(meta_path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise CorruptDocumentError(f"corrupt capture metadata {cid}: {exc}") from None
+    if not isinstance(rec, dict):
+        raise CorruptDocumentError(f"corrupt capture metadata {cid}: root must be an object")
+    return meta_path, rec
 
 
 def validate_png_bytes(data: bytes) -> tuple[int, int]:
@@ -421,10 +428,11 @@ def build_export_bundle(
     root = Path(os.path.realpath(repo))
     st, sl = _resolve_slice(root, stage, slice_name)
     store = CanvasStore(root)
-    g_doc = store.read_graph(st, sl)
-    if g_doc is None:
-        raise CaptureNotFoundError("no graph published for active slice")
-    fb_doc = store.read_feedback(st, sl)
+    with store.lock():
+        g_doc = store.read_graph(st, sl)
+        if g_doc is None:
+            raise CaptureNotFoundError("no graph published for active slice")
+        fb_doc = store.read_feedback(st, sl)
     ev = read_evidence_bundle(root, stage=st, slice_name=sl)
     hs = hop_state(root)
 
@@ -560,7 +568,8 @@ def _find_matching_capture(repo: Path, stage: str, slice_name: str, view: str, r
                            capture_id: str | None) -> dict:
     if capture_id:
         _, rec = _load_capture_meta(repo, capture_id)
-        if rec["status"] != "ready" or rec["revision"] != rev or rec["document_hash"] != doc_hash:
+        if (rec.get("status") != "ready" or rec.get("stage") != stage or rec.get("slice") != slice_name
+                or rec.get("view") != view or rec.get("revision") != rev or rec.get("document_hash") != doc_hash):
             raise CaptureConflictError("requested capture is not ready or does not match live graph")
         return rec
     cdir = captures_dir(repo)
@@ -588,6 +597,8 @@ def export_review(
     if fmt not in EXPORT_FORMATS:
         raise CaptureError(f"unsupported export format: {fmt!r}")
     if fmt == "png":
+        if view not in CAPTURE_VIEWS:
+            raise CaptureError(f"invalid view: {view!r}")
         st, sl = _resolve_slice(root, stage, slice_name)
         g_doc = CanvasStore(root).read_graph(st, sl)
         if g_doc is None:
@@ -595,6 +606,9 @@ def export_review(
         rev, doc_hash = int(g_doc["context"]["revision"]), g_doc["document_hash"]
         rec = _find_matching_capture(root, st, sl, view, rev, doc_hash, capture_id)
         png_path = Path(rec["output_path"])
+        cdir_real = os.path.realpath(captures_dir(root))
+        if not os.path.realpath(png_path).startswith(cdir_real + os.sep):
+            raise CaptureConflictError("captured PNG path escapes captures directory")
         if not png_path.is_file():
             raise CaptureNotFoundError("captured PNG file is missing")
         raw = png_path.read_bytes()
@@ -639,7 +653,8 @@ def _reject_hostile_strings(obj) -> None:
         for v in obj:
             _reject_hostile_strings(v)
     elif isinstance(obj, dict):
-        for v in obj.values():
+        for k, v in obj.items():
+            _reject_hostile_strings(k)
             _reject_hostile_strings(v)
 
 
@@ -650,7 +665,7 @@ def _validate_source_refs(graph: dict) -> None:
                 if not isinstance(ref, dict) or not isinstance(ref.get("path"), str) or not ref["path"]:
                     raise CaptureError("invalid source_ref in imported graph")
                 rel = ref["path"]
-                if any((os.path.isabs(rel), ".." in Path(rel).parts, "\x00" in rel)):
+                if any((os.path.isabs(rel), ".." in Path(rel).parts, "\x00" in rel, "%2e" in rel.lower(), "\\" in rel)):
                     raise CaptureError(f"forbidden source_ref path: {rel!r}")
                 try:
                     _check_sensitive_parts(Path(rel).parts)
@@ -659,6 +674,9 @@ def _validate_source_refs(graph: dict) -> None:
                 for lk in ("start_line", "end_line"):
                     if lk in ref and ref[lk] is not None and (type(ref[lk]) is not int or ref[lk] < 1):
                         raise CaptureError(f"invalid source_ref {lk}")
+                sl, el = ref.get("start_line"), ref.get("end_line")
+                if sl is not None and el is not None and el < sl:
+                    raise CaptureError("source_ref end_line must be >= start_line")
 
 
 def _validate_and_normalize_feedback(fb: dict) -> tuple[list[dict], list[dict]]:

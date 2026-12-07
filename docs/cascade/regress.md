@@ -116,3 +116,6 @@ REGRESS: bash tests/ac/t114_canvas_evidence.sh
 
 ### t115-canvas-editor
 REGRESS: bash tests/ac/t115_canvas_editor.sh
+
+### t116-canvas-capture
+REGRESS: bash tests/ac/t116_canvas_capture.sh

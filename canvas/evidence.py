@@ -85,14 +85,15 @@ def _live_provenance(repo: Path) -> dict:
 
 def evaluate_receipt_freshness(receipt: dict, live: dict) -> str:
     live_fp = live.get("source_tree_fingerprint")
+    wb, wa = receipt.get("worktree_before"), receipt.get("worktree_after")
     if not all((
         (type(receipt.get("schema_version")), receipt.get("schema_version")) == (int, 1),
         receipt.get("collector_version") == COLLECTOR_VERSION,
         receipt.get("status") in ("pass", "fail", "incomplete"),
         type(receipt.get("exit_code")) is int,
-        receipt.get("worktree_before") not in ("", None, "unknown"),
-        receipt.get("worktree_after") not in ("", None, "unknown"),
-        live_fp not in ("", None, "unknown"),
+        isinstance(wb, str) and wb not in ("", "unknown"),
+        isinstance(wa, str) and wa not in ("", "unknown"),
+        isinstance(live_fp, str) and live_fp not in ("", "unknown"),
     )):
         return "unknown"
     if (

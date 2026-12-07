@@ -80,15 +80,19 @@
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => {
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const c2d = canvas.getContext('2d');
-        c2d.fillStyle = '#f6f7f9';
-        c2d.fillRect(0, 0, width, height);
-        c2d.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/png');
-        resolve({ pngBase64: dataUrl.split(',')[1], width, height });
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const c2d = canvas.getContext('2d');
+          c2d.fillStyle = '#f6f7f9';
+          c2d.fillRect(0, 0, width, height);
+          c2d.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL('image/png');
+          resolve({ pngBase64: dataUrl.split(',')[1], width, height });
+        } catch (err) {
+          reject(err);
+        }
       };
       img.onerror = () => reject(new Error('SVG rasterization failed'));
       img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
@@ -105,19 +109,19 @@
   }
 
   async function handleCaptureRequest(req) {
-    let state = api.getState();
     const matches = (g) => g && g.context.revision === req.revision && g.document_hash === req.document_hash;
-    if (!matches(state.graph)) {
-      await api.reload();
-      state = api.getState();
-    }
-    if (!matches(state.graph)) {
-      await reportFailure(req.capture_id, 'browser graph revision/hash mismatch');
-      return;
-    }
-    const rev = state.graph.context.revision;
-    const docHash = state.graph.document_hash;
     try {
+      let state = api.getState();
+      if (!matches(state.graph)) {
+        await api.reload();
+        state = api.getState();
+      }
+      if (!matches(state.graph)) {
+        await reportFailure(req.capture_id, 'browser graph revision/hash mismatch');
+        return;
+      }
+      const rev = state.graph.context.revision;
+      const docHash = state.graph.document_hash;
       const snap = buildSvg(state, req.view, req.evidence_freshness);
       const rasterize = customRasterizer || defaultRasterize;
       const out = await rasterize(snap.svg, snap.width, snap.height);
@@ -125,7 +129,7 @@
         await reportFailure(req.capture_id, `rendered PNG exceeds ${MAX_EDGE} px limit`);
         return;
       }
-      await fetch(`/api/captures/${req.capture_id}/upload`, {
+      const resp = await fetch(`/api/captures/${req.capture_id}/upload`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -134,6 +138,10 @@
           png_base64: out.pngBase64,
         }),
       });
+      if (!resp.ok) {
+        setStatus(`Capture upload failed (${resp.status})`);
+        return;
+      }
       setStatus(`Captured rev ${rev} (${out.width}×${out.height})`);
     } catch (err) {
       await reportFailure(req.capture_id, err.message);

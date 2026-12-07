@@ -6,6 +6,7 @@ No call writes hop-state.md, envelope.md, tests/inv/*, the signature ledger or a
 from __future__ import annotations
 
 import argparse
+import fcntl
 import http.client
 import json
 import os
@@ -433,6 +434,8 @@ def cmd_capture(args, repo: Path) -> dict | tuple[dict, int]:
 
 def cmd_export(args, repo: Path) -> dict:
     out_path = Path(args.output) if args.output else None
+    if args.format == "png" and out_path is None:
+        raise CliError("--output is required for --format png")
     raw, _, meta = cap_mod.export_review(
         repo, fmt=args.format, stage=args.stage, slice_name=args.slice,
         view=args.view, output=out_path, capture_id=args.capture_id,
@@ -443,11 +446,29 @@ def cmd_export(args, repo: Path) -> dict:
     return meta
 
 
+def _server_lock_held(repo: Path) -> bool:
+    lock_path = owner_mod.canvas_dir(repo) / "server.lock"
+    if not lock_path.exists():
+        return False
+    fh = open(lock_path, "a", encoding="utf-8")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fh, fcntl.LOCK_UN)
+        return False
+    except BlockingIOError:
+        return True
+    finally:
+        fh.close()
+
+
 def cmd_import(args, repo: Path) -> dict:
-    if server_mod.read_server_info(repo) is not None:
+    if server_mod.read_server_info(repo) is not None or _server_lock_held(repo):
         raise CliError("active canvas server running; stop server with serve-stop before importing", status=409)
     ctx = json.loads(Path(args.context).read_text(encoding="utf-8"))
-    raw = Path(args.file).read_bytes()
+    bundle_path = Path(args.file)
+    if bundle_path.stat().st_size > cap_mod.MAX_IMPORT_BYTES:
+        raise cap_mod.CaptureTooLargeError(f"import bundle exceeds {cap_mod.MAX_IMPORT_BYTES} bytes")
+    raw = bundle_path.read_bytes()
     return cap_mod.import_review(
         repo, raw,
         expected_context=_expected_ctx(ctx),

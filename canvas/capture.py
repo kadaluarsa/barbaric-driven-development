@@ -56,6 +56,7 @@ THREAD_STATES = {"open", "answered", "resolved"}
 ACTIVE_DELIVERY_STATUSES = {"queued", "received", "investigating"}
 ALLOWED_IMPORT_DELIVERY = ACTIVE_DELIVERY_STATUSES | {
     "answered", "cancelled", "failed", "saved_disconnected", "imported",
+    "unacknowledged", "interrupted", "budget_exhausted",
 }
 
 _SCRUB_PATTERNS = (
@@ -68,19 +69,20 @@ _SCRUB_PATTERNS = (
     (re.compile(r"(?is)<script\b[^>]*>.*?</script>"), "[scrubbed]"),
     (re.compile(r"(?is)<iframe\b[^>]*>.*?</iframe>"), "[scrubbed]"),
     (re.compile(r"(?is)<object\b[^>]*>.*?</object>"), "[scrubbed]"),
-    (re.compile(r"(?is)<(?:embed|img|meta|script|iframe|object)\b[^>]*>"), "[scrubbed]"),
+    (re.compile(r"(?is)<svg\b[^>]*>.*?</svg>"), "[scrubbed]"),
+    (re.compile(r"(?is)<(?:embed|img|meta|script|iframe|object|svg)\b[^>]*>"), "[scrubbed]"),
     (re.compile(r"(?i)\bon(?:error|load|click|focus|blur|mouseover|mouseenter|submit|input|change|keydown|keyup)\s*="),
      "data-scrubbed="),
     (re.compile(r"(?i)\b(?:javascript|vbscript|file):[^\s\"'<>)]*"), "[scrubbed-uri]"),
     (re.compile(r"(?i)data:(?:text/html|image/svg\+xml)[^\s\"'<>)]*"), "[scrubbed-uri]"),
-    (re.compile(r"!\[[^\]]*\]\(\s*https?://[^)]+\)"), "[scrubbed-image]"),
+    (re.compile(r"(?i)!\[[^\]]*\]\(\s*https?://[^)]+\)"), "[scrubbed-image]"),
 )
 
 _HOSTILE_IMPORT_RE = re.compile(
     r"(?i)(?:<(?:script|iframe|svg|object|embed|img|meta)\b"
     r"|\b(?:javascript|vbscript|file):"
     r"|data:(?:text/html|image/svg\+xml)"
-    r"|\bon(?:error|load|click|focus|blur|mouseover|mouseenter|submit|input|change|keydown|keyup)\s*="
+    r"|\bon[a-z]+\s*="
     r"|!\[[^\]]*\]\(\s*https?://)",
 )
 
@@ -236,6 +238,7 @@ def create_capture(
     if target_hash is not None and not isinstance(target_hash, str):
         raise CaptureError("document_hash must be a string")
 
+    ev = read_evidence_bundle(root, stage=stage, slice_name=slice_name)
     store = CanvasStore(root)
     with store.lock():
         g_doc = store.read_graph(stage, slice_name)
@@ -247,7 +250,6 @@ def create_capture(
             raise CaptureConflictError(f"graph revision mismatch: expected {target_revision}, live {rev}")
         if target_hash is not None and target_hash != doc_hash:
             raise CaptureConflictError("graph document_hash mismatch")
-        ev = read_evidence_bundle(root, stage=stage, slice_name=slice_name)
         cid = f"cap_{uuid.uuid4().hex[:16]}"
         now = time.time()
         rec = {
@@ -289,8 +291,8 @@ def get_capture(repo: Path, capture_id: str) -> dict:
     with CanvasStore(root).lock():
         meta_path, rec = _load_capture_meta(root, capture_id)
         _expire_if_needed(meta_path, rec, time.time())
-        ev = read_evidence_bundle(root, stage=rec["stage"], slice_name=rec["slice"])
-        return {**rec, "evidence_fingerprint": ev["source_tree_fingerprint"], "evidence_freshness": ev["freshness"]}
+    ev = read_evidence_bundle(root, stage=rec["stage"], slice_name=rec["slice"])
+    return {**rec, "evidence_fingerprint": ev["source_tree_fingerprint"], "evidence_freshness": ev["freshness"]}
 
 
 def upload_capture(
@@ -403,7 +405,7 @@ def _scrub_obj(obj, repo: Path, extra_secrets: list[str] | None):
     if isinstance(obj, list):
         return [_scrub_obj(v, repo, extra_secrets) for v in obj]
     if isinstance(obj, dict):
-        return {k: _scrub_obj(v, repo, extra_secrets) for k, v in obj.items()}
+        return {scrub_text(k, repo, extra_secrets): _scrub_obj(v, repo, extra_secrets) for k, v in obj.items()}
     return obj
 
 
@@ -663,7 +665,7 @@ def _validate_and_normalize_feedback(fb: dict) -> tuple[list[dict], list[dict]]:
     ver = fb.get("schema_version") if isinstance(fb, dict) else None
     if (type(ver), ver) != (int, 1):
         raise CaptureError("imported feedback must have schema_version 1")
-    raw_fb = json.dumps(fb, allow_nan=False).encode("utf-8")
+    raw_fb = (json.dumps(fb, indent=2, allow_nan=False) + "\n").encode("utf-8")
     if len(raw_fb) > MAX_FEEDBACK_MUTATION_BYTES:
         raise CaptureTooLargeError(f"imported feedback exceeds {MAX_FEEDBACK_MUTATION_BYTES} bytes")
     threads_in = fb.get("threads")

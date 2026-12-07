@@ -19,6 +19,7 @@
     return String(raw)
       .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]')
       .replace(/bdd_canvas_session=[A-Za-z0-9._~+/=-]+/g, 'bdd_canvas_session=[REDACTED]')
+      .replace(/launch_secret["']?\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]+/gi, 'launch_secret=[REDACTED]')
       .replace(/\blaunch=[A-Za-z0-9._~+/=-]+/g, 'launch=[REDACTED]')
       .replace(/\/(?:Users|home|private\/var|private\/tmp|var\/folders|tmp|etc|opt|var|root|Volumes)\/[^\s"'<>|]+/g, '<redacted-path>');
   }
@@ -31,7 +32,7 @@
       .replace(/"/g, '&quot;');
   }
 
-  function buildSvg(state, view) {
+  function buildSvg(state, view, freshness) {
     const vname = view || state.view;
     const vdata = state.graph.views[vname];
     const nodes = vdata.nodes;
@@ -49,7 +50,7 @@
     const height = Math.max(1, Math.min(MAX_EDGE, Math.round(vbH * scale)));
 
     const c = state.context;
-    const fresh = state.evidence ? state.evidence.freshness : 'unknown';
+    const fresh = freshness || (state.evidence ? state.evidence.freshness : 'unknown');
     const banner = `${c.stage}/${c.slice} • ${vname} • rev ${state.graph.context.revision} • ${String(state.graph.document_hash).slice(0, 12)} • evidence: ${fresh} • ${state.graph.title}`;
 
     const parts = [
@@ -114,8 +115,10 @@
       await reportFailure(req.capture_id, 'browser graph revision/hash mismatch');
       return;
     }
+    const rev = state.graph.context.revision;
+    const docHash = state.graph.document_hash;
     try {
-      const snap = buildSvg(state, req.view);
+      const snap = buildSvg(state, req.view, req.evidence_freshness);
       const rasterize = customRasterizer || defaultRasterize;
       const out = await rasterize(snap.svg, snap.width, snap.height);
       if (out.width > MAX_EDGE || out.height > MAX_EDGE) {
@@ -126,12 +129,12 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          rendered_revision: state.graph.context.revision,
-          rendered_hash: state.graph.document_hash,
+          rendered_revision: rev,
+          rendered_hash: docHash,
           png_base64: out.pngBase64,
         }),
       });
-      setStatus(`Captured rev ${req.revision} (${out.width}×${out.height})`);
+      setStatus(`Captured rev ${rev} (${out.width}×${out.height})`);
     } catch (err) {
       await reportFailure(req.capture_id, err.message);
     }

@@ -399,7 +399,7 @@ def cmd_evidence(args, repo: Path) -> dict | tuple[dict, int]:
 
 
 def cmd_capture(args, repo: Path) -> dict | tuple[dict, int]:
-    if args.inspect:
+    if args.inspect is not None:
         return cap_mod.record_visual_inspection(
             repo, args.inspect, host_image_tool=args.host_image_tool, notes=args.notes or "",
         )
@@ -413,7 +413,7 @@ def cmd_capture(args, repo: Path) -> dict | tuple[dict, int]:
         return {"error": "no connected canvas server/browser for capture", "status": "unavailable"}, 1
     status, rec = resp
     if status >= 400:
-        return {"error": rec.get("error") or f"HTTP {status}", **rec, "status": rec.get("status", status)}, 1
+        return {**rec, "error": rec.get("error") or f"HTTP {status}", "status": rec.get("status", status)}, 1
     if not args.wait:
         return rec
     cid = rec["capture_id"]
@@ -425,7 +425,7 @@ def cmd_capture(args, repo: Path) -> dict | tuple[dict, int]:
             break
         rec = polled[1]
     if rec.get("status") != "ready":
-        return {"error": rec.get("error") or f"capture {rec.get('status')}", **rec}, 1
+        return {**rec, "error": rec.get("error") or f"capture {rec.get('status')}"}, 1
     if args.text_only:
         rec = cap_mod.record_visual_inspection(repo, cid, host_image_tool="none")
     return rec

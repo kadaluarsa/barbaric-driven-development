@@ -1,5 +1,5 @@
 # t115-canvas-editor frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
-d749f9332ddf2d8286c2aa0ac2b90a18b6b2f65aaf0c55ab6cc1ba2ec64df362  tests/ac/t115_canvas_editor.sh
+35d23cce4dfe562682fc1dbd9430b1f1b3c89e317608fb66a6a32c986ccae6cf  tests/ac/t115_canvas_editor.sh
 31603ccf417053875e6b8fedb877ab8f8f5e931c332ac86cd87dd4f49c81f3a0  tests/fixtures/t115/check_editor_ui.mjs
 run: bash tests/ac/t115_canvas_editor.sh
 run: bash tests/mutants.sh

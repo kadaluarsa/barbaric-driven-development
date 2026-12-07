@@ -391,17 +391,18 @@ ui_114="$(node "$ROOT/tests/fixtures/t114/check_evidence_ui.mjs" "$ROOT/canvas/p
   || { ok=0; echo "  t114 check_evidence_ui.mjs failed: $ui_114"; }
 t AC3 "$ok" "browser editor UI (strict schema/before+after/drag+arrows/undo+redo/409/offline/404+500/R5+R10) + t112-t114 UI regressions"
 
-# ---------- AC4: Carryover hardening (t114 R5 full matrix, t114 R9, t113 R7) & USAGE.md §B30 docs ----------
+# ---------- AC4: Carryover hardening (t114 R5 full matrix, pause event flush, t114 R9, t113 R7) & USAGE.md §B30 docs ----------
 ok=1
 R4="$TMP/r4"; mkrepo "$R4"
 python3 - "$R4" "$ROOT" <<'PY' || ok=0
-import os, sys, time
+import http.client, json, os, sys, threading, time
 from pathlib import Path
 from canvas import owner as owner_mod
 from canvas.bridge import context as bridge_context
-from canvas.context import SourceRefError, _parse_line_bound, read_source_ref
+from canvas.context import SourceRefError, _parse_line_bound, read_context, read_source_ref
 from canvas.evidence import _stat_sig
 from canvas.server import CanvasServer
+from canvas.store import CanvasStore
 
 repo, root = Path(sys.argv[1]), Path(sys.argv[2])
 
@@ -448,6 +449,59 @@ try:
     assert counts["hello"] == 1 and counts["tick"] == 1, counts
 finally:
     owner_mod.request = orig_req
+
+# 1b. POST /api/agent/pause flushes pending owner cancel-completion events synchronously under _poll_lock
+store4 = CanvasStore(repo)
+ctx4 = read_context(repo)
+exp4 = {k: ctx4[k] for k in ("repo_id", "branch", "hop", "stage", "slice")}
+g4 = {
+    "schema_version": 1, "title": "PauseFlush", "spec_ref": "docs/cascade/05b-s1.md",
+    "source_tree_fingerprint": ctx4["source_tree_fingerprint"],
+    "views": {"before": {"nodes": [], "edges": []},
+              "after": {"nodes": [{"id": "n1", "title": "A", "kind": "service", "x": 1, "y": 1, "description": "", "source_refs": [], "law_ids": [], "ac_ids": []}], "edges": []}},
+}
+store4.write_graph("05b", "s1", g4, base_revision=0, base_document_hash="", expected_context=exp4, client_request_id="g4")
+c4 = store4.add_comment(
+    "05b", "s1", view="after", anchor_kind="node", anchor_id="n1", author_role="human", author_label="r",
+    body="flush me", observed_graph_revision=1, base_revision=0, base_document_hash="",
+    expected_context=exp4, client_request_id="c4", delivery_status="queued",
+)
+srv_p = CanvasServer(repo, port=0, auto_dispatch=False)
+srv_p._event_pump_loop = lambda: None
+pause_mode = {"connected": False}
+def fake_pause_req(_r, payload, timeout=30.0):
+    if not pause_mode["connected"]:
+        return None
+    op = payload.get("op")
+    if op == "pause":
+        return {"paused": True}
+    if op == "events":
+        return {
+            "seq": 1, "epoch": "ep_p", "host": "codex", "active_batch_id": None,
+            "events": [{"seq": 1, "kind": "turn_completed", "batch_id": "b_p", "turn_id": "t_p",
+                        "status": "cancelled", "results": [{"message_id": c4["message_id"], "status": "cancelled"}]}],
+        }
+    return {"owner_pid": 1, "session_id": "s1", "host": "codex", "host_alive": True}
+owner_mod.request = fake_pause_req
+try:
+    srv_p.start()
+    threading.Thread(target=srv_p.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    def post_pause():
+        conn = http.client.HTTPConnection("127.0.0.1", srv_p.port, timeout=10)
+        conn.request("POST", "/api/agent/pause", headers={"Authorization": f"Bearer {srv_p.bearer_token}"})
+        resp = conn.getresponse(); body = resp.read(); conn.close()
+        return resp.status, json.loads(body)
+    assert post_pause()[0] == 409
+    assert store4.read_feedback("05b", "s1")["threads"][0]["messages"][0]["delivery_status"] == "queued"
+    pause_mode["connected"] = True
+    assert post_pause()[0] == 200
+    assert store4.read_feedback("05b", "s1")["threads"][0]["messages"][0]["delivery_status"] == "cancelled"
+finally:
+    owner_mod.request = orig_req
+    srv_p.stopping.set()
+    if srv_p.httpd:
+        srv_p.httpd.shutdown()
+    srv_p.shutdown()
 
 # 2. t114 R9: TOCTOU-safe _stat_sig catching OSError + tracking inode/size/ctime
 f_watch = repo / ".cascade/watch_test"

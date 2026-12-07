@@ -93,8 +93,9 @@ flowchart TD
 - **FR-ED7 (`review.js` view-switch selection & fault tolerance — `t113 R5/R10`):**
   - `setView(v)` safely handles `state.graph === null` and clears `state.selectedNodeId = null` when the previously selected node does not exist in `state.graph.views[v]` (retaining it when present in both views); `loadSnapshot()` likewise clears `state.selectedNodeId = null` if the selected node was deleted from the current view.
   - `loadSnapshot()` handles non-2xx `/api/feedback` gracefully (empty fallback `{ revision: 0, document_hash: '', threads: [], acknowledgments: [] }`), deduplicates reconnect timers, and catches SSE `loadSnapshot()` errors cleanly without unhandled promise rejections.
-- **FR-ED8 (`server.py` idle dead-host blocker — `t114 R5`):**
+- **FR-ED8 (`server.py` idle dead-host blocker & pause event flush — `t114 R5`):**
   - `CanvasServer._dispatch_once()` fetches `hello = self._owner_hello()` once and passes it to `self._current_blocker(hello)` so a dead host (`host_alive: False`) stops `_dispatch_loop()` from dispatching `tick` RPCs.
+  - `CanvasServer._poll_events_once()` serializes event pumping under `self._poll_lock`, and `POST /api/agent/pause` / `/resume` flush pending owner events (`_poll_events_once()`) before returning `200` so completed cancellations are persisted before subsequent `GET`/`POST /api/feedback` calls.
 - **FR-ED9 (`evidence.py` TOCTOU-safe watch & `context.py` strict bounds/secrets — `t114 R9`, `t113 R7`):**
   - `_stat_sig(path)` in `canvas/evidence.py` catches `OSError` directly around `os.stat(path)` (eliminating TOCTOU race) and returns `(st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)`.
   - `_parse_line_bound()` in `canvas/context.py` requires strict `isinstance(val, int)` (rejecting `bool`, `float`, and numeric `str`), and `_check_sensitive_parts()` blocks any path segment starting with `.env` (`.env`, `.env.local`, `.envrc`, `.env_prod`, `.env/token.txt`).

@@ -12,6 +12,7 @@
    - Add `"/editor.js": ("editor.js", "application/javascript; charset=utf-8")` to `STATIC_FILES`.
    - Update `PUT /api/graph` to validate/forward `author_role`, `edit_summary`, `reconcile` into `write_graph()`, broadcast `graph_updated` (plus `feedback_updated` only when `orphans_changed` is true), and gate `maybe_auto_open()` to `author_role == "agent"`.
    - `t114 R5`: In `_dispatch_once()`, call `hello = self._owner_hello()` once and pass `hello` to `_current_blocker(hello)` so dead hosts (`host_alive is False`) stop dispatch ticks.
+   - Serialize `_poll_events_once()` under `self._poll_lock` and flush `server_ref._poll_events_once()` on successful `POST /api/agent/pause` and `/resume` so buffered cancel completions persist before returning `200`.
 
 3. **Modify `canvas/cli.py`**
    - Add optional `--reconcile` (`action="store_true"`) and `--edit-summary` (`default=""`) flags to `canvas publish`, forwarding them in both HTTP `PUT /api/graph` and stopped-server `CanvasStore.write_graph()`.

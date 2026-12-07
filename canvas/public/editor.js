@@ -36,9 +36,9 @@
 
   function nextId(prefix, items) {
     const used = new Set(items.map((x) => x.id));
-    let n = items.length + 1;
-    while (used.has(`${prefix}${n}`)) n += 1;
-    return `${prefix}${n}`;
+    let id = `${prefix}${crypto.randomUUID().slice(0, 8)}`;
+    while (used.has(id)) id = `${prefix}${crypto.randomUUID().slice(0, 8)}`;
+    return id;
   }
 
   function setStatus(msg) {
@@ -115,7 +115,7 @@
       },
       client_request_id: crypto.randomUUID(),
       author_role: 'human',
-      edit_summary: summary,
+      edit_summary: String(summary).slice(0, 500),
       graph: nextGraph,
     };
     let resp;

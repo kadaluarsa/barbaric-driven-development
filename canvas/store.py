@@ -321,7 +321,7 @@ class CanvasStore:
         return sorted(p.name for p in sdir.iterdir() if p.is_file() and p.name.startswith(".") and ".tmp." in p.name)
 
     # ---- graph writes ----
-    def _sync_orphans_locked(self, sdir: Path, stage: str, slice_name: str, graph: dict) -> None:
+    def _sync_orphans_locked(self, sdir: Path, stage: str, slice_name: str, graph: dict) -> bool:
         fb_path = sdir / "feedback.json"
         try:
             fb_doc, _ = self._read_raw(fb_path)

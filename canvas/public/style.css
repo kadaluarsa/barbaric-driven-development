@@ -86,6 +86,11 @@ button:hover {
   background: var(--surface-alt);
 }
 
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 button:focus-visible,
 [data-node-id]:focus-visible,
 textarea:focus-visible,
@@ -149,6 +154,7 @@ button.active {
   font-size: 13px;
   font-weight: 600;
   fill: var(--ink);
+  user-select: none;
 }
 
 .edge-line {

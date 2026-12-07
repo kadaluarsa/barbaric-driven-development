@@ -187,11 +187,12 @@ def read_mirrored_events(repo: Path, live: dict) -> list[dict]:
     return rows
 
 
-def _stat_sig(path: Path) -> tuple[int, int] | None:
-    if not path.exists():
+def _stat_sig(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
         return None
-    st = os.stat(path)
-    return (st.st_mtime_ns, st.st_size)
+    return (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
 
 
 def evidence_watch_token(repo: Path) -> tuple:

@@ -15,6 +15,7 @@
     delivery: null,
     evidence: null,
     es: null,
+    reconnectTimer: null,
   };
 
   function el(id) {
@@ -43,6 +44,18 @@
     metaEl.textContent = `${c.repo_name} • ${c.branch} • ${c.hop} ${c.stage} ${c.slice} • rev ${c.graph_revision}`;
   }
 
+  function syncSelectionForView() {
+    if (!state.selectedNodeId) return;
+    const nodes = state.graph ? state.graph.views[state.view].nodes : [];
+    if (!nodes.some((n) => n.id === state.selectedNodeId)) {
+      state.selectedNodeId = null;
+    }
+  }
+
+  function renderEditor() {
+    if (window.CanvasEditor) window.CanvasEditor.render(state);
+  }
+
   function setView(v) {
     state.view = v;
     const isBefore = v === 'before';
@@ -50,9 +63,11 @@
     el('tab-before').classList.toggle('active', isBefore);
     el('tab-after').setAttribute('aria-selected', String(!isBefore));
     el('tab-after').classList.toggle('active', !isBefore);
+    syncSelectionForView();
     renderGraph();
     renderInspector();
     renderEvidence();
+    renderEditor();
   }
 
   function renderGraph() {
@@ -108,6 +123,10 @@
       g.addEventListener('click', () => selectNode(node.id));
       g.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') selectNode(node.id);
+        else if (window.CanvasEditor) window.CanvasEditor.onNodeKeydown(node.id, ev);
+      });
+      g.addEventListener('mousedown', (ev) => {
+        if (window.CanvasEditor) window.CanvasEditor.onNodeMousedown(node.id, ev);
       });
       svg.appendChild(g);
     }
@@ -226,6 +245,7 @@
     renderGraph();
     renderInspector();
     renderEvidence();
+    renderEditor();
   }
 
   async function loadSnapshot() {
@@ -246,20 +266,30 @@
       state.graph = null;
       state.graphError = errBody.error;
     }
-    state.feedback = await fbR.json();
+    state.feedback = fbR.ok
+      ? await fbR.json()
+      : { schema_version: 1, revision: 0, document_hash: '', threads: [], acknowledgments: [] };
     state.agent = await agR.json();
     state.delivery = await dlvR.json();
     state.evidence = evR.ok ? await evR.json() : null;
+    syncSelectionForView();
     renderContextMeta();
     renderGraph();
     renderInspector();
     renderDrawer();
     renderAgentStatus();
     renderEvidence();
+    renderEditor();
+  }
+
+  function safeReload() {
+    return loadSnapshot().catch(() => {});
   }
 
   function scheduleReconnect() {
-    setTimeout(async () => {
+    if (state.reconnectTimer) return;
+    state.reconnectTimer = setTimeout(async () => {
+      state.reconnectTimer = null;
       try {
         await loadSnapshot();
         el('offline-banner').hidden = true;
@@ -281,11 +311,11 @@
     });
     es.addEventListener('feedback_updated', () => {
       el('stream-preview').textContent = '';
-      return loadSnapshot();
+      return safeReload();
     });
-    es.addEventListener('graph_updated', () => loadSnapshot());
-    es.addEventListener('checkpoint_error', () => loadSnapshot());
-    es.addEventListener('evidence_updated', () => loadSnapshot());
+    es.addEventListener('graph_updated', () => safeReload());
+    es.addEventListener('checkpoint_error', () => safeReload());
+    es.addEventListener('evidence_updated', () => safeReload());
     es.onerror = () => {
       el('offline-banner').hidden = false;
       es.close();
@@ -371,6 +401,9 @@
       applyViewBox();
     });
     el('composer-form').addEventListener('submit', handleSubmit);
+    if (window.CanvasEditor) {
+      window.CanvasEditor.init({ getState: () => state, reload: loadSnapshot, selectNode });
+    }
 
     await loadSnapshot();
     connectEvents();

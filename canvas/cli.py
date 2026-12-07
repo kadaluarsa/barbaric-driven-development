@@ -279,6 +279,8 @@ def cmd_publish(args, repo: Path) -> dict:
         "base_document_hash": str(ctx["graph_hash"]),
         "expected_context": _expected_ctx(ctx),
         "client_request_id": rid,
+        "edit_summary": args.edit_summary,
+        "reconcile": args.reconcile,
         "graph": graph,
     }
     via_http = _server_request(repo, "PUT", "/api/graph", payload)
@@ -290,6 +292,8 @@ def cmd_publish(args, repo: Path) -> dict:
         base_document_hash=payload["base_document_hash"],
         expected_context=payload["expected_context"],
         client_request_id=rid,
+        edit_summary=args.edit_summary,
+        reconcile=args.reconcile,
     )
 
 
@@ -451,6 +455,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--file", required=True)
     p.add_argument("--context", required=True)
     p.add_argument("--client-request-id")
+    p.add_argument("--reconcile", action="store_true")
+    p.add_argument("--edit-summary", default="")
 
     p = add("feedback", cmd_feedback)
     p.add_argument("--stage")

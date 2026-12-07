@@ -307,6 +307,42 @@ button.active {
   color: var(--muted);
 }
 
+.reconciliation-banner {
+  margin-bottom: 0.5rem;
+  padding: 0.4rem 0.55rem;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  font-size: 0.8rem;
+}
+
+.editor-history,
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.45rem;
+}
+
+.editor-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-bottom: 0.6rem;
+}
+
+.editor-group input,
+.editor-group select,
+.editor-group textarea {
+  width: 100%;
+  font: inherit;
+  font-size: 0.84rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
 .review-drawer {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

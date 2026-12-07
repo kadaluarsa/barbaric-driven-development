@@ -25,6 +25,7 @@ MAX_GRAPH_BYTES = 8 * 1024 * 1024
 MAX_FEEDBACK_MUTATION_BYTES = 2 * 1024 * 1024
 MAX_MESSAGE_BYTES = 65536
 MAX_MUTATION_IDS = 1000
+MAX_EDIT_SUMMARY = 500
 
 SAFE_SEG = re.compile(r"^[A-Za-z0-9._-]+$")
 GRAPH_KEYS = {"schema_version", "title", "spec_ref", "source_tree_fingerprint", "views"}
@@ -150,6 +151,40 @@ def validate_graph(graph: dict) -> None:
                 raise ValidationError(f"dangling edge {eid} in {vname}")
             if not isinstance(e["label"], str) or e["delivery"] not in DELIVERIES:
                 raise ValidationError(f"invalid edge label or delivery on {eid}")
+
+
+def _build_reconciliation(
+    cur_doc: dict | None, graph: dict, new_rev: int, *,
+    author_role: str, edit_summary: str, reconcile: bool,
+) -> dict:
+    prev = (
+        cur_doc.get("reconciliation")
+        if isinstance(cur_doc, dict) and isinstance(cur_doc.get("reconciliation"), dict)
+        else {}
+    )
+    base = {
+        "spec_ref": graph["spec_ref"],
+        "bdd_acceptance": False,
+        "reconciled_at": None,
+        "reconciled_by": None,
+        "reconciled_revision": None,
+    }
+    if author_role == "human":
+        return {**base, "status": "human_proposed", "proposed_by": "human", "proposed_revision": new_rev, "summary": edit_summary}
+    if prev.get("status") in ("human_proposed", "unresolved_disagreement"):
+        if reconcile:
+            return {
+                **base, "status": "reconciled",
+                "proposed_by": prev.get("proposed_by"), "proposed_revision": prev.get("proposed_revision"),
+                "summary": edit_summary or str(prev.get("summary") or ""),
+                "reconciled_at": _utc_now(), "reconciled_by": "agent", "reconciled_revision": new_rev,
+            }
+        return {
+            **base, "status": "unresolved_disagreement",
+            "proposed_by": prev.get("proposed_by"), "proposed_revision": prev.get("proposed_revision"),
+            "summary": str(prev.get("summary") or ""),
+        }
+    return {**base, "status": "agent_published", "proposed_by": None, "proposed_revision": None, "summary": edit_summary}
 
 
 class CanvasStore:
@@ -310,24 +345,48 @@ class CanvasStore:
             new_rev = int(fb_doc.get("context", {}).get("revision", 0)) + 1
             fb_doc["context"] = self._live_context(stage, slice_name, new_rev)
             self._atomic_write(fb_path, fb_doc)
+        return changed
 
     def write_graph(
         self, stage: str, slice_name: str, graph: dict, *,
         base_revision: int, base_document_hash: str, expected_context: dict, client_request_id: str,
+        author_role: str = "agent", edit_summary: str = "", reconcile: bool = False,
     ) -> dict:
         validate_graph(graph)
+        if author_role not in AUTHOR_ROLES:
+            raise ValidationError(f"invalid author_role: {author_role!r}")
+        if not isinstance(edit_summary, str) or len(edit_summary) > MAX_EDIT_SUMMARY:
+            raise ValidationError(f"edit_summary must be a string up to {MAX_EDIT_SUMMARY} chars")
+        if not isinstance(reconcile, bool):
+            raise ValidationError("reconcile must be a boolean")
+        if author_role == "human" and reconcile:
+            raise ForbiddenActionError("only agent may reconcile human graph proposals")
         sdir = self.slice_dir(stage, slice_name)
-        payload_hash = _hash_payload({"op": "graph", "graph": graph})
+        payload_hash = _hash_payload({
+            "op": "graph", "graph": graph, "author_role": author_role,
+            "edit_summary": edit_summary, "reconcile": reconcile,
+        })
+        orphans_changed = [False]
 
-        def mutator(_cur, _cur_rev, _cur_hash, new_rev):
-            return dict(graph), {"revision": new_rev}, lambda: self._sync_orphans_locked(sdir, stage, slice_name, graph)
+        def mutator(cur_doc, _cur_rev, _cur_hash, new_rev):
+            rec = _build_reconciliation(
+                cur_doc, graph, new_rev, author_role=author_role, edit_summary=edit_summary, reconcile=reconcile,
+            )
+            doc = {**graph, "reconciliation": rec}
+            stored = {"revision": new_rev, "reconciliation": rec, "bdd_acceptance": False}
 
-        return self._mutate_doc(
+            def after():
+                orphans_changed[0] = bool(self._sync_orphans_locked(sdir, stage, slice_name, graph))
+
+            return doc, stored, after
+
+        res = self._mutate_doc(
             sdir / "graph.json", stage, slice_name,
             expected_context=expected_context, client_request_id=client_request_id, payload_hash=payload_hash,
             base_revision=base_revision, base_document_hash=base_document_hash,
             require_existing=False, mutator=mutator, max_bytes=MAX_GRAPH_BYTES,
         )
+        return {**res, "orphans_changed": orphans_changed[0]}
 
     # ---- feedback writes ----
     def _anchor_exists(self, g_doc: dict | None, view: str, anchor_kind: str, anchor_id: str) -> bool:

@@ -138,7 +138,7 @@ def _check_sensitive_parts(parts: tuple[str, ...]) -> None:
     if any(p in FORBIDDEN_DIRS for p in lower) or lower[:2] == (".cascade", "canvas"):
         raise SourceRefError("forbidden sensitive directory")
     base = lower[-1] if lower else ""
-    if base == ".env" or base.startswith(".env.") or base.endswith(FORBIDDEN_SUFFIXES):
+    if any(p.startswith(".env") for p in lower) or base.endswith(FORBIDDEN_SUFFIXES):
         raise SourceRefError(f"forbidden sensitive file: {base}")
     if any(tok in part for part in lower for tok in FORBIDDEN_TOKENS):
         raise SourceRefError(f"forbidden credential path: {'/'.join(parts)}")
@@ -147,12 +147,9 @@ def _check_sensitive_parts(parts: tuple[str, ...]) -> None:
 def _parse_line_bound(val, default: int) -> int:
     if val is None:
         return default
-    if isinstance(val, bool):
+    if type(val) is not int:
         raise SourceRefError(f"invalid line bound: {val!r}")
-    try:
-        return max(1, int(val))
-    except (TypeError, ValueError):
-        raise SourceRefError(f"invalid line bound: {val!r}") from None
+    return max(1, val)
 
 
 def read_source_ref(repo: Path, ref: dict) -> dict:
@@ -235,6 +232,7 @@ def read_context(
     disk_status = "clean"
     source_refs: list[dict] = []
     orphan_temps: list[str] = []
+    reconciliation = None
     if st and sl:
         orphan_temps = store.scan_orphan_temps(st, sl)
         try:
@@ -245,6 +243,7 @@ def read_context(
         if g_doc is not None:
             graph_rev = int(g_doc["context"]["revision"])
             graph_hash = g_doc["document_hash"]
+            reconciliation = g_doc.get("reconciliation")
             for vname in ("before", "after"):
                 for node in (g_doc.get("views", {}).get(vname, {}).get("nodes") or []):
                     for ref in node.get("source_refs") or []:
@@ -276,6 +275,7 @@ def read_context(
         "orphan_temp_files": orphan_temps,
         "disk_status": disk_status,
         "evidence_freshness": ev["freshness"],
+        "reconciliation": reconciliation,
         "capabilities": capabilities or {"mode": "disconnected", "connected": False, "auto_delivery": False},
         "laws": read_laws(repo),
         "critique": read_critique(repo, st, sl),

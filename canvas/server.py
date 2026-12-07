@@ -53,6 +53,7 @@ STATIC_FILES = {
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/review.js": ("review.js", "application/javascript; charset=utf-8"),
     "/evidence.js": ("evidence.js", "application/javascript; charset=utf-8"),
+    "/editor.js": ("editor.js", "application/javascript; charset=utf-8"),
 }
 DEFAULT_TICK_BUDGET_S = 600.0
 _UNSET = object()
@@ -308,9 +309,10 @@ class CanvasServer:
                         self.latencies[m["id"]] = {"message_id": m["id"], "submitted_at": now, "receipt_ms": 0.0}
 
     def _dispatch_once(self) -> None:
-        if not self.auto_dispatch or not self.is_connected():
+        if not self.auto_dispatch or self.queue.queued_count() == 0:
             return
-        if self.queue.queued_count() == 0 or self._current_blocker() is not None:
+        hello = self._owner_hello()
+        if hello is None or self._current_blocker(hello) is not None:
             return
         owner_mod.request(self.repo, {"op": "tick", "now": time.time(), "budget": DEFAULT_TICK_BUDGET_S}, timeout=None)
 
@@ -642,16 +644,23 @@ class CanvasServer:
                 try:
                     data = self._read_json(MAX_GRAPH_BYTES)
                     st, sl = self._slice()
+                    role = data.get("author_role", "agent")
                     res = server_ref.store.write_graph(
                         st, sl, data.get("graph"),
                         base_revision=_safe_int(data.get("base_revision"), "base_revision", -1),
                         base_document_hash=str(data.get("base_document_hash", "")),
                         expected_context=data.get("expected_context"),
                         client_request_id=str(data.get("client_request_id", "")),
+                        author_role=role,
+                        edit_summary=data.get("edit_summary", ""),
+                        reconcile=data.get("reconcile", False),
                     )
                     if not res.get("duplicate"):
                         server_ref.broadcast("graph_updated", {"revision": res["revision"], "document_hash": res["document_hash"]})
-                        server_ref.maybe_auto_open(st, sl, hop_state(server_ref.repo)["hop"])
+                        if res.get("orphans_changed"):
+                            server_ref.broadcast("feedback_updated", {"revision": res["revision"]})
+                        if role == "agent":
+                            server_ref.maybe_auto_open(st, sl, hop_state(server_ref.repo)["hop"])
                     self._send_json(200, res)
                 except StoreError as exc:
                     self._send_json(exc.status_code, {"error": str(exc)})

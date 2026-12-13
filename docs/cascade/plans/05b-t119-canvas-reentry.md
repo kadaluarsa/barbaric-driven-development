@@ -81,6 +81,14 @@ and the t112–t116 canvas suites stay green.
   no line outside the spec; a survivor that is truly equivalent needs a signed row, else a send-back to GENERATE.
 - The t116 capture test reads `srv.launch_secret` after start. `mint_launch` must keep that attribute name.
 
+## Round 2 (send-back 2026-12-14)
+
+Round 1 got `T119 90/90`, green t112–t116 suites and `MUTANTS 39/40`; the survivor `32a4fb22` is
+`start_new_session=True` → `False` on the `bdd canvas open` launcher, and the oracle did not read the launcher's
+session. Round 2 adds one AC5 check: the slow test launcher writes its session id, and it must not be the test
+process's session. The goal in step 1 does not change. EXECUTE round 2 builds from a clean tree: it re-applies the
+round 1 change (kept as a patch outside the repository), checks it against R1–R6, and runs step 6 again.
+
 ## Ask of you
 
 - The default in spec `## Decisions` (`--print` prints JSON). Reject it at this edge if you want a plain URL line.

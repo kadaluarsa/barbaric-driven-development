@@ -232,7 +232,7 @@ flowchart TD
 - **AC5** `open` starts `CANVAS_OPEN_CMD` once with the URL, prints `{"opened": true}` and no URL or secret, and the
   URL signs in. A launcher that fails gives a non-zero exit that names `--print`. With no `CANVAS_OPEN_CMD`, `open`
   starts `open` (macOS) or `xdg-open` (other) from `PATH` with the URL. A launcher that still runs after 3 s counts
-  as opened, and `open` returns in less than 10 s. With two bare secrets (no `launch=` before them) in a published
+  as opened, and `open` returns in less than 10 s. The launcher runs in its own session (R3.5; round 2). With two bare secrets (no `launch=` before them) in a published
   graph, no secret that the run saw is in the event stream, `GET /api/export?format=md`, `status` output or
   `server.log`, and no secret that `/api/launch` made is in `server.json`.
 - **AC6** A graph exists; a restart with `--open` starts `CANVAS_OPEN_CMD` once at start with a URL whose secret is
@@ -257,11 +257,25 @@ flowchart TD
   `bdd canvas open`, `/api/launch`, `--open`, `hashchange` and `Markdown`; README names the current release,
   `t118 in 3.5.14` and `t119 in 3.5.15`.
 
-On the tree before the fix (measured at GENERATE, `T119 27/72`), every AC fails. The checks that pass before the
+On the tree before the fix (measured at GENERATE round 2, `T119 27/73`), every AC fails. The checks that pass before the
 fix are behaviour the fix must keep: a second use and an expired or foreign request are refused, nothing leaks into
 the event stream, `status`, `server.log` or `server.json`, `--open` without a graph opens at the first publish only,
 a corrupt graph or a missing slice does not stop `serve --open`, and `canvas/public` uses no HTML-parsing API
 (`fails-before-fix: yes` in the oracle manifest).
+
+### Round 2 (send-back 2026-12-14, chosen in the permission dialog)
+
+EXECUTE round 1 reached `T119 90/90`, kept the t112–t116 suites green, and reached `MUTANTS 39/40` (the 40 lowest ids
+of 91). The survivor `32a4fb22` changes `start_new_session=True` to `False` on the `bdd canvas open` launcher
+(`canvas/cli.py:263`). The mutant is not equivalent: without its own session, the launcher stays in the terminal's
+session, so a Ctrl-C or a hangup during the 3 s wait also stops it. The round 1 oracle did not see it, because no
+check read the launcher's session.
+
+- **AC5 (added check)** The slow test launcher writes its session id (`os.getsid(0)`) to a file before it sleeps. AC5
+  checks that this id is a number and is not the session id of the test process, which starts the CLI in its own
+  session. A launcher started with `start_new_session=True` has its own session id.
+- R1–R6 do not change. R3.5 already says "in a new session". The other AC checks do not change.
+- The oracle as a whole still fails before the fix (`T119 27/73`).
 
 ## Out of Scope
 

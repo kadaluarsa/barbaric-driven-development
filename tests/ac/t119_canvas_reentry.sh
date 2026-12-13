@@ -23,6 +23,7 @@ SH
 cat > "$BIN/slow-open" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$1" >> "$T119_OPEN_LOG"
+python3 -c 'import os; print(os.getsid(0))' > "$T119_SID_FILE"   # round 2: the launcher's session id
 exec sleep 15
 SH
 # Stand-ins for the platform launchers, found first on PATH when CANVAS_OPEN_CMD is unset.
@@ -31,6 +32,7 @@ for name in open xdg-open; do
 done
 chmod +x "$BIN/codex" "$BIN/fake-open" "$BIN/slow-open" "$BIN/open" "$BIN/xdg-open"
 export PATH="$BIN:$PATH" CANVAS_OPEN_CMD="$BIN/fake-open" T119_OPEN_LOG="$TMP/open.log" T119_FALLBACK_LOG="$TMP/fallback.log"
+export T119_SID_FILE="$TMP/launcher.sid"
 : > "$T119_OPEN_LOG"
 : > "$T119_FALLBACK_LOG"
 
@@ -303,6 +305,11 @@ def AC5():
         SEEN.add(ss)
     check("AC5 a launcher that is still running after 3 s counts as opened, and open returns within 10 s",
           rc == 0 and data.get("opened") is True and len(logged) == 1 and 2.5 <= took < 10, (rc, round(took, 1), txt))
+    sid_file = os.environ["T119_SID_FILE"]
+    sid = open(sid_file).read().strip() if os.path.isfile(sid_file) else ""
+    # cli() starts the CLI in this process's session; a launcher in the same session dies with a Ctrl-C or a hangup.
+    check("AC5 open starts the launcher in its own session, apart from the terminal that ran open",
+          sid.isdigit() and int(sid) != os.getsid(0), (sid, os.getsid(0)))
     _, a, _ = cli(R1, "open", "--print")
     _, b, _ = cli(R1, "open", "--print")
     sa, sb = secret_of(a.get("url")), secret_of(b.get("url"))

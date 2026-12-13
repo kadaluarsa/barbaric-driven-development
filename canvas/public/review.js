@@ -3,6 +3,9 @@
 (function () {
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const BASE_VB = { x: 0, y: 0, w: 900, h: 520 };
+  const SIGN_IN_TEXT = 'Not signed in to this canvas. Run bdd canvas open in the repository terminal. '
+    + 'With the plugin only, type /canvas open in Claude Code.';
+  const INLINE_MARKS = [['`', 'code'], ['**', 'strong'], ['*', 'em']];
   const state = {
     view: 'after',
     selectedNodeId: null,
@@ -37,11 +40,76 @@
     return node;
   }
 
-  function renderContextMeta() {
+  // t119 R4.3: a header field that is missing, null, empty or not text shows a dash, never undefined.
+  function field(v) {
+    return typeof v === 'number' || (typeof v === 'string' && v !== '') ? String(v) : '—';
+  }
+
+  function renderContextMeta(c) {
     const metaEl = el('context-meta');
     if (!metaEl) return;
-    const c = state.context;
-    metaEl.textContent = `${c.repo_name} • ${c.branch} • ${c.hop} ${c.stage} ${c.slice} • rev ${c.graph_revision}`;
+    metaEl.textContent = `${field(c.repo_name)} • ${field(c.branch)} • ${field(c.hop)} ${field(c.stage)} `
+      + `${field(c.slice)} • rev ${field(c.graph_revision)}`;
+  }
+
+  // t119 R4.1: older pages and fixtures have no #auth-banner, so every use checks it exists.
+  function setAuthBanner(shown) {
+    const banner = el('auth-banner');
+    if (!banner) return;
+    banner.textContent = SIGN_IN_TEXT;
+    banner.hidden = !shown;
+  }
+
+  // t119 R4.6.3: the token at i — a code, strong or em span, or the marker or character there as plain text. The
+  // token always ends after i, so the line is read once from left to right.
+  function inlineToken(line, i) {
+    const hit = INLINE_MARKS.find(([mark]) => line.startsWith(mark, i));
+    if (!hit) return { tag: null, text: line[i], end: i + 1 };
+    const [mark, tag] = hit;
+    const close = line.indexOf(mark, i + mark.length);
+    const inner = line.slice(i + mark.length, Math.max(close, i + mark.length));
+    const bounded = tag === 'code' || inner.trim() === inner;
+    if (inner && bounded) return { tag, text: inner, end: i + 2 * mark.length + inner.length };
+    return { tag: null, text: mark, end: i + mark.length };
+  }
+
+  function renderLine(parent, line) {
+    let plain = '';
+    for (let i = 0; i < line.length;) {
+      const tok = inlineToken(line, i);
+      if (tok.tag) {
+        if (plain) parent.appendChild(document.createTextNode(plain));
+        plain = '';
+        parent.appendChild(textEl(tok.tag, tok.text));
+      } else {
+        plain += tok.text;
+      }
+      i = tok.end;
+    }
+    if (plain) parent.appendChild(document.createTextNode(plain));
+  }
+
+  // t119 R4.6: one thread message in a div.thread-message, built from DOM nodes only (no HTML parsing).
+  function renderMessage(body, prefix) {
+    const box = document.createElement('div');
+    box.className = 'thread-message';
+    if (prefix) box.appendChild(document.createTextNode(prefix));
+    const lines = String(body).split('\n');
+    let afterText = false;
+    for (let i = 0; i < lines.length; i += 1) {
+      if (lines[i].startsWith('```')) {
+        const close = lines.findIndex((l, j) => j > i && l.startsWith('```'));
+        const stop = close < 0 ? lines.length : close;
+        box.appendChild(textEl('pre', lines.slice(i + 1, stop).join('\n')));
+        i = stop;
+        afterText = false;
+      } else {
+        if (afterText) box.appendChild(document.createElement('br'));
+        renderLine(box, lines[i]);
+        afterText = true;
+      }
+    }
+    return box;
   }
 
   function syncSelectionForView() {
@@ -191,7 +259,7 @@
         const box = document.createElement('div');
         box.appendChild(textEl('strong', `Thread ${th.id} (${th.state})`));
         for (const m of th.messages) {
-          box.appendChild(textEl('p', `[${m.author_role}] ${m.body}`));
+          box.appendChild(renderMessage(m.body, `[${m.author_role}] `));
         }
         thEl.appendChild(box);
       }
@@ -210,7 +278,7 @@
       if (th.orphaned) {
         const item = document.createElement('div');
         item.appendChild(textEl('strong', `Orphaned (${th.anchor_id}):`));
-        for (const m of th.messages) item.appendChild(textEl('p', m.body));
+        for (const m of th.messages) item.appendChild(renderMessage(m.body, ''));
         orphEl.appendChild(item);
       }
     }
@@ -257,6 +325,12 @@
       fetch('/api/delivery'),
       fetch('/api/evidence'),
     ]);
+    if (ctxR.status === 401) {
+      renderContextMeta({});
+      setAuthBanner(true);
+      return false;
+    }
+    setAuthBanner(false);
     state.context = await ctxR.json();
     if (gR.ok) {
       state.graph = await gR.json();
@@ -273,13 +347,14 @@
     state.delivery = await dlvR.json();
     state.evidence = evR.ok ? await evR.json() : null;
     syncSelectionForView();
-    renderContextMeta();
+    renderContextMeta(state.context);
     renderGraph();
     renderInspector();
     renderDrawer();
     renderAgentStatus();
     renderEvidence();
     renderEditor();
+    return true;
   }
 
   function safeReload() {
@@ -291,9 +366,9 @@
     state.reconnectTimer = setTimeout(async () => {
       state.reconnectTimer = null;
       try {
-        await loadSnapshot();
+        const signedIn = await loadSnapshot();
         el('offline-banner').hidden = true;
-        connectEvents();
+        if (signedIn) connectEvents();
       } catch (_err) {
         el('offline-banner').hidden = false;
         scheduleReconnect();
@@ -376,10 +451,14 @@
     }
   }
 
-  async function bootstrap() {
+  function launchSecret() {
     const hash = location.hash;
     const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : '');
-    const secret = params.get('launch');
+    return params.get('launch');
+  }
+
+  // The fragment leaves the address bar before the secret goes to the server.
+  async function authenticate(secret) {
     history.replaceState(null, '', location.pathname + location.search);
     if (secret) {
       await fetch('/api/session', {
@@ -388,6 +467,20 @@
         body: JSON.stringify({ launch_secret: secret }),
       });
     }
+  }
+
+  // t119 R4.5: a new #launch= fragment in an open tab signs in again; the controls stay bound once.
+  async function onHashChange() {
+    const secret = launchSecret();
+    if (!secret) return;
+    await authenticate(secret);
+    const signedIn = await loadSnapshot();
+    if (state.es) state.es.close();
+    if (signedIn) connectEvents();
+  }
+
+  async function bootstrap() {
+    await authenticate(launchSecret());
 
     el('tab-before').addEventListener('click', () => setView('before'));
     el('tab-after').addEventListener('click', () => setView('after'));
@@ -410,9 +503,9 @@
     if (window.CanvasExport) {
       window.CanvasExport.init({ getState: () => state, reload: loadSnapshot });
     }
+    if (typeof window.addEventListener === 'function') window.addEventListener('hashchange', onHashChange);
 
-    await loadSnapshot();
-    connectEvents();
+    if (await loadSnapshot()) connectEvents();
   }
 
   document.addEventListener('DOMContentLoaded', bootstrap);

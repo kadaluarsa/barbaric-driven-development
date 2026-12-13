@@ -395,3 +395,28 @@ button.active {
     align-items: flex-start;
   }
 }
+
+/* t119: thread messages render a safe Markdown subset */
+.thread-message {
+  margin: 0.35rem 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.thread-message code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+  padding: 0 0.2em;
+  border-radius: 3px;
+  background: rgba(127, 127, 127, 0.15);
+}
+
+.thread-message pre {
+  margin: 0.35rem 0;
+  padding: 0.5rem;
+  overflow-x: auto;
+  white-space: pre;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+  background: rgba(127, 127, 127, 0.12);
+}

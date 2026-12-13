@@ -125,3 +125,6 @@ REGRESS: bash tests/ac/t116_stage10_punch.sh
 
 ### t117-canvas-state-ignore
 REGRESS: bash tests/ac/t117_canvas_state_ignore.sh
+
+### t118-canvas-entry-points
+REGRESS: bash tests/ac/t118_canvas_entry_points.sh

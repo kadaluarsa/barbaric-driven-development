@@ -1,5 +1,26 @@
 # Changelog
 
+## 3.5.15 — 2026-12-14
+
+A user can get back into the canvas browser view at any time. (05b t119-canvas-reentry)
+
+- **`bdd canvas open`** (plugin: `/canvas open`) opens a signed-in view. It asks the running server for a new one-time
+  URL through **`POST /api/launch`**: the CLI's bearer token only, `403` for any request with an `Origin` header, `401`
+  without the token, `400` for a body other than `{}`. A URL works once and for 120 s (`CANVAS_LAUNCH_TTL_S` can only
+  shorten it), a new URL cancels the one before it, and `GET /api/export` removes every secret the server made.
+  `--print` prints `{"url", "expires_in"}` for a machine without a browser launcher. With no server it says
+  `no canvas server is running` and names `bdd canvas serve`. A launcher that still runs after 3 s counts as opened.
+- **`serve` and `start --serve`** print `"open": "bdd canvas open"` and still no secret.
+- **`--open`** also opens at start when the current slice already has a graph, with a new secret; a corrupt graph or
+  no current slice opens nothing and the server still starts.
+- **Signed-out page.** `#auth-banner` says `Not signed in to this canvas. Run bdd canvas open in the repository
+  terminal.` with a `/canvas open` hint for plugin users; the header shows `—`, never `undefined`; no stream and no
+  retry while signed out (also after a server restart).
+- **`hashchange`** sign-in: a new `#launch=` URL in an open tab removes the fragment, signs in, reloads the snapshot
+  and reopens the event stream, without binding the controls twice.
+- **Markdown** subset in thread messages: inline code, `**bold**`, `*italic*`, fenced code and line breaks, built from
+  DOM nodes only; raw HTML, links, lists and headings stay text.
+
 ## 3.5.14 — 2026-12-13
 
 A user who upgrades BDD can start the canvas, from the terminal or from the plugin. (05b t118-canvas-entry-points)

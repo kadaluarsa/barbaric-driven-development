@@ -10,6 +10,7 @@ import fcntl
 import http.client
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -26,6 +27,11 @@ from .context import read_context
 from .evidence import DEFAULT_TIMEOUT_S, EvidenceError, collect_evidence, read_evidence_bundle
 from .queue import ConflictError, FeedbackQueue, PayloadTooLargeError, QueueOverflowError
 from .store import CanvasStore, StoreError
+
+
+NO_SERVER = "no canvas server is running for this repository; start one with `bdd canvas serve`"
+PRINT_HINT = "run `bdd canvas open --print` and open the URL yourself"
+LAUNCH_WAIT_S = 3.0
 
 
 class CliError(Exception):
@@ -121,7 +127,7 @@ def _maybe_start_server(args, repo: Path, res: dict) -> dict:
     srv = server_mod.launch_server(repo, port=args.port, auto_open=args.open, auto_dispatch=True)
     if "error" in srv:
         raise CliError(srv["error"])
-    return {**res, "server": srv}
+    return {**res, "server": srv, "open": server_mod.OPEN_HINT}
 
 
 def cmd_start(args, repo: Path) -> dict:
@@ -247,6 +253,31 @@ def cmd_serve(args, repo: Path) -> dict:
     if "error" in res:
         raise CliError(res["error"])
     return res
+
+
+def _open_url(url: str) -> None:
+    """t119 R3.5: start the browser launcher in a new session; exit 0, or still running after 3 s, is success."""
+    cmd = os.environ.get("CANVAS_OPEN_CMD") or ("open" if sys.platform == "darwin" else "xdg-open")
+    try:
+        code = subprocess.Popen([cmd, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True).wait(timeout=LAUNCH_WAIT_S)
+        if code:
+            raise subprocess.CalledProcessError(code, cmd)
+    except subprocess.TimeoutExpired:
+        pass   # the launcher still runs and keeps the browser (B9)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise CliError(f"could not open a browser ({exc}); {PRINT_HINT}") from None
+
+
+def cmd_open(args, repo: Path) -> dict:
+    """t119 R3: a one-time launch URL from the running server; opened here, or printed with --print."""
+    data = _server_request(repo, "POST", "/api/launch", {})
+    if data is None:
+        raise CliError(NO_SERVER)
+    if args.print:
+        return {"url": data["url"], "expires_in": data["expires_in"]}
+    _open_url(data["url"])
+    return {"opened": True, "expires_in": data["expires_in"]}
 
 
 def cmd_serve_stop(args, repo: Path) -> dict:
@@ -529,6 +560,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--no-auto-dispatch", dest="auto_dispatch", action="store_false")
     p.add_argument("--foreground", action="store_true")
     add("serve-stop", cmd_serve_stop)
+    add("open", cmd_open).add_argument("--print", action="store_true")
 
     p = add("ask", cmd_ask)
     p.add_argument("--body", required=True)

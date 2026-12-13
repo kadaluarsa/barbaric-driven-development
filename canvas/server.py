@@ -58,7 +58,20 @@ STATIC_FILES = {
     "/export.js": ("export.js", "application/javascript; charset=utf-8"),
 }
 DEFAULT_TICK_BUDGET_S = 600.0
+LAUNCH_TTL_MAX_S = 120
+OPEN_HINT = "bdd canvas open"
 _UNSET = object()
+
+
+def launch_ttl(raw: str | None) -> float:
+    """The lifetime of a minted launch secret (t119 B2): CANVAS_LAUNCH_TTL_S can only make it shorter than 120 s."""
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return LAUNCH_TTL_MAX_S
+    if not 0 < val <= LAUNCH_TTL_MAX_S:
+        return LAUNCH_TTL_MAX_S
+    return int(val) if val.is_integer() else val
 
 
 def _safe_int(val, field: str, default: int | None = None) -> int:
@@ -177,6 +190,9 @@ class CanvasServer:
         self.bearer_token = secrets.token_hex(32)
         self.launch_secret = secrets.token_hex(32)
         self.launch_consumed = False
+        self.launch_expires: float | None = None   # the start-up secret has no expiry (t119 B3)
+        self.launch_ttl = launch_ttl(os.environ.get("CANVAS_LAUNCH_TTL_S"))
+        self.issued_secrets: set[str] = set()      # every secret minted in this run, for the export scrubber
         self.sessions: set[str] = set()
         self.auth_lock = threading.Lock()
         self.sse_lock = threading.Lock()
@@ -264,6 +280,26 @@ class CanvasServer:
         if changed:
             self.broadcast("evidence_updated", {})
 
+    def mint_launch(self) -> str:
+        """A new one-time launch secret that replaces the current one, used or not (t119 R1.2); returns its URL."""
+        secret = secrets.token_hex(32)
+        with self.auth_lock:
+            self.launch_secret = secret
+            self.launch_consumed = False
+            self.launch_expires = time.monotonic() + self.launch_ttl
+            self.issued_secrets.add(secret)
+        return f"http://127.0.0.1:{self.port}/#launch={secret}"
+
+    def _open_at_start(self) -> None:
+        """t119 R2.2: with --open, open once at start when the current slice already has a graph."""
+        hs = hop_state(self.repo)
+        try:
+            graph = self.store.read_graph(hs["stage"], hs["slice"])
+        except (StoreError, OSError):
+            return
+        if graph is not None:
+            self.maybe_auto_open(hs["stage"], hs["slice"], hs["hop"])
+
     def maybe_auto_open(self, stage: str, slice_name: str, hop: str) -> bool:
         if not self.auto_open:
             return False
@@ -272,7 +308,7 @@ class CanvasServer:
             if key in self._opened_checkpoints:
                 return False
             self._opened_checkpoints.add(key)
-        launch_url = f"http://127.0.0.1:{self.port}/#launch={self.launch_secret}"
+        launch_url = self.mint_launch()
         open_cmd = os.environ.get("CANVAS_OPEN_CMD")
         cmd = [open_cmd, launch_url] if open_cmd else (["open", launch_url] if sys.platform == "darwin" else ["xdg-open", launch_url])
         try:
@@ -491,6 +527,29 @@ class CanvasServer:
                     return False
                 return True
 
+            def _bearer_ok(self) -> bool:
+                supplied = (self.headers.get("Authorization") or "").encode("utf-8")
+                return secrets.compare_digest(supplied, f"Bearer {server_ref.bearer_token}".encode("utf-8"))
+
+            def _has_session(self) -> bool:
+                jar = dict(part.strip().partition("=")[::2] for part in (self.headers.get("Cookie") or "").split(";"))
+                with server_ref.auth_lock:
+                    return jar.get("bdd_canvas_session") in server_ref.sessions
+
+            def _handle_launch(self) -> None:
+                """POST /api/launch (t119 R1): the CLI's bearer token mints a one-time launch URL; a browser never can."""
+                if self.headers.get("Origin") is not None:
+                    self._send_json(403, {"error": "browser origin"})
+                    return
+                if not self._bearer_ok():
+                    self._send_json(403 if self._has_session() else 401, {"error": "unauthorized"})
+                    return
+                data = self._read_json(4096) if self.headers.get("Content-Length", "0") != "0" else {}
+                if data:
+                    raise ValidationError("the launch body must be empty or {}")
+                url = server_ref.mint_launch()
+                self._send_json(200, {"url": url, "expires_in": server_ref.launch_ttl})
+
             def _require_api(self, parsed) -> bool:
                 auth_kind = None
                 auth_h = self.headers.get("Authorization") or ""
@@ -614,7 +673,7 @@ class CanvasServer:
                             return
                         view = (qs.get("view") or ["after"])[0]
                         with server_ref.auth_lock:
-                            sess_secrets = list(server_ref.sessions)
+                            sess_secrets = [*server_ref.sessions, *server_ref.issued_secrets]
                         raw_out, ctype, _ = cap_mod.export_review(
                             server_ref.repo, fmt=fmt, view=view, include_stderr=False, extra_secrets=sess_secrets,
                         )
@@ -696,6 +755,8 @@ class CanvasServer:
                 parsed = urllib.parse.urlsplit(self.path)
                 path = parsed.path
                 try:
+                    if path == "/api/launch":
+                        return self._handle_launch()
                     if path == "/api/session":
                         if self.headers.get("Origin") not in self._allowed_origins():
                             self._send_json(403, {"error": "missing same-origin Origin header"})
@@ -703,7 +764,9 @@ class CanvasServer:
                         data = self._read_json(65536)
                         supplied = str(data.get("launch_secret") or "")
                         with server_ref.auth_lock:
-                            if server_ref.launch_consumed or not secrets.compare_digest(supplied, server_ref.launch_secret):
+                            expires = server_ref.launch_expires
+                            expired = expires is not None and time.monotonic() > expires
+                            if expired or server_ref.launch_consumed or not secrets.compare_digest(supplied, server_ref.launch_secret):
                                 self._send_json(401, {"error": "invalid or consumed launch_secret"})
                                 return
                             server_ref.launch_consumed = True
@@ -865,9 +928,11 @@ class CanvasServer:
         self._reconcile_canonical_to_outbox()
         threading.Thread(target=self._dispatch_loop, daemon=True).start()
         threading.Thread(target=self._event_pump_loop, daemon=True).start()
+        self._open_at_start()
         return {
             "url": f"http://127.0.0.1:{self.port}", "port": self.port, "pid": os.getpid(),
             "connection_file": str(conn_file), "mode": self.capabilities()["mode"], "status": "running",
+            "open": OPEN_HINT,
         }
 
     def install_signal_handlers(self) -> None:

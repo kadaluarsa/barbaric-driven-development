@@ -362,9 +362,10 @@ inst() {  # inst <pack dir> <target> [flags]
   local src="$1" dst="$2"; shift 2
   mkdir -p "$dst"; ( cd "$dst" && git init -q )
   ( HOME="$TMP/nohome" bash "$src/install.sh" "$@" --no-plugin "$dst" >/dev/null 2>&1 )
-  # Ignore only the specific paths accepted after t69, including t83's standalone shared skill.
+  # Ignore only the specific paths accepted after t69, including t83's standalone shared skill and t118's /canvas
+  # (human decision 2026-12-13).
   ( cd "$dst" && find . -path ./.git -prune -o -type f -print | grep -v '/\.cascade/' \
-      | grep -vE '^\./(docs/cascade/hop-state\.template\.md|tests/drift\.sh|evals/hops/t82-[^/]+\.md|\.claude/skills/bdd-work/SKILL\.md|\.agents/skills/bdd-work/SKILL\.md)$' \
+      | grep -vE '^\./(docs/cascade/hop-state\.template\.md|tests/drift\.sh|evals/hops/t82-[^/]+\.md|\.claude/skills/bdd-work/SKILL\.md|\.agents/skills/bdd-work/SKILL\.md|\.claude/commands/canvas\.md)$' \
       | grep -vxE '\./tests/lib/(gradle_tuning|nightly_plan|goal_history|regress_lines|carry_out|test_count|watchdog|recall|oracle|builders|route|scorecard|effort|goal_cache|doc_parts|briefs|mutants|escalate)\.py|\./tests/(goal|regress|oracle|switch|handover|scorecard|effort|doc_parts|briefs|patterns|mutants)\.sh|\./docs/cascade/(goal|regress)\.template\.md|\./docs/cascade/regress\.md' | sort )
 }
 OLDPACK="$TMP/oldpack"; mkdir -p "$OLDPACK"; git -C "$ROOT" archive "$BASELINE" | tar -x -C "$OLDPACK"

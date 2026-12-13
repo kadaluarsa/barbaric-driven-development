@@ -14,7 +14,7 @@ a cap (10, or a `GOAL_CARRY_MAX` the human signs in the envelope) — see USAGE.
 
 ```
 GOAL_STAGE: 05b
-GOAL_SLICE: t117-canvas-state-ignore
+GOAL_SLICE: t118-canvas-entry-points
 ```
 
 ## Format
@@ -29,8 +29,10 @@ Only lines starting at column 0 are read. The examples below are indented, so no
 - Every in-force D# from `envelope.md` must appear as a validator (its `check:` command, verbatim) or be waived (I13).
 - Clear this file on send-back (I9): `bash tests/goal.sh reset`.
 
+VALIDATOR: bash tests/ac/t118_canvas_entry_points.sh
 VALIDATOR: bash tests/ac/t117_canvas_state_ignore.sh
-VALIDATOR: bash tests/ac/t110_lesson_escalation.sh
 VALIDATOR: bash tests/mutants.sh
 VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400
 VALIDATOR: bash tests/ac/codex_compatibility.sh
+VALIDATOR: bash tests/ac/t112_canvas_review.sh
+VALIDATOR: bash tests/enforcement.sh # standing

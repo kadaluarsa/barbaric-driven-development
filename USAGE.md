@@ -918,7 +918,12 @@ The interactive architecture canvas is an optional, loopback-only (`127.0.0.1`) 
 existing BDD flow. Turning it off or deleting `canvas/` never changes any BDD hook, gate, or law (`D1` prompt budget is
 untouched).
 
-- **Entry point.** Run `bdd canvas <subcommand>` (when `install-global.sh` is installed) or `python3 -m canvas <subcommand>`. Each subcommand emits JSON on stdout and exits nonzero on error (`serve --foreground` emits a startup JSON object and a final `{"status": "stopped"}` JSON object on `SIGTERM`).
+- **Entry point.** Each subcommand emits JSON on stdout and exits nonzero on error (`serve --foreground` emits a startup JSON object and a final `{"status": "stopped"}` JSON object on `SIGTERM`). Start it the way you installed BDD (t118):
+  - **Standalone:** `bdd canvas <subcommand>` after `bash <pack>/install-global.sh`. `bdd` finds the pack in `$BDD_PACK`, then `~/.config/bdd/pack`, then the bdd plugin's install path in `~/.claude/plugins/installed_plugins.json`; `bdd pack` prints the one it uses.
+  - **Plugin:** `/canvas <subcommand>` (or `/bdd:canvas <subcommand>`) in Claude Code. Only you can start it — the agent cannot — and it refuses `approve`.
+  - **Pack checkout:** `python3 -m canvas <subcommand>` from the root of the pack checkout. A user repository has no `canvas/`, so it does not work there.
+- **Upgrading from 3.5.13 or earlier.** Run `bash <pack>/install-global.sh` once: the old `bdd` script cannot update itself. After that, `bdd upgrade` pulls the pack and reinstalls the script from it, and an unknown subcommand exits 2 with the same hint.
+- **Doctor.** In a repository without `canvas/`, `tests/doctor.sh` says `optional companion absent from this repository — available at <pack>` when the plugin root, `bdd pack` or the plugin record has the companion. The line never counts toward `DOCTOR k/n`.
 - **Verify a native host once.** `bdd canvas probe --host codex --live` or `bdd canvas probe --host claude-code --live` verifies host version, hooks, auth, and phase scope, writing `.cascade/canvas/probe-<host>.json`.
 - **Connected review (bridge + server).** `bdd canvas start --host <codex|claude-code> --serve --open` launches the detached `BridgeOwner` (`.cascade/canvas/owner.sock`, mode `0600`) and the loopback HTTP/SSE server (`.cascade/canvas/server.json`, mode `0600`). Reconnect to an existing bridge session with `bdd canvas connect --host <host> --session <id> --serve`. Stop with `bdd canvas serve-stop` and `bdd canvas stop`.
 - **Disconnected review (server only).** `bdd canvas serve --open` starts the loopback review UI without a live host bridge (`--foreground` stays attached and cleans up `server.json`/`server.pid` on `SIGTERM`).

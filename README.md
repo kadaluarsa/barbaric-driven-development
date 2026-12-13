@@ -57,9 +57,14 @@ Then open any repo and type what you want built. That's the install.
 | A question is not a hop | [Stop hook](USAGE.md#b26-a-question-is-not-a-hop-t105) | `tests/ac/t105_question_not_a_hop.sh` |
 | Optional connected canvas review, evidence, editing & capture | [Canvas review](USAGE.md#b30-optional-connected-canvas-review-evidence-editing--capture-t111t116), [canvas spec](docs/cascade/canvas-spec.md) | `tests/ac/t111_canvas_session_bridge.sh`, `tests/ac/t112_canvas_review.sh`, `tests/ac/t113_canvas_hardening.sh`, `tests/ac/t114_canvas_evidence.sh`, `tests/ac/t115_canvas_editor.sh`, `tests/ac/t116_canvas_capture.sh` |
 
+**Canvas entry points.** Standalone: `bdd canvas <subcommand>`. Plugin: `/canvas <subcommand>` in Claude Code. Pack
+checkout: `python3 -m canvas <subcommand>`. Upgrading from 3.5.13 or earlier? Run `bash <pack>/install-global.sh` once —
+the old `bdd` script cannot update itself; after that, `bdd upgrade` keeps it current
+([Canvas review](USAGE.md#b30-optional-connected-canvas-review-evidence-editing--capture-t111t116)).
+
 Each T# is mapped to its implementation and acceptance test in [`CONTROL-LINE.md`](CONTROL-LINE.md); later slices name
-their acceptance test directly. Current release: **3.5.13**. Releases: t96 in 3.5.1, t99 in 3.5.2, t101 in 3.5.3, t102 in 3.5.4,
-t103 in 3.5.5, t104 in 3.5.6, t106 in 3.5.7, t107 in 3.5.8, t105 in 3.5.9, t108 in 3.5.10, t109 in 3.5.11, t110 in 3.5.12 and t111–t117 in 3.5.13, all in [`CHANGELOG.md`](CHANGELOG.md).
+their acceptance test directly. Current release: **3.5.14**. Releases: t96 in 3.5.1, t99 in 3.5.2, t101 in 3.5.3, t102 in 3.5.4,
+t103 in 3.5.5, t104 in 3.5.6, t106 in 3.5.7, t107 in 3.5.8, t105 in 3.5.9, t108 in 3.5.10, t109 in 3.5.11, t110 in 3.5.12, t111–t117 in 3.5.13 and t118 in 3.5.14, all in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Measured, not asserted
 

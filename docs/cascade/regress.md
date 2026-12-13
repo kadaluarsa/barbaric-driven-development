@@ -122,3 +122,6 @@ REGRESS: bash tests/ac/t116_canvas_capture.sh
 
 ### audit
 REGRESS: bash tests/ac/t116_stage10_punch.sh
+
+### t117-canvas-state-ignore
+REGRESS: bash tests/ac/t117_canvas_state_ignore.sh

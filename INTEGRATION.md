@@ -270,6 +270,7 @@ The optional `canvas/` review bridge and loopback (`127.0.0.1`) server sit stric
 
 - **Host sessions:** `BridgeOwner` drives Claude Code or Codex over native local transports under `.cascade/canvas/owner.sock` (`0600`) after a live `canvas probe --host <host> --live`, refusing self-approval from any process descended from the managed host PID.
 - **Browser surface:** `canvas serve` binds `127.0.0.1` only, enforces `Host`/`Origin`/CSP/one-time launch secret cookie auth, and exposes read-only BDD context plus anchored review threads.
+- **Entry points:** `bdd canvas <subcommand>` (standalone, after `install-global.sh`; `bdd upgrade` reinstalls the script from the updated pack), `/canvas <subcommand>` (plugin; started by the human only, refuses `approve`), and `python3 -m canvas` from a pack checkout.
 - **Isolation:** `install.sh` never ships `canvas/`; `tests/doctor.sh` reports canvas as an optional non-counting line; all human signatures and approvals remain in the terminal/dialog BDD layers. See [`USAGE.md §B30`](USAGE.md#b30-optional-connected-canvas-review-evidence-editing--capture-t111t116) and [`docs/cascade/canvas-spec.md`](docs/cascade/canvas-spec.md).
 
 ---

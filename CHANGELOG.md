@@ -1,5 +1,29 @@
 # Changelog
 
+## 3.5.14 — 2026-12-13
+
+A user who upgrades BDD can start the canvas, from the terminal or from the plugin. (05b t118-canvas-entry-points)
+
+- **`bdd upgrade` reinstalls the script.** After a successful `git pull --ff-only`, it runs `install-global.sh` from
+  the updated pack, so new subcommands arrive with the pack. A failed pull reinstalls nothing. A pack that is not a git
+  checkout stops with `claude plugin update bdd@bdd`. Upgrading from 3.5.13 or earlier: run
+  `bash <pack>/install-global.sh` once, because the old script cannot update itself.
+- **Pack search order.** `bdd` uses `$BDD_PACK`, then `~/.config/bdd/pack`, then the `bdd@bdd` install path in
+  `~/.claude/plugins/installed_plugins.json`. A config inside the plugin cache follows plugin updates. `bdd canvas`
+  puts the pack's `canvas/` ahead of the current directory.
+- **Unknown subcommand: exit 2** with the hint `run: bash <pack>/install-global.sh` (it printed the help and exited 0).
+  `bdd sign` now has its arm (it was documented, but the script had none). `bdd -h`/`--help` print the whole usage.
+- **`/canvas <subcommand>`** — the plugin's entry point (also shipped as `.claude/commands/canvas.md`). It finds the
+  companion through the plugin root, `bdd pack`, the plugin record or a pack checkout. Only the human can start it
+  (`disable-model-invocation: true`), and it refuses `approve`.
+- **`doctor`** says `optional companion absent from this repository — available at <pack>` when the companion is
+  installed elsewhere. The line never counts toward `DOCTOR k/n`.
+- **t117 release check (human decision 2026-12-13).** `tests/ac/t117_canvas_state_ignore.sh` AC12 accepts 3.5.13 or
+  later, so each new release no longer fails it.
+- **`install.sh` ships `/canvas` (human decision 2026-12-13).** It copies `.claude/commands/`, so user repositories now
+  get `/canvas` beside `/barbar`, `/loop` and `/audit`; the t69 AC9 install allowlist names
+  `.claude/commands/canvas.md`.
+
 ## 3.5.13 — 2026-12-13
 
 The optional canvas companion ships, and its local state stays out of git. (05b t111–t116, t117-canvas-state-ignore)

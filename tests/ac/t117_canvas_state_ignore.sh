@@ -297,31 +297,33 @@ else
   bad "AC14d setup failed: context + publish"
 fi
 
-# AC12 — release 3.5.13: version files agree; CHANGELOG and README name it; t110 reads its own 3.5.12 section.
+# AC12 — release 3.5.13 or later: version files agree; the ## 3.5.13 section and README name the fix; t110 reads its
+# own 3.5.12 section. (Version-robust since t118: a later release must not fail this check.)
 if python3 - "$ROOT" <<'PY'
 import json, re, sys
 root = sys.argv[1]
 v = open(f"{root}/VERSION", encoding="utf-8").read().strip()
-assert v == "3.5.13", f"VERSION is {v}, not 3.5.13"
+assert tuple(int(x) for x in v.split(".")) >= (3, 5, 13), f"VERSION {v} is older than 3.5.13"
 assert json.load(open(f"{root}/.claude-plugin/plugin.json"))["version"] == v, "claude plugin.json version"
 assert json.load(open(f"{root}/.codex-plugin/plugin.json"))["version"] == v, "codex plugin.json version"
 mk = json.load(open(f"{root}/.claude-plugin/marketplace.json"))
 vs = [p.get("version") for p in mk.get("plugins", []) if p.get("name") == "bdd"]
 assert vs == [v], f"marketplace.json bdd version {vs}"
 log = open(f"{root}/CHANGELOG.md", encoding="utf-8").read()
-heads = [m.start() for m in re.finditer(r"^## ", log, re.M)]
-assert heads and log[heads[0]:].startswith("## 3.5.13 "), "first CHANGELOG heading is not ## 3.5.13"
-entry = log[heads[0]:heads[1]] if len(heads) > 1 else log[heads[0]:]
+m = re.search(r"^## 3\.5\.13 .*?(?=^## |\Z)", log, re.M | re.S)
+assert m, "CHANGELOG has no ## 3.5.13 section"
+entry = m.group(0)
 assert "canvas" in entry.lower() and ".cascade/canvas/.gitignore" in entry, "3.5.13 entry lacks canvas or the fix"
 readme = open(f"{root}/README.md", encoding="utf-8").read()
-assert "Current release: **3.5.13**" in readme and "3.5.12" in readme, "README does not show 3.5.13 with the 3.5.12 history"
+assert f"Current release: **{v}**" in readme, "README does not name the current release"
+assert "t111–t117 in 3.5.13" in readme and "t110 in 3.5.12" in readme, "README release list lacks 3.5.13 or 3.5.12"
 t110 = open(f"{root}/tests/ac/t110_lesson_escalation.sh", encoding="utf-8").read()
 assert 'h="## 3.5.12 "' in t110 and 'h="## $v "' not in t110, "t110 AC5 still reads the current version's section"
 PY
 then
-  ok "AC12 release 3.5.13: VERSION, manifests, CHANGELOG, README agree; t110 reads the ## 3.5.12 section"
+  ok "AC12 release 3.5.13 or later: VERSION, manifests, CHANGELOG, README agree; t110 reads the ## 3.5.12 section"
 else
-  bad "AC12 release 3.5.13 is incomplete"
+  bad "AC12 release 3.5.13 or later is incomplete"
 fi
 
 # AC13 — USAGE.md tells the user that the canvas ignores its own state directory.

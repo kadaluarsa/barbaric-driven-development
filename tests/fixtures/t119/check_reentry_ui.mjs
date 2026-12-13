@@ -16,7 +16,8 @@ import vm from 'node:vm';
 const publicDir = process.argv[2];
 const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
 const js = fs.readFileSync(path.join(publicDir, 'review.js'), 'utf8');
-const SIGN_IN = 'Not signed in to this canvas. Run bdd canvas open in the repository terminal.';
+const SIGN_IN = 'Not signed in to this canvas. Run bdd canvas open in the repository terminal. '
+  + 'With the plugin only, type /canvas open in Claude Code.';
 
 let failed = 0;
 function check(label, cond, detail = '') {
@@ -121,12 +122,15 @@ const sampleGraph = {
   views: { before: { nodes: [nodeA], edges: [] }, after: { nodes: [nodeA], edges: [] } },
   context: { revision: 2 },
 };
-const msg = (id) => ({ id, author_role: 'human', author_label: 'human', body: MD, delivery_status: 'answered' });
+// Spaces inside the markers keep them text; an unclosed fence runs to the end of the message.
+const MD2 = 'x ** y ** z and * w * end\n```\nopen fence line\nstill code';
+const PLAIN2 = 'x ** y ** z and * w * end' + 'open fence line\nstill code';
+const msg = (id, body = MD) => ({ id, author_role: 'human', author_label: 'human', body, delivery_status: 'answered' });
 const sampleFeedback = {
   schema_version: 1, revision: 1, document_hash: 'hash_fb_1', acknowledgments: [],
   threads: [
     { id: 't1', view: 'after', anchor_kind: 'node', anchor_id: 'n1', orphaned: false, state: 'open', messages: [msg('m1')] },
-    { id: 't2', view: 'after', anchor_kind: 'node', anchor_id: 'gone', orphaned: true, state: 'open', messages: [msg('m2')] },
+    { id: 't2', view: 'after', anchor_kind: 'node', anchor_id: 'gone', orphaned: true, state: 'open', messages: [msg('m2'), msg('m3', MD2)] },
   ],
 };
 const sampleAgent = { mode: 'disconnected', connected: false, auto_delivery: false, host: null, session_id: null, paused: false, busy: false, pending_approvals: [] };
@@ -145,7 +149,7 @@ function harness({ hash = '', authorized = false, context = sampleContext } = {}
     byId.set(id, el);
     root.appendChild(el);
   }
-  const s = { authorized, sessions: [], calls: [], replace: [], es: [], context };
+  const s = { authorized, sessions: [], calls: [], replace: [], es: [], context, timers: [] };
   const location = { origin: 'http://127.0.0.1:43219', pathname: '/', search: '', hash };
   const history = { replaceState(_st, _t, url) { s.replace.push({ url, hashBefore: location.hash }); location.hash = ''; } };
   class FakeEventSource {
@@ -186,19 +190,25 @@ function harness({ hash = '', authorized = false, context = sampleContext } = {}
   };
   const sandbox = {
     document: doc, location, history, fetch, EventSource: FakeEventSource, console, URLSearchParams,
-    setTimeout: () => 0, clearTimeout: () => {}, crypto: { randomUUID: () => 'req-uuid-119' },
+    setTimeout: (fn) => { s.timers.push(fn); return s.timers.length; }, clearTimeout: () => {},
+    crypto: { randomUUID: () => 'req-uuid-119' },
     addEventListener: (ev, fn) => { if (!winListeners.has(ev)) winListeners.set(ev, []); winListeners.get(ev).push(fn); },
     removeEventListener: () => {},
   };
   sandbox.window = sandbox;
   vm.runInNewContext(js, sandbox, { filename: 'review.js' });
   const start = async () => { for (const fn of domReady) await fn(); await new Promise((r) => setImmediate(r)); };
+  const runTimers = async () => {
+    const due = s.timers.splice(0);
+    for (const fn of due) await fn();
+    await new Promise((r) => setImmediate(r));
+  };
   const fireHash = async (h) => {
     location.hash = h;
     for (const fn of (winListeners.get('hashchange') || [])) await fn({ type: 'hashchange' });
     await new Promise((r) => setImmediate(r));
   };
-  return { s, byId, root, location, start, fireHash };
+  return { s, byId, root, location, start, fireHash, runTimers };
 }
 
 function allText(root) { const out = []; root.walk((n) => { if (n.tagName === '#TEXT') out.push(n._text); }); return out; }
@@ -225,7 +235,7 @@ await guard('not signed in', async () => {
   check('the stale secret was tried once', h.s.sessions.length === 1 && h.s.sessions[0] === 'stale-secret', h.s.sessions);
   const banner = h.byId.get('auth-banner');
   check('index.html has #auth-banner', Boolean(banner));
-  check('#auth-banner is shown with the sign-in instruction', banner && !banner.hidden && banner.textContent.includes(SIGN_IN),
+  check('#auth-banner is shown with the sign-in instruction', banner && !banner.hidden && banner.textContent === SIGN_IN,
     banner && banner.textContent);
   const meta = h.byId.get('context-meta');
   check('the header shows — for every unknown field', meta && meta.textContent === '— • — • — — — • rev —', meta && meta.textContent);
@@ -251,6 +261,16 @@ await guard('not signed in', async () => {
   await h.fireHash('#launch=good-third');
   check('a second sign-in closes the old stream and opens one new stream', h.s.es.length === 2 && h.s.es[0].closed && !h.s.es[1].closed,
     h.s.es.map((e) => e.closed));
+
+  // The server restarts on the same port: the stream fails, the reconnect gets 401.
+  h.s.authorized = false;
+  const live = h.s.es[h.s.es.length - 1];
+  if (typeof live.onerror === 'function') await live.onerror({ type: 'error' });
+  await h.runTimers();
+  await h.runTimers();
+  check('a reconnect that gets 401 shows the sign-in banner and opens no new stream',
+    h.s.es.length === 2 && banner && !banner.hidden && banner.textContent === SIGN_IN, h.s.es.length);
+  check('a reconnect that gets 401 schedules no further retry', h.s.timers.length === 0, h.s.timers.length);
 });
 
 // ---- partial context ----
@@ -271,7 +291,7 @@ await guard('markdown', async () => {
   await h.start();
   const drawer = h.byId.get('drawer-orphans');
   const dm = messages(drawer);
-  check('the orphan drawer renders the message in one .thread-message', dm.length === 1, dm.length);
+  check('the orphan drawer renders each message in its own .thread-message', dm.length === 2, dm.length);
   const svg = h.byId.get('graph-svg');
   const g = [];
   svg.walk((n) => { if (n.getAttribute('data-node-id') === 'n1') g.push(n); });
@@ -297,6 +317,14 @@ await guard('markdown', async () => {
     const allowed = new Set(['#TEXT', 'DIV', 'P', 'SPAN', 'CODE', 'STRONG', 'EM', 'PRE', 'BR']);
     const odd = tags.filter((t) => !allowed.has(t));
     check(`${where}: raw HTML stays text (no img, script, b or a element)`, odd.length === 0, odd.join(','));
+  }
+  const m2 = dm[1];
+  if (m2) {
+    check('markers with a space inside stay text', m2.textContent === PLAIN2
+      && byTag(m2, 'STRONG').length === 0 && byTag(m2, 'EM').length === 0, JSON.stringify(m2.textContent));
+    const pre2 = byTag(m2, 'PRE').map((n) => n.textContent);
+    check('an unclosed fence runs to the end of the message, with no br before it',
+      JSON.stringify(pre2) === JSON.stringify(['open fence line\nstill code']) && byTag(m2, 'BR').length === 0, JSON.stringify(pre2));
   }
 });
 

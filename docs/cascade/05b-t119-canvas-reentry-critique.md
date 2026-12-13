@@ -21,3 +21,18 @@ Independent spec critic (fresh read-only subagent, 2026-12-14). Rows below are t
 | C8 | low | R3.5 waits up to 10 s for `open` or `xdg-open` and treats a timeout as a failure. Some `xdg-open` fallbacks keep the browser in the foreground, so a working open is reported as an error. The server's own launcher waits only for `CANVAS_OPEN_CMD`. | `canvas/server.py:279-284`; spec R3.5 |
 | C9 | low | The spec cites `review.js:202,217` for the raw Markdown. The message lines are actually 194 and 213. The after diagram leaves out the serve/start output (the `"open"` hint, R3.6) and the export scrub (R1.7). So the before path `S → U` has nothing to match it in the after diagram. | `grep -n "textEl('p'" canvas/public/review.js`; spec line 15 and `## Before vs after` |
 | C10 | low | R4.6.3 does not forbid empty emphasis, and it does not say which marker wins when markers overlap. Under R4.6.3 as written, `**unclosed` can give `em('')`. The fixture expects only `['soft']` and expects the `**` to stay as text. So a parser that follows the spec can still fail AC8. | `tests/fixtures/t119/check_reentry_ui.mjs:113,283,290`; spec R4.6.3 |
+
+## Dispositions
+
+| C# | DISPOSITION |
+|---|---|
+| C1 | fixed spec B8 and R4.2.1, oracle AC8 and AC9 — the banner keeps the brief's sentence first and adds `With the plugin only, type /canvas open in Claude Code.`; the fixture checks the exact text; USAGE B30 must name `/canvas open`; the `"open"` key in `serve`/`start` stays `bdd canvas open` as the brief says, because a user who runs `serve` from a terminal has `bdd` or `python3 -m canvas` |
+| C2 | rejected — not in the brief, and a cookie name per port breaks the frozen t112 oracle (`tests/ac/t112_canvas_review.sh:147` checks `bdd_canvas_session=`) and t116 (`tests/ac/t116_canvas_capture.sh:435`); with this slice `bdd canvas open` signs the other tab in again; listed under Out of Scope as a candidate brief |
+| C3 | fixed spec B5 and Out of Scope, oracle AC5 — the probe graph now holds the two secrets bare (no `launch=` before them), so only the value scrub of R1.7 can remove them; B5 now says that `capture.py:66` already removes `launch=<token>` by pattern |
+| C4 | fixed spec R2.2, plan step 2, oracle AC6 — `StoreError` and `OSError` around `read_graph` at start mean "open nothing"; AC6 starts `serve --open` with a corrupt `graph.json` and with no current slice and needs `status: running` and no open |
+| C5 | fixed spec R4.1, plan step 4 and Risks — `#auth-banner` is empty in `index.html`, `review.js` sets its text, and every use checks that the element exists |
+| C6 | fixed spec R4.2.3, plan step 4, oracle AC8 — a reconnect after a stream error that gets `401` shows the banner, opens no stream and schedules no retry; the fixture now keeps the `setTimeout` callbacks and runs them |
+| C7 | fixed oracle AC5 and AC8, plan Risks — AC5 runs `open` with no `CANVAS_OPEN_CMD` and stand-in `open`/`xdg-open` on `PATH` (the platform branch) and with a launcher that keeps running (the wait path); the fixture adds a message with space-bounded markers and an unclosed fence; the plan's mutant risk now names lines that the oracle never runs |
+| C8 | fixed spec B9 and R3.5 — the CLI waits 3 s; exit 0 or still running counts as opened; a start error or a non-zero exit in the 3 s is the error |
+| C9 | fixed spec Summary and `## Before vs after` — line references are now `review.js:194,213`; the after diagram has the `serve`/`start` output with the `open` hint and the export scrub |
+| C10 | fixed spec R4.6.3 — the inline order is code, `**`, `*`; inner text must not be empty; an unmatched `**` stays as `**` and is not read again as `*` |

@@ -12,7 +12,7 @@ The Stage 11 upgrade check on 2026-12-13 found five defects in the canvas browse
    header (`canvas/public/review.js:44`) and gives no instruction. The other panels then fail with a `TypeError`.
 4. An open tab does not react to a new `#launch=` fragment. A fragment change does not reload the page, and
    `review.js` reads the fragment only at `DOMContentLoaded` (`canvas/public/review.js:379-418`).
-5. Thread messages show raw Markdown, for example backticks and `**` (`canvas/public/review.js:202,217`).
+5. Thread messages show raw Markdown, for example backticks and `**` (`canvas/public/review.js:194,213`).
 
 This slice adds `bdd canvas open`, makes `--open` open at start when the slice already has a graph, makes the page say
 what to run when it is not signed in, signs in again on a new `#launch=` fragment, and renders a safe Markdown subset
@@ -37,9 +37,11 @@ Design: `docs/cascade/canvas-spec.md`, `## Security and privacy` and `### Browse
 | B2 | (a) the new secret expires after 120 s | The server reads `CANVAS_LAUNCH_TTL_S` at start: a number above 0 and not above 120 replaces 120; any other value gives 120 | The oracle must see an expiry in seconds, not minutes. The value can only make the time shorter. |
 | B3 | (a) "cancels the unused old secret" | A new secret replaces the old one, used or not. The start-up secret in `server.json` keeps its current rules (one use, no expiry) until a new secret replaces it | t112 and t116 use the start-up secret. Their oracles stay green. |
 | B4 | (b) `--open` opens at start when a graph exists | Each automatic open also makes a new secret | After a restart, or after the user signed in with `bdd canvas open`, the start-up secret can be used already. An open with a used secret shows the sign-in page. |
-| B5 | (a) the secret never goes to exports | The server passes every launch secret that it made in this run to the export scrubber of `GET /api/export` | `canvas/capture.py:380` scrubs only the two secrets in `server.json`. `bdd canvas export` runs in its own process and cannot know a secret that the server made; see Out of Scope. |
+| B5 | (a) the secret never goes to exports | The server passes every launch secret that it made in this run to the export scrubber of `GET /api/export` | `canvas/capture.py:66` removes each `launch=<token>` by pattern, and `canvas/capture.py:380` removes the two secrets in `server.json` by value. A bare secret that the server made has neither form. `bdd canvas export` runs in its own process and cannot know it; see Out of Scope (critique C3). |
 | B6 | (c) the unauthorized page text | The text goes in a new `#auth-banner` element (`role="alert"`). The header shows `—` for each field. The other panels are not rendered | A named element makes the check exact. The panels need the context to render. |
 | B7 | (e) italic | Italic is `*text*` only. `_text_` stays text | `snake_case` names are common in thread messages about code. |
+| B8 | (c) the unauthorized text | The banner adds the sentence `With the plugin only, type /canvas open in Claude Code.` | A plugin-only install has no `bdd` on `PATH` (critique C1). The brief's sentence stays first and unchanged. |
+| B9 | — | `bdd canvas open` waits 3 s for the launcher. A launcher that still runs then counts as opened | Some `xdg-open` fallbacks keep the browser in the foreground (critique C8). A launcher that fails fast still gives an error. |
 
 ## Decisions
 
@@ -61,6 +63,8 @@ flowchart TD
 
 ```mermaid
 flowchart TD
+  S["bdd canvas serve or start --serve"] --> H["prints open: bdd canvas open, no secret"]
+  H --> O
   O["bdd canvas open"] --> L["POST /api/launch with the bearer token"]
   L --> K["new one-time secret, 120 s, old secret refused"]
   K --> B["browser opens the URL and signs in"]
@@ -70,6 +74,7 @@ flowchart TD
   X["page not signed in"] --> I["auth banner: run bdd canvas open; header shows —"]
   T["open tab, new #launch= fragment"] --> G["remove fragment, sign in, reload, reopen stream"]
   M["thread message with Markdown"] --> D["code, bold, italic, fenced code, line breaks as DOM nodes"]
+  E["GET /api/export"] --> Z["every secret this server made is removed"]
 ```
 
 ## Benefits and trade-offs
@@ -111,7 +116,9 @@ flowchart TD
 1. Each automatic open makes a new secret as in R1.2 and opens the URL with that secret (B4).
 2. At start, after `server.json` is written and the listener is ready: when `--open` is set and the store has a graph
    for the current stage and slice (`CanvasStore.read_graph`), the server opens the browser once for the current
-   stage, slice and hop. A later agent publish for the same stage, slice and hop does not open it again.
+   stage, slice and hop. A later agent publish for the same stage, slice and hop does not open it again. When
+   `read_graph` raises (`StoreError`: no or unsafe stage or slice, corrupt `graph.json`) or the file cannot be read
+   (`OSError`), the server opens nothing at start and starts as usual (critique C4).
 3. When there is no graph, the server opens the browser at the first agent publish, as now.
 
 ### R3. The CLI (`canvas/cli.py`)
@@ -122,21 +129,27 @@ flowchart TD
    `no canvas server is running` and `bdd canvas serve`, and exits non-zero.
 3. `open` sends `POST /api/launch` with the bearer token from `server.json` and no `Origin` header.
 4. With `--print`, it prints `{"url": …, "expires_in": …}` and starts nothing.
-5. Without `--print`, it starts `CANVAS_OPEN_CMD <url>` when that variable is set, else `open <url>` on macOS, else
-   `xdg-open <url>`. It waits up to 10 s for the launcher to exit. On success it prints
-   `{"opened": true, "expires_in": …}` and no URL. When the launcher cannot start, exits non-zero or does not exit
-   in time, it prints an error that names `bdd canvas open --print`, and exits non-zero.
+5. Without `--print`, it starts `CANVAS_OPEN_CMD <url>` when that variable is set, else `open <url>` on macOS
+   (`sys.platform == "darwin"`), else `xdg-open <url>`, in a new session. It waits up to 3 s for the launcher to
+   exit (B9):
+   1. exit status 0, or still running after 3 s: it prints `{"opened": true, "expires_in": …}` and no URL;
+   2. the launcher cannot start, or exits non-zero in the 3 s: it prints an error that names
+      `bdd canvas open --print`, and exits non-zero.
 6. The JSON of `serve` (background and `--foreground`) and of `start --serve` gets the top-level key
    `"open": "bdd canvas open"`. No command output other than `open --print` contains a launch secret.
 
 ### R4. The browser view (`canvas/public/index.html`, `canvas/public/review.js`)
 
-1. Add `<div id="auth-banner" class="offline-banner" role="alert" hidden>` to `index.html`.
+1. Add an empty `<div id="auth-banner" class="offline-banner" role="alert" hidden></div>` to `index.html`.
+   `review.js` sets its text with `textContent`. Every use of `#auth-banner` in `review.js` first checks that the
+   element exists: the t112–t116 fixtures build their DOM from fixed id lists without it (critique C5).
 2. When `GET /api/context` returns `401`, the page:
-   1. shows `#auth-banner` with the text `Not signed in to this canvas. Run bdd canvas open in the repository
-      terminal.`;
+   1. shows `#auth-banner` with exactly the text `Not signed in to this canvas. Run bdd canvas open in the
+      repository terminal. With the plugin only, type /canvas open in Claude Code.` (B8);
    2. shows the header with `—` for each field;
-   3. does not render the other panels, does not open the event stream, and does not throw.
+   3. does not render the other panels, does not open the event stream, does not schedule a retry, and does not
+      throw. This applies to the first load, to a `hashchange` sign-in and to the reconnect after a stream error
+      (`scheduleReconnect`): a reconnect that gets `401` opens no stream (critique C6).
 3. The header (`#context-meta`) is `<repo_name> • <branch> • <hop> <stage> <slice> • rev <graph_revision>`. A field
    that is missing, `null`, an empty string, or not a string or a number shows `—`. The header never shows
    `undefined` or `null`.
@@ -157,16 +170,19 @@ flowchart TD
       message. The lines between show in one `pre` element, joined with a newline, as text.
    2. Outside fenced blocks, one `br` element goes between two lines that follow each other. A fenced block takes
       the place of a `br`.
-   3. In a line: `` `text` `` is a `code` element; `**text**` is a `strong` element; `*text*` is an `em` element. The
-      text of `strong` and `em` must not start or end with a space. The inner text is plain text (no nesting).
+   3. In a line, read from left to right. At each position, try in this order: `` `text` `` is a `code` element;
+      `**text**` is a `strong` element; `*text*` is an `em` element. `text` is the characters up to the next same
+      marker; it must not be empty, and for `strong` and `em` it must not start or end with a space. A `**` that
+      does not make a `strong` element stays as the two characters `**` and is not read again as `*` markers. The
+      inner text is plain text (no nesting) (critique C10).
    4. A marker with no match stays as text. Raw HTML, links, images, headings and lists stay as text (B7).
 7. `canvas/public` uses no `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `DOMParser`, `createContextualFragment`
    or `document.write`.
 
 ### R5. Docs
 
-1. USAGE.md §B30: describe `bdd canvas open` and `--print`, the 120 s one-time URL, and the page text
-   `Not signed in to this canvas`.
+1. USAGE.md §B30: describe `bdd canvas open`, `/canvas open` and `--print`, the 120 s one-time URL, and the page
+   text `Not signed in to this canvas`.
 2. INTEGRATION.md, canvas section: name `bdd canvas open`.
 
 ### R6. Release 3.5.15
@@ -214,38 +230,50 @@ flowchart TD
   alone; `200` and a URL with the bearer token and an empty body. The refused requests leave the current secret
   working.
 - **AC5** `open` starts `CANVAS_OPEN_CMD` once with the URL, prints `{"opened": true}` and no URL or secret, and the
-  URL signs in. A launcher that fails gives a non-zero exit that names `--print`. With two launch URLs in a
-  published graph, no secret that the run saw is in the event stream, `GET /api/export?format=md`, `status`
-  output or `server.log`, and no secret that `/api/launch` made is in `server.json`.
+  URL signs in. A launcher that fails gives a non-zero exit that names `--print`. With no `CANVAS_OPEN_CMD`, `open`
+  starts `open` (macOS) or `xdg-open` (other) from `PATH` with the URL. A launcher that still runs after 3 s counts
+  as opened, and `open` returns in less than 10 s. With two bare secrets (no `launch=` before them) in a published
+  graph, no secret that the run saw is in the event stream, `GET /api/export?format=md`, `status` output or
+  `server.log`, and no secret that `/api/launch` made is in `server.json`.
 - **AC6** A graph exists; a restart with `--open` starts `CANVAS_OPEN_CMD` once at start with a URL whose secret is
   not the one in `server.json`, and that URL signs in; a later publish does not open again;
   `CANVAS_LAUNCH_TTL_S=999` gives `expires_in` 120. With no graph, `--open` opens nothing at start and opens at
-  the first publish.
+  the first publish. With a corrupt `graph.json`, or with no current slice, `serve --open` starts and opens nothing.
 - **AC7** `start --host codex --serve` (fake host) names `"open": "bdd canvas open"` at the top level and prints no
   secret.
-- **AC8** The browser fixture: a refused secret and a `401` snapshot do not throw; `#auth-banner` shows the sign-in
-  text; the header is `— • — • — — — • rev —`; no text says `undefined` or `null`; no event stream opens. A
+- **AC8** The browser fixture: a refused secret and a `401` snapshot do not throw; `#auth-banner` shows exactly the
+  R4.2.1 text; the header is `— • — • — — — • rev —`; no text says `undefined` or `null`; no event stream opens. A
   `hashchange` without `launch=` does nothing. A `hashchange` with `#launch=` removes the fragment before it posts
   the secret, shows the context in the header, hides the banner, opens one stream, and binds the controls once; a
-  second one closes the old stream and opens a new one. A partial context shows `—` for each bad field. In the
-  drawer and the inspector, one `.thread-message` holds the message: its text is the message without markers;
-  `code`, `strong`, `em` and `pre` hold exactly the expected text; one `br`; no element other than the allowed ones.
+  second one closes the old stream and opens a new one. After a stream error, a reconnect that gets `401` shows the
+  banner, opens no stream and schedules no retry. A partial context shows `—` for each bad field. In the drawer and
+  the inspector, one `.thread-message` holds each message: its text is the message without markers; `code`,
+  `strong`, `em` and `pre` hold exactly the expected text; one `br`; no element other than the allowed ones.
+  Markers with a space inside stay text, and an unclosed fence runs to the end of the message with no `br`.
   `canvas/public` has none of the HTML-parsing APIs of R4.7.
-- **AC9** USAGE.md §B30 names `bdd canvas open`, `--print`, `120` and `Not signed in to this canvas`;
+- **AC9** USAGE.md §B30 names `bdd canvas open`, `/canvas open`, `--print`, `120` and `Not signed in to this canvas`;
   INTEGRATION.md names `bdd canvas open`.
 - **AC10** `VERSION` is 3.5.15 or later and the manifests carry it; CHANGELOG has a `## 3.5.15` section that names
   `bdd canvas open`, `/api/launch`, `--open`, `hashchange` and `Markdown`; README names the current release,
   `t118 in 3.5.14` and `t119 in 3.5.15`.
 
-On the tree before the fix, every AC fails except the AC8 check for HTML-parsing APIs (`canvas/public` has none
-today) and the fixture checks that do not depend on the fix (`fails-before-fix: yes` in the oracle manifest).
+On the tree before the fix (measured at GENERATE, `T119 27/72`), every AC fails. The checks that pass before the
+fix are behaviour the fix must keep: a second use and an expired or foreign request are refused, nothing leaks into
+the event stream, `status`, `server.log` or `server.json`, `--open` without a graph opens at the first publish only,
+a corrupt graph or a missing slice does not stop `serve --open`, and `canvas/public` uses no HTML-parsing API
+(`fails-before-fix: yes` in the oracle manifest).
 
 ## Out of Scope
 
 - Remote access, new auth schemes, prompt-hook changes (D1).
 - Spec-derived graphs and `publish --from-spec` (t120).
-- `bdd canvas export` scrubs only the secrets in `server.json`. It runs in its own process and cannot know a secret
-  that the server made (B5). A launch URL reaches a document only when someone pastes it.
+- `bdd canvas export` runs in its own process. It removes each `launch=<token>` and the two secrets in
+  `server.json`, but not a bare secret that the server made (B5). A secret reaches a document only when someone
+  pastes it.
+- Two canvas servers on `127.0.0.1` share the cookie name `bdd_canvas_session` (`canvas/server.py:713`), and a
+  browser does not keep cookies apart by port, so signing in to one canvas signs out the other tab (critique C2).
+  The t112 oracle checks that name (`tests/ac/t112_canvas_review.sh:147`). With this slice, `bdd canvas open` signs
+  the other tab in again. A cookie per port is a candidate for its own brief.
 - An agent that runs `bdd canvas open` through its Bash tool. The command opens a browser on the user's machine and
   gives the agent no secret without `--print`. A separate brief can restrict it.
 - Links, lists, headings, tables and nested emphasis in thread messages.

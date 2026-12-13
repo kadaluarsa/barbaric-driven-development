@@ -20,9 +20,19 @@ cat > "$BIN/fake-open" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$1" >> "$T119_OPEN_LOG"
 SH
-chmod +x "$BIN/codex" "$BIN/fake-open"
-export PATH="$BIN:$PATH" CANVAS_OPEN_CMD="$BIN/fake-open" T119_OPEN_LOG="$TMP/open.log"
+cat > "$BIN/slow-open" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >> "$T119_OPEN_LOG"
+exec sleep 15
+SH
+# Stand-ins for the platform launchers, found first on PATH when CANVAS_OPEN_CMD is unset.
+for name in open xdg-open; do
+  printf '#!/usr/bin/env bash\nprintf "%%s|%%s\\n" "%s" "$1" >> "$T119_FALLBACK_LOG"\n' "$name" > "$BIN/$name"
+done
+chmod +x "$BIN/codex" "$BIN/fake-open" "$BIN/slow-open" "$BIN/open" "$BIN/xdg-open"
+export PATH="$BIN:$PATH" CANVAS_OPEN_CMD="$BIN/fake-open" T119_OPEN_LOG="$TMP/open.log" T119_FALLBACK_LOG="$TMP/fallback.log"
 : > "$T119_OPEN_LOG"
+: > "$T119_FALLBACK_LOG"
 
 REPOS=()
 cleanup() {
@@ -46,7 +56,8 @@ mkrepo() {   # mkrepo <dir> — GENERATE 05b s1, one law, one source file, one c
   git -C "$d" commit -qm init
   REPOS+=("$d")
 }
-for r in r0 r1 r2 r3 r4 r5; do mkrepo "$TMP/$r"; done
+for r in r0 r1 r2 r3 r4 r5 r6 r7; do mkrepo "$TMP/$r"; done
+printf 'CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE:\n' > "$TMP/r7/docs/cascade/hop-state.md"   # no slice
 
 OUT="$TMP/out.txt"
 : > "$OUT"
@@ -144,7 +155,7 @@ def ac(fn):
     except Exception as exc:   # a crash before the fix is a FAIL, never a silent pass
         check(f"{fn.__name__} ran to the end", False, f"{type(exc).__name__}: {exc}")
 
-R0, R1, R2, R3, R4, R5 = (os.path.join(TMP, r) for r in ("r0", "r1", "r2", "r3", "r4", "r5"))
+R0, R1, R2, R3, R4, R5, R6, R7 = (os.path.join(TMP, r) for r in ("r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"))
 SEEN = set()   # every launch secret this run saw, for the log, event and output checks
 
 def AC1():
@@ -274,12 +285,31 @@ def AC5():
     check("AC5 the opened URL signs in", st == 200, st)
     rc, data, txt = cli(R1, "open", env={"CANVAS_OPEN_CMD": "false"})
     check("AC5 a launcher that fails gives a non-zero exit that names open --print", rc != 0 and "--print" in txt, txt)
+    rc, data, txt = cli(R1, "open", env={"CANVAS_OPEN_CMD": None})
+    fb = [l for l in open(os.environ["T119_FALLBACK_LOG"]).read().splitlines() if l.strip()]
+    want = "open" if sys.platform == "darwin" else "xdg-open"
+    sf = secret_of(fb[0]) if fb else None
+    if sf:
+        SEEN.add(sf)
+    check(f"AC5 with no CANVAS_OPEN_CMD, open starts {want} with the launch URL", rc == 0 and data.get("opened") is True
+          and len(fb) == 1 and fb[0].startswith(f"{want}|http://127.0.0.1:{port}/#launch=") and sf, (rc, fb, txt))
+    before = len(opens())
+    t0 = time.monotonic()
+    rc, data, txt = cli(R1, "open", env={"CANVAS_OPEN_CMD": os.path.join(TMP, "bin", "slow-open")})
+    took = time.monotonic() - t0
+    logged = opens()[before:]
+    ss = secret_of(logged[0]) if logged else None
+    if ss:
+        SEEN.add(ss)
+    check("AC5 a launcher that is still running after 3 s counts as opened, and open returns within 10 s",
+          rc == 0 and data.get("opened") is True and len(logged) == 1 and 2.5 <= took < 10, (rc, round(took, 1), txt))
     _, a, _ = cli(R1, "open", "--print")
     _, b, _ = cli(R1, "open", "--print")
     sa, sb = secret_of(a.get("url")), secret_of(b.get("url"))
     SEEN.update(s for s in (sa, sb) if s)
-    rc, pub, txt = publish(R1, f"t119 probe {a.get('url', '')}", f"node text {b.get('url', '')}")
-    check("AC5 fixture: a graph that holds two launch URLs is published", rc == 0 and pub.get("revision"), txt)
+    rc, pub, txt = publish(R1, f"t119 probe {sa}", f"node text {sb}")
+    check("AC5 fixture: a graph that holds two bare launch secrets (no launch= before them) is published",
+          rc == 0 and pub.get("revision") and sa and sb, txt)
     time.sleep(0.4)
     stop.set()
     th.join(timeout=2)
@@ -328,6 +358,21 @@ def AC6():
     check("AC6 --open with no graph opens nothing at start", rc == 0 and opens() == [], opens())
     rc, pub, txt = publish(R4, "first graph")
     check("AC6 --open with no graph opens at the first publish", len(wait_opens(1)) == 1, opens())
+    cli(R6, "serve", "--no-open")
+    rc, pub, txt = publish(R6, "soon corrupt")
+    cli(R6, "serve-stop")
+    gpath = os.path.join(R6, "docs", "cascade", "canvas", "05b-s1", "graph.json")
+    check("AC6 fixture: the graph file exists", os.path.isfile(gpath), gpath)
+    open(gpath, "w").write("{")
+    open(OPEN_LOG, "w").close()
+    rc, srv, txt = cli(R6, "serve", "--open")
+    time.sleep(0.6)
+    check("AC6 --open with a corrupt graph still starts the server and opens nothing at start",
+          rc == 0 and srv.get("status") == "running" and opens() == [], (rc, txt, opens()))
+    rc, srv, txt = cli(R7, "serve", "--open")
+    time.sleep(0.6)
+    check("AC6 --open with no current slice still starts the server and opens nothing at start",
+          rc == 0 and srv.get("status") == "running" and opens() == [], (rc, txt, opens()))
 
 def AC7():
     rc, _, txt = cli(R5, "probe", "--host", "codex", "--live")
@@ -362,13 +407,13 @@ usage = open(f"{root}/USAGE.md", encoding="utf-8").read()
 m = re.search(r"^### B30\..*?(?=^### |\Z)", usage, re.M | re.S)
 assert m, "USAGE.md has no ### B30 section"
 b30 = m.group(0)
-for needle in ("bdd canvas open", "--print", "120", "Not signed in to this canvas"):
+for needle in ("bdd canvas open", "/canvas open", "--print", "120", "Not signed in to this canvas"):
     assert needle in b30, f"USAGE.md B30 does not name {needle!r}"
 integ = open(f"{root}/INTEGRATION.md", encoding="utf-8").read()
 assert "bdd canvas open" in integ, "INTEGRATION.md does not name bdd canvas open"
 PY
 then
-  echo "PASS    AC9 USAGE.md B30 and INTEGRATION.md describe bdd canvas open, --print, the 120 s limit and the sign-in text" >> "$OUT"
+  echo "PASS    AC9 USAGE.md B30 and INTEGRATION.md describe bdd canvas open, /canvas open, --print, the 120 s limit and the sign-in text" >> "$OUT"
 else
   echo "FAIL    AC9 the docs do not describe bdd canvas open" >> "$OUT"
 fi

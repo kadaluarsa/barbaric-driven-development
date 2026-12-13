@@ -1,7 +1,7 @@
 # t119-canvas-reentry frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
 # fails-before-fix: yes
-8cfeb2d734deb910d828309db9862b342e51c12da27fac27063d79c3fa5dd880  tests/ac/t119_canvas_reentry.sh
-36925c5bd76549f6c6941033154cb936a5c596cd1d2ca87540fe3b137247a7d4  tests/fixtures/t119/check_reentry_ui.mjs
+09e39b99093b18dbfc3dccaed99fc02af3a27710c729d7dca7c454503300c668  tests/ac/t119_canvas_reentry.sh
+6bff387aa900ba616b5d27446ca655b02161e1160cd7eb092ec1e8e29b65c51d  tests/fixtures/t119/check_reentry_ui.mjs
 e2c5818ec847623916ddfdba151e3b57c6d49901e462be29ca3f8b31b6b8cc4c  tests/fixtures/t112/fake_codex_c1.py
 run: bash tests/ac/t119_canvas_reentry.sh
 run: bash tests/mutants.sh

@@ -27,22 +27,27 @@ and the t112–t116 canvas suites stay green.
      cookie → 403; else 401.
    - `maybe_auto_open`: use `mint_launch()` for the URL.
    - `start()`: after the threads start, when `auto_open` and `store.read_graph(stage, slice)` is not `None`, call
-     `maybe_auto_open(stage, slice, hop)`.
+     `maybe_auto_open(stage, slice, hop)`. Catch `StoreError` and `OSError` around `read_graph` (as
+     `_reconcile_canonical_to_outbox` does) and open nothing then.
    - `/api/export`: `extra_secrets = sessions + issued_secrets`.
    - The start report gets `"open": "bdd canvas open"`.
-3. `canvas/cli.py` (spec R3): `cmd_open` with `--print`; the no-server error; the launcher with a 10 s wait; the
-   `"open"` key in `cmd_serve` (both modes, through the start report) and `_maybe_start_server`.
+3. `canvas/cli.py` (spec R3): `cmd_open` with `--print`; the no-server error; the launcher (`CANVAS_OPEN_CMD`, else
+   `open` on darwin, else `xdg-open`) in a new session with a 3 s wait — exit 0 or still running is success, a start
+   error or a non-zero exit is the error that names `--print`; the `"open"` key in `cmd_serve` (both modes, through
+   the start report) and `_maybe_start_server`.
 4. `canvas/public/index.html` and `review.js` (spec R4):
-   - `#auth-banner` in `index.html`.
+   - an empty `#auth-banner` in `index.html`; `review.js` sets its text; every use checks the element exists.
    - `field(v)` → `—` for a bad value; `renderContextMeta` uses it.
    - `loadSnapshot`: on `401` from `/api/context`, show the banner, render the header with `—`, return `false`;
      else hide the banner and return `true`.
    - `authenticate(secret)`: the `POST /api/session`; used by `bootstrap` and by the `hashchange` handler.
    - `hashchange` (guarded by `typeof window.addEventListener === 'function'`): read `launch=`, `replaceState`,
      `authenticate`, `loadSnapshot`, close `state.es`, `connectEvents` when signed in.
-   - `bootstrap`: `connectEvents` only when the snapshot was signed in.
+   - `bootstrap` and `scheduleReconnect`: `connectEvents` only when the snapshot was signed in; a reconnect that gets
+     `401` shows the banner and schedules no retry.
    - `renderMarkdown(body)` → a `div.thread-message` built with `createElement`/`createTextNode`; used in the inspector
-     threads and the orphan drawer.
+     threads and the orphan drawer. Inline order: code, then `**`, then `*`; empty or space-bounded inner text stays
+     text; an unmatched `**` stays as `**`.
 5. Docs (spec R5) and release 3.5.15 (spec R6).
 6. Run the goal validators. Run `bash tests/loop.sh` until `LOOP n/n`. Print `bash tests/scorecard.sh`. Commit. If
    `bash tests/switch.sh` is red, run the switch review before the edge.
@@ -68,11 +73,12 @@ and the t112–t116 canvas suites stay green.
 ## Risks
 
 - The t112, t113 and t115 fixtures load `review.js` in a sandbox with no `window.addEventListener`. The `hashchange`
-  listener must be guarded, or those fixtures fail.
+  listener must be guarded, or those fixtures fail. Their DOM has no `#auth-banner`: guard each use of it.
 - The t112 fixture checks that `#launch=` is removed before `POST /api/session` on the first load. `authenticate`
   must keep that order.
-- Mutants: up to 40 of the added Python and JavaScript lines are mutated and judged by the t119 oracle. The Markdown
-  parser and the header fields must follow the spec exactly, or a survivor appears.
+- Mutants: up to 40 of the added Python and JavaScript lines (picked by id) are mutated and judged by the t119
+  oracle. A survivor comes from a line that the oracle never runs, or from behaviour that the spec does not fix. Add
+  no line outside the spec; a survivor that is truly equivalent needs a signed row, else a send-back to GENERATE.
 - The t116 capture test reads `srv.launch_secret` after start. `mint_launch` must keep that attribute name.
 
 ## Ask of you

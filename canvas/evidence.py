@@ -168,6 +168,7 @@ def collect_evidence(
         "collected_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ns / 1e9)),
         "collected_at_ns": now_ns,
     }
+    owner_mod.ensure_state_dir(root)  # t117: the receipt directory sits below a state directory git ignores
     _atomic_write_json(evidence_dir(root) / f"{receipt['id']}.json", receipt)
     return {**receipt, "freshness": evaluate_receipt_freshness(receipt, live_after)}
 

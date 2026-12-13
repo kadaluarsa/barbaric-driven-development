@@ -119,3 +119,6 @@ REGRESS: bash tests/ac/t115_canvas_editor.sh
 
 ### t116-canvas-capture
 REGRESS: bash tests/ac/t116_canvas_capture.sh
+
+### audit
+REGRESS: bash tests/ac/t116_stage10_punch.sh

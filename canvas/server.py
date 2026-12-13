@@ -88,8 +88,7 @@ def read_server_info(repo: Path) -> dict | None:
 def launch_server(
     repo: Path, *, port: int, auto_open: bool, auto_dispatch: bool, timeout: float = 20.0,
 ) -> dict:
-    directory = owner_mod.canvas_dir(repo)
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = owner_mod.ensure_state_dir(repo)
     read_fd, write_fd = os.pipe()
     log = open(directory / "server.log", "ab")
     argv = [sys.executable, "-m", "canvas.server", "--repo", str(repo), "--port", str(port), "--ready-fd", str(write_fd)]
@@ -168,8 +167,7 @@ def stop_server(repo: Path) -> dict:
 class CanvasServer:
     def __init__(self, repo: Path, *, port: int = 0, auto_open: bool = False, auto_dispatch: bool = True):
         self.repo = Path(os.path.realpath(repo))
-        self.dir = owner_mod.canvas_dir(self.repo)
-        self.dir.mkdir(parents=True, exist_ok=True)
+        self.dir = owner_mod.ensure_state_dir(self.repo)
         self.requested_port = port
         self.port = 0
         self.auto_open = auto_open

@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.5.13 — 2026-12-13
+
+The optional canvas companion ships, and its local state stays out of git. (05b t111–t116, t117-canvas-state-ignore)
+
+- **Canvas companion (t111–t116).** An optional loopback browser view beside the terminal: a session bridge to one
+  native Claude Code or Codex session (`canvas start|connect`, live `canvas probe`), anchored review questions with
+  streamed answers, BDD evidence with freshness (`canvas evidence`), human graph editing as proposals, and versioned
+  PNG capture with scrubbed export and import. `install.sh` does not ship it; `bdd canvas` runs it from the pack.
+  It never signs an edge, a law or an approval. USAGE B30.
+- **State stays out of git (t117).** The canvas writes `.cascade/canvas/.gitignore` (`*`) the first time it creates
+  its state directory, so `server.json` (bearer token, launch secret), `bridge.db` (question text), logs, probe and
+  evidence records and captures never show in `git status` or `git add -A`, whatever the repository's own ignore
+  rules. An existing `.gitignore` there is not changed. `install.sh` does not change.
+- **t110 release check (human decision 2026-12-13).** `tests/ac/t110_lesson_escalation.sh` AC5 reads the
+  `## 3.5.12` section, where t110's `escalate` and T69 entries are, instead of the section of the current version.
+
 ## 3.5.12 — 2026-11-24
 
 A lesson whose event keeps happening is marked, and a check for it is drafted. (05b t110-lesson-escalation)

@@ -34,6 +34,20 @@ def canvas_dir(repo: Path) -> Path:
     return repo / ".cascade" / "canvas"
 
 
+def ensure_state_dir(repo: Path) -> Path:
+    """Create `.cascade/canvas/` and, once, its own `.gitignore` (`*`): local state and secrets stay out of git in any
+    repository, whatever its own ignore rules (t117). An existing `.gitignore` there is never read or replaced."""
+    directory = canvas_dir(repo)
+    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(directory / ".gitignore", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except FileExistsError:
+        return directory
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write("*\n")
+    return directory
+
+
 @contextmanager
 def in_dir(path: Path):
     """Unix socket paths are limited to ~104 bytes; bind and connect by a short relative name."""
@@ -80,8 +94,7 @@ def request(repo: Path, payload: dict, timeout: float | None = 30.0) -> dict | N
 
 def launch(repo: Path, host: str, mode: str, session: str | None, timeout: float = 25.0) -> dict:
     """Start a detached owner and wait for its one-line ready report on a private pipe."""
-    directory = canvas_dir(repo)
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = ensure_state_dir(repo)
     read_fd, write_fd = os.pipe()
     log = open(directory / "owner.log", "ab")
     argv = [sys.executable, "-m", "canvas.owner", "--repo", str(repo), "--host", host, "--mode", mode,
@@ -155,7 +168,7 @@ class BridgeOwner:
     def __init__(self, repo: Path, host: str):
         self.repo = repo
         self.host = host
-        self.dir = canvas_dir(repo)
+        self.dir = ensure_state_dir(repo)
         self.queue = FeedbackQueue(self.dir / "bridge.db")
         self.epoch = uuid.uuid4().hex
         self.log = open(self.dir / "owner.log", "ab", buffering=0)

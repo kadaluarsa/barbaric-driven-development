@@ -49,7 +49,7 @@ def probe_file(repo: Path, host: str) -> Path:
 
 
 def queue_for(repo: Path) -> FeedbackQueue:
-    return FeedbackQueue(owner_mod.canvas_dir(repo) / "bridge.db")
+    return FeedbackQueue(owner_mod.ensure_state_dir(repo) / "bridge.db")
 
 
 def require_host(host: str):
@@ -110,8 +110,7 @@ def cmd_probe(args, repo: Path) -> dict:
     record = {**result.as_dict(), "repo": str(repo), "executable": adapter.executable_path(),
               "read_only": read_only_phase(repo),
               "probed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-    path = probe_file(repo, args.host)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = owner_mod.ensure_state_dir(repo) / probe_file(repo, args.host).name
     path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     return record
 

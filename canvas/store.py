@@ -17,6 +17,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import owner as owner_mod
 from .bridge import git, hop_state
 
 MAX_NODES = 1000
@@ -207,8 +208,7 @@ class CanvasStore:
 
     @contextmanager
     def lock(self):
-        lock_path = self.repo / ".cascade" / "canvas" / "store.lock"
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = owner_mod.ensure_state_dir(self.repo) / "store.lock"
         fh = open(lock_path, "a", encoding="utf-8")
         try:
             fcntl.flock(fh, fcntl.LOCK_EX)

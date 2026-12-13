@@ -177,8 +177,8 @@ for m in .claude-plugin/plugin.json .claude-plugin/marketplace.json .codex-plugi
   grep -qF "\"$v\"" "$ROOT/$m" || { ok=0; echo "      $m does not hold $v"; }
 done
 grep -qE "^## $v " "$ROOT/CHANGELOG.md" || { ok=0; echo "      CHANGELOG.md has no ## $v"; }
-cl="$(awk -v h="## $v " 'index($0, h) == 1 {f=1; next} /^## /{f=0} f' "$ROOT/CHANGELOG.md")"
-for w in escalate T69; do printf '%s\n' "$cl" | grep -qF "$w" || { ok=0; echo "      CHANGELOG.md ## $v does not name $w"; }; done
+cl="$(awk -v h="## 3.5.12 " 'index($0, h) == 1 {f=1; next} /^## /{f=0} f' "$ROOT/CHANGELOG.md")"
+for w in escalate T69; do printf '%s\n' "$cl" | grep -qF "$w" || { ok=0; echo "      CHANGELOG.md ## 3.5.12 does not name $w"; }; done
 grep -qF "$v" "$ROOT/README.md" || { ok=0; echo "      README.md does not name release $v"; }
 grep -qE 'tests/lib/\(.*\|escalate(\||\))' "$ROOT/tests/ac/t69_gradle_tuning.sh" || { ok=0; echo "      T69's shipped-path allowlist does not name escalate"; }
 t AC5 "$ok" "USAGE.md B29 names ESCALATE, --propose and tests/patterns.sh; release 3.5.12 or later in VERSION, the three manifests, README.md and CHANGELOG.md (its section names escalate and T69); T69's allowlist names escalate"

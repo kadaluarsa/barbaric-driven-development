@@ -16,16 +16,20 @@ mutant of the added lines is killed.
    `bash tests/inv/D1_context_budget.sh --grow 400`, `bash tests/ac/codex_compatibility.sh`,
    `bash tests/ac/t112_canvas_review.sh`, `bash tests/enforcement.sh # standing`.
 2. `install-global.sh`, the `bdd` heredoc (spec R1):
-   - a `pack_dir` step before the `case`: `$BDD_PACK`, then `~/.config/bdd/pack` when it names a directory, then the
-     first `bdd@bdd` `installPath` that is a directory (a `python3` reader that prints nothing on any error), else the
+   - a `pack_dir` step before the `case`: `$BDD_PACK` (error when not a directory), then `~/.config/bdd/pack` when it
+     names a directory (a path inside `$HOME/.claude/plugins/cache/` yields to the record), then the first `bdd@bdd`
+     `installPath` that is a directory (a `python3` reader that prints nothing on any error), else the
      `pack path missing` error;
    - `help|-h|--help)` prints the whole usage block (`sed` from line 2 to the last `#` line); add a `bdd canvas` line
      to the usage;
    - `*)` prints the R1.3 message on stderr and exits 2;
-   - `upgrade)`: the `.git` check, `git pull --ff-only`, then `exec env BDD_PACK="$PACK" bash "$PACK/install-global.sh"`.
+   - `upgrade)`: the `.git` check, `git pull --ff-only`, then `exec env -u BDD_PACK bash "$PACK/install-global.sh"`;
+   - `sign)    here; bash tests/sign.sh "${@:2}" ;;` and its usage line.
    Keep the `  pack)` and `canvas)` arms.
-3. `commands/canvas.md` and `cp` to `.claude/commands/canvas.md` (spec R2). The block:
+3. `commands/canvas.md` and `cp` to `.claude/commands/canvas.md` (spec R2). Front matter: `description:` and
+   `disable-model-invocation: true`. The block:
    ```bash
+   case "$ARGUMENTS" in approve|approve\ *) echo "canvas: approve is not available through /canvas — answer the request in the canvas browser view, or run bdd canvas approve in your own terminal" >&2; exit 2 ;; esac
    P=""
    for c in "${CLAUDE_PLUGIN_ROOT}" "$(bdd pack 2>/dev/null)" "$(python3 -c '<bdd@bdd installPath reader>' 2>/dev/null)" "$PWD"; do
      if [ -n "$c" ] && [ -f "$c/canvas/__main__.py" ]; then P="$c"; break; fi
@@ -34,7 +38,8 @@ mutant of the added lines is killed.
    PYTHONPATH="$P${PYTHONPATH:+:$PYTHONPATH}" python3 -B -m canvas $ARGUMENTS
    ```
 4. `tests/doctor.sh`, the canvas section (spec R3): repository first; then a loop over `${BDD_PLUGIN_ROOT:-}`,
-   `bdd pack` (only when `command -v bdd`), and the plugin-record reader; the R3.2 line for the first hit. Each
+   `bdd pack` (only when `command -v bdd`), and the plugin-record reader; the R3.2 line (with the `/canvas probe`
+   alternative) for the first hit. Each
    condition is its own line, so the oracle's isolated cases (AC6) kill a deleted or flipped condition.
 5. Docs (spec R4) and release 3.5.14 (spec R5).
 6. Run the goal validators. Run `bash tests/loop.sh` until `LOOP n/n`. Print `bash tests/scorecard.sh`. Commit. If
@@ -74,8 +79,7 @@ mutant of the added lines is killed.
 
 ## Ask of you
 
-None open. B7 (t117 AC12 made version-robust) is a default taken under the standing preference; reject it at this
-edge if you want release 3.5.14 deferred instead.
+None open. B7 was asked at GENERATE (critique C7): human decision 2026-12-13, "Make it version-robust".
 
 ## Invariants this hop
 

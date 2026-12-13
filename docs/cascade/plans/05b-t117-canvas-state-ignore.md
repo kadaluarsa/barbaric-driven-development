@@ -80,6 +80,13 @@ the t110 release check to `## 3.5.12` (human decision 2026-12-13). The frozen or
 
 None open. C1 was answered at GENERATE (human decision 2026-12-13: pin t110 to `## 3.5.12`).
 
+## Round 2 (send-back 2026-12-13)
+
+Round 1 got `T117 39/39` and `MUTANTS 15/16`; the survivor `10c2e934` is on `tests/ac/t110_lesson_escalation.sh:181`
+and the oracle did not run t110. Round 2 adds `run: bash tests/ac/t110_lesson_escalation.sh` to the manifest (spec
+AC15). The goal in step 1 already runs that command. EXECUTE round 2 builds from a clean tree: it re-applies the
+round 1 change (kept in `git stash`, "t117 EXECUTE round 1"), checks it against R1–R3, and runs steps 5–6 again.
+
 ## Invariants this hop
 
 - PRESERVE run: no (no compaction in this hop)

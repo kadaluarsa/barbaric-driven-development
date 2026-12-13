@@ -150,7 +150,7 @@ The user upgrades BDD, starts the canvas, and commits with `git add -A`. The com
 no canvas local state. The canonical canvas documents under `docs/cascade/canvas/` stay visible and the user can
 commit them.
 
-## Acceptance Criteria (Frozen Oracle: `tests/ac/t117_canvas_state_ignore.sh`)
+## Acceptance Criteria (Frozen Oracle: `tests/ac/t117_canvas_state_ignore.sh`; the manifest also runs `bash tests/ac/t110_lesson_escalation.sh`)
 
 Each check runs one creator in a new git repository with no ignore rule for `.cascade/canvas/`. Git runs without
 global or system config (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_SYSTEM=/dev/null`, a temporary
@@ -199,6 +199,18 @@ On the tree before the fix (measured at GENERATE, `T117 22/39`), every "clean" c
 ignore-file checks, AC12 and AC13 fail (`fails-before-fix: yes` in the oracle manifest). The exit-code checks, AC3,
 AC5, AC10, the AC6 canonical-graph check and the AC11 drift check pass before and after the fix. AC3 and AC5 check
 R1.7. AC6 and AC10 check that the fix does not over-ignore. AC11 checks that the fix needs no installer change.
+
+### Round 2 (send-back 2026-12-13, signed in the permission dialog)
+
+EXECUTE round 1 reached `T117 39/39` and `MUTANTS 15/16`. Every mutant of the product lines was killed. The survivor
+`10c2e934` flips `||` to `&&` on `tests/ac/t110_lesson_escalation.sh:181`, the message line that R3.4 changes. The
+mutant is not equivalent: with `&&`, t110 AC5 fails for every release. The round 1 oracle did not see it, because AC12
+reads the text of the t110 file but does not run t110.
+
+- **AC15** The oracle manifest has the run line `bash tests/ac/t110_lesson_escalation.sh`. The mutation run executes it
+  for each mutant, so a mutant of the R3.4 lines fails t110. t110 passes before the fix (it reads `## 3.5.12` when
+  `VERSION` is 3.5.12) and after the fix. The oracle as a whole still fails before the fix (`T117 22/39`).
+- The R1–R3 requirements and the AC1–AC14 checks do not change.
 
 ## Out of Scope
 

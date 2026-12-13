@@ -25,7 +25,7 @@ counter ticking, not drift. It is kept apart from `envelope.md` so your laws kee
 ## Where are we?
 
 ```
-CURRENT_HOP: GENERATE
+CURRENT_HOP: NONE
 CURRENT_STAGE: 11
 CURRENT_SLICE: prr
 ```
@@ -38,7 +38,7 @@ slice. One hop per reply, and you s``tand on every edge between them.
 ## Overnight list
 
 <EDIT>
-AUTOPILOT: 05b t113-canvas-hardening, 05b t114-canvas-evidence, 05b t115-canvas-editor, 05b t116-canvas-capture, 10 audit
+AUTOPILOT: 05b t117-canvas-state-ignore, 05b t118-canvas-entry-points, 05b t119-canvas-reentry, 05b t120-canvas-spec-publish, 10 audit
 </EDIT>
 
 Empty means you take every hop edge yourself. Sign a list — `AUTOPILOT: 05b checkout, 05b refunds,

@@ -1,0 +1,5 @@
+# t117-canvas-state-ignore frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+# fails-before-fix: yes
+67a4bd0ec17fea2a8a529e79b4c92fe9c35d605f5844ca49895281b183961450  tests/ac/t117_canvas_state_ignore.sh
+run: bash tests/ac/t117_canvas_state_ignore.sh
+run: bash tests/mutants.sh

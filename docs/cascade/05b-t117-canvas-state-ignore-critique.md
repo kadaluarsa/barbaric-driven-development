@@ -21,3 +21,18 @@ Independent spec critic (fresh read-only subagent, 2026-12-13). Rows below are t
 | C8 | low | No AC checks the exit status of a canvas command; every call sends its output to `/dev/null`. AC10 passes if `canvas status` crashes when `.gitignore` already exists, because the file is unchanged. AC1 passes if `status` fails after the helper has run. | `tests/ac/t117_canvas_state_ignore.sh:166` `canvas "$R10" status >/dev/null 2>&1` followed only by a hash compare |
 | C9 | low | The "contains exactly *" check strips trailing newlines, so `*`, `*\n` and `*\n\n` all pass. R1.3 requires exactly `*\n`. | `tests/ac/t117_canvas_state_ignore.sh:84` `"$(cat "$R1/.cascade/canvas/.gitignore")" == "*"` |
 | C10 | low | The oracle resets `HOME` but leaves `XDG_CONFIG_HOME`, `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` set. If a developer's global excludes file ignores `.cascade/`, every "clean" check passes before the fix. That is a pass for the wrong reason, which is the case the fails-before-fix rule exists to catch. | `tests/ac/t117_canvas_state_ignore.sh:7` "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR"; `:12` `export HOME="$TMP/home"` |
+
+## Dispositions
+
+| C# | DISPOSITION |
+|---|---|
+| C1 | fixed spec `## Human decisions`, R3.3–R3.4, DoD and plan steps 1/4/5 — asked at GENERATE; human decision 2026-12-13: t117 pins `tests/ac/t110_lesson_escalation.sh:180-181` to the `## 3.5.12` section and updates README.md to 3.5.13; oracle AC12 checks README and the t110 pin; goal adds `bash tests/ac/t110_lesson_escalation.sh` |
+| C2 | fixed brief line t117 in `docs/cascade/05b-briefs.md` and spec Summary — the scratch run re-ran `install-global.sh` before `bdd canvas serve` |
+| C3 | fixed oracle — each creator runs alone in a new repository (AC6 publish, AC7 evidence as the first command, AC8 export after `.cascade/canvas/` is removed); measured on the unfixed tree: AC7 and AC8 fail on their own |
+| C4 | fixed oracle and spec R2 — AC14a constructs `BridgeOwner`, AC14b runs `owner.launch()` with a fake `claude` that exits at once, AC14c runs `cmd_probe --live` with a fake host adapter, AC14d runs `capture.create_capture()` after the state directory is removed; AC2b runs `CanvasServer.__init__` alone; capture writes are covered by `CanvasStore.lock()` (spec R2 table); plan step 3 assigns the helper result so a deleted call raises; plan risks and Benefits row rewritten |
+| C5 | fixed oracle `check_absent` — AC3 and AC5 now assert that `.cascade/canvas/` does not exist (R1.7); spec no longer claims they guard against over-ignoring (AC6 and AC10 do) |
+| C6 | fixed spec R2 — the table names `evidence.collect_evidence()` before `evidence.py:171` and `CanvasStore.lock()` for every capture write (`capture.py:250`, `:298`, `:312`, `:351`, `:431`); the generic writers stay unchanged and the spec says why |
+| C7 | fixed spec `## Before vs after` — the After diagram lists every creator, shows the helper at each creator entry, generic writers below the ensured directory, and the read-only commands; a lint for creators added later is listed under Out of Scope |
+| C8 | fixed oracle `check_rc` — every command that must succeed must exit 0 (AC1, AC2, AC4–AC11, AC14a–d) |
+| C9 | fixed oracle `gitignore_exact` — `cmp` against the exact bytes `*\n` |
+| C10 | fixed oracle — `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_SYSTEM=/dev/null`, `GIT_CONFIG_NOSYSTEM=1` and a temporary `XDG_CONFIG_HOME` |

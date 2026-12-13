@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Frozen acceptance oracle for t117-canvas-state-ignore: no canvas command leaves `.cascade/canvas/` (local state,
 # bearer token, launch secret, question text) visible to git in a repository that does not ignore it.
-# Each check uses a new git repository. "clean" = `git status --porcelain --untracked-files=all` lists no path under
+# Each check runs ONE creator in a NEW git repository, so a creator that skips the helper cannot hide behind another
+# creator that ran first. "clean" = `git status --porcelain --untracked-files=all` lists no path under
 # .cascade/canvas/ and `git add -A --dry-run` stages none.
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
@@ -9,10 +10,18 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 TMP="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/t117-XXXXXX")" && pwd -P)"
-export HOME="$TMP/home"
-mkdir -p "$HOME"
+# Hermetic git: no global or system config, no user excludes file — a developer's own ignore rule for .cascade/
+# must not make a check pass for the wrong reason.
+export HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/xdg"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$HOME" "$XDG_CONFIG_HOME"
 export GIT_AUTHOR_NAME=t117 GIT_AUTHOR_EMAIL=t117@example.invalid GIT_COMMITTER_NAME=t117 GIT_COMMITTER_EMAIL=t117@example.invalid
 export CANVAS_OPEN_CMD=true
+# A fake `claude` that exits at once: no check may start a real host session.
+mkdir -p "$TMP/fakebin"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/fakebin/claude"
+chmod +x "$TMP/fakebin/claude"
+export PATH="$TMP/fakebin:$PATH"
 STARTED=()
 
 canvas() {   # canvas <repo> <subcommand> [args…]
@@ -27,6 +36,7 @@ cleanup() {
     [[ -n "$r" ]] || continue
     canvas "$r" serve-stop >/dev/null 2>&1 || true
   done
+  pkill -f "$TMP" >/dev/null 2>&1 || true
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -52,16 +62,32 @@ visible() {   # visible <repo> -> paths under .cascade/canvas that git shows or 
     | grep -F '.cascade/canvas' || true
 }
 
-check_clean() {   # check_clean <label> <repo> <must-create: yes|no>
+check_clean() {   # check_clean <label> <repo> <created|any> — created: the creator must have made the directory
   local v
   v="$(visible "$2")"
-  if [[ "$3" == yes && ! -d "$2/.cascade/canvas" ]]; then
+  if [[ "$3" == created && ! -d "$2/.cascade/canvas" ]]; then
     bad "$1 — the command created no .cascade/canvas/ (the check would pass for the wrong reason)"
   elif [[ -n "$v" ]]; then
     bad "$1 — git shows canvas state: $(printf '%s' "$v" | tr '\n' ' ')"
   else
     ok "$1"
   fi
+}
+
+check_absent() {   # check_absent <label> <repo> — a read-only command must not create the state directory (R1.7)
+  if [[ -e "$2/.cascade/canvas" ]]; then
+    bad "$1 — .cascade/canvas/ exists after a read-only command"
+  else
+    ok "$1"
+  fi
+}
+
+check_rc() {   # check_rc <label> <rc>
+  if [[ "$2" -eq 0 ]]; then ok "$1 (exit 0)"; else bad "$1 — exit $2"; fi
+}
+
+gitignore_exact() {   # gitignore_exact <repo> -> 0 when .cascade/canvas/.gitignore is exactly "*\n"
+  [[ -f "$1/.cascade/canvas/.gitignore" ]] && printf '*\n' | cmp -s - "$1/.cascade/canvas/.gitignore"
 }
 
 write_graph() {   # write_graph <context.json> <graph.json>
@@ -77,120 +103,201 @@ json.dump(graph, open(sys.argv[2], "w"))
 PY
 }
 
-# AC1 — status creates the state directory, the repository stays clean, and the ignore file holds exactly `*`.
-R1="$(new_repo ac1)"
-canvas "$R1" status >/dev/null 2>&1
-check_clean "AC1 canvas status leaves .cascade/canvas/ invisible to git" "$R1" yes
-if [[ -f "$R1/.cascade/canvas/.gitignore" && "$(cat "$R1/.cascade/canvas/.gitignore")" == "*" ]]; then
-  ok "AC1 .cascade/canvas/.gitignore contains exactly *"
-else
-  bad "AC1 .cascade/canvas/.gitignore is missing or does not contain exactly *"
-fi
+publish_graph() {   # publish_graph <repo> <tag> -> 0 when context + publish both succeed
+  canvas "$1" context --stage 05b --slice s1 --output "$TMP/$2-ctx.json" >/dev/null 2>&1 || return 1
+  write_graph "$TMP/$2-ctx.json" "$TMP/$2-graph.json" || return 1
+  canvas "$1" publish --file "$TMP/$2-graph.json" --context "$TMP/$2-ctx.json" >/dev/null 2>&1
+}
 
-# AC2 — serve (no browser) while running, then after serve-stop.
-R2="$(new_repo ac2)"
-STARTED+=("$R2")
-canvas "$R2" serve --port 0 --no-open >/dev/null 2>&1
-if [[ -f "$R2/.cascade/canvas/server.json" ]]; then
-  check_clean "AC2 a running canvas server (server.json with bearer_token) is invisible to git" "$R2" yes
+# AC1 — status (cli.queue_for) creates the state directory; the repository stays clean; the file is exactly "*\n".
+R="$(new_repo ac1)"
+canvas "$R" status >/dev/null 2>&1; check_rc "AC1 canvas status" $?
+check_clean "AC1 canvas status leaves .cascade/canvas/ invisible to git" "$R" created
+if gitignore_exact "$R"; then ok "AC1 .cascade/canvas/.gitignore is exactly '*' and a newline"
+else bad "AC1 .cascade/canvas/.gitignore is missing or is not exactly '*' and a newline"; fi
+
+# AC2 — serve (server.launch_server + CanvasServer.__init__) while running, then after serve-stop.
+R="$(new_repo ac2)"; STARTED+=("$R")
+canvas "$R" serve --port 0 --no-open >/dev/null 2>&1; check_rc "AC2 canvas serve" $?
+if [[ -f "$R/.cascade/canvas/server.json" ]]; then
+  check_clean "AC2 a running server (server.json with bearer_token) is invisible to git" "$R" created
 else
   bad "AC2 canvas serve did not start (no server.json)"
 fi
-canvas "$R2" serve-stop >/dev/null 2>&1
-check_clean "AC2 after serve-stop the repository is clean" "$R2" yes
+canvas "$R" serve-stop >/dev/null 2>&1; check_rc "AC2 canvas serve-stop" $?
+check_clean "AC2 after serve-stop the repository is clean" "$R" created
 
-# AC3 — probe without --live.
-R3="$(new_repo ac3)"
-canvas "$R3" probe --host claude-code >/dev/null 2>&1
-check_clean "AC3 canvas probe (not live) leaves the repository clean" "$R3" no
+# AC2b — serve --foreground runs CanvasServer.__init__ without launch_server.
+R="$(new_repo ac2b)"
+PYTHONPATH="$ROOT" python3 -B -m canvas serve --foreground --port 0 --no-open --repo "$R" >/dev/null 2>&1 &
+fg_pid=$!
+for _ in $(seq 1 100); do [[ -f "$R/.cascade/canvas/server.json" ]] && break; sleep 0.1; done
+if [[ -f "$R/.cascade/canvas/server.json" ]]; then
+  check_clean "AC2b a foreground server is invisible to git" "$R" created
+else
+  bad "AC2b canvas serve --foreground did not start (no server.json)"
+fi
+kill -TERM "$fg_pid" >/dev/null 2>&1 || true
+wait "$fg_pid" 2>/dev/null || true
 
-# AC4 — ask opens the durable queue.
-R4="$(new_repo ac4)"
-canvas "$R4" ask --slice s1 --body "t117 question" >/dev/null 2>&1
-if [[ -f "$R4/.cascade/canvas/bridge.db" ]]; then
-  check_clean "AC4 canvas ask (bridge.db with question text) is invisible to git" "$R4" yes
+# AC3 — probe without --live is read-only: no state directory at all (R1.7).
+R="$(new_repo ac3)"
+canvas "$R" probe --host claude-code >/dev/null 2>&1 || true
+check_absent "AC3 canvas probe (not live) creates no .cascade/canvas/" "$R"
+
+# AC4 — ask opens the durable queue (bridge.db holds the question text).
+R="$(new_repo ac4)"
+canvas "$R" ask --slice s1 --body "t117 question" >/dev/null 2>&1; check_rc "AC4 canvas ask" $?
+if [[ -f "$R/.cascade/canvas/bridge.db" ]]; then
+  check_clean "AC4 canvas ask (bridge.db with question text) is invisible to git" "$R" created
 else
   bad "AC4 canvas ask did not create .cascade/canvas/bridge.db"
 fi
 
-# AC5/AC6/AC7/AC8 — context, publish, evidence, export in one repository, checked after each command.
-R5="$(new_repo ac5)"
-canvas "$R5" context --stage 05b --slice s1 --output "$TMP/ac5-ctx.json" >/dev/null 2>&1
-check_clean "AC5 canvas context leaves the repository clean" "$R5" no
-if [[ -f "$TMP/ac5-ctx.json" ]]; then
-  write_graph "$TMP/ac5-ctx.json" "$TMP/ac5-graph.json"
-  canvas "$R5" publish --file "$TMP/ac5-graph.json" --context "$TMP/ac5-ctx.json" >/dev/null 2>&1
-  check_clean "AC6 canvas publish leaves .cascade/canvas/ invisible to git" "$R5" yes
-  if git -C "$R5" status --porcelain --untracked-files=all | grep -qF 'docs/cascade/canvas/05b-s1/graph.json'; then
-    ok "AC6 the canonical graph docs/cascade/canvas/05b-s1/graph.json stays visible to git"
-  else
-    bad "AC6 the canonical graph is not visible to git (over-ignored or not written)"
-  fi
+# AC5 — context is read-only: it writes its output file outside the repository and no state directory (R1.7).
+R="$(new_repo ac5)"
+canvas "$R" context --stage 05b --slice s1 --output "$TMP/ac5-ctx.json" >/dev/null 2>&1; check_rc "AC5 canvas context" $?
+[[ -f "$TMP/ac5-ctx.json" ]] && ok "AC5 canvas context wrote its output file" || bad "AC5 canvas context wrote no output file"
+check_absent "AC5 canvas context creates no .cascade/canvas/" "$R"
+
+# AC6 — publish (CanvasStore.lock) in a new repository: state hidden, canonical graph visible.
+R="$(new_repo ac6)"
+publish_graph "$R" ac6; check_rc "AC6 canvas context + publish" $?
+check_clean "AC6 canvas publish leaves .cascade/canvas/ invisible to git" "$R" created
+if git -C "$R" status --porcelain --untracked-files=all | grep -qF 'docs/cascade/canvas/05b-s1/graph.json'; then
+  ok "AC6 the canonical graph docs/cascade/canvas/05b-s1/graph.json stays visible to git"
 else
-  bad "AC5 canvas context wrote no context file"
-  bad "AC6 skipped: no context file"
+  bad "AC6 the canonical graph is not visible to git (over-ignored or not written)"
 fi
-canvas "$R5" evidence --collect scorecard --stage 05b --slice s1 --timeout 60 >/dev/null 2>&1
-if compgen -G "$R5/.cascade/canvas/evidence/*" >/dev/null; then
-  check_clean "AC7 canvas evidence --collect leaves the receipt invisible to git" "$R5" yes
+
+# AC7 — evidence --collect (evidence.collect_evidence) in a new repository, as the first canvas command.
+R="$(new_repo ac7)"
+canvas "$R" evidence --collect scorecard --stage 05b --slice s1 --timeout 60 >/dev/null 2>&1; check_rc "AC7 canvas evidence --collect" $?
+if compgen -G "$R/.cascade/canvas/evidence/*" >/dev/null; then
+  check_clean "AC7 the evidence receipt is invisible to git" "$R" created
 else
   bad "AC7 canvas evidence --collect wrote no receipt under .cascade/canvas/evidence/"
 fi
-canvas "$R5" export --format json --stage 05b --slice s1 --output "$TMP/ac8-export.json" >/dev/null 2>&1
-if [[ -f "$TMP/ac8-export.json" ]]; then
-  check_clean "AC8 canvas export leaves the repository clean" "$R5" yes
+
+# AC8 — export after the state directory is removed: whatever export creates stays invisible.
+R="$(new_repo ac8)"
+if publish_graph "$R" ac8; then
+  rm -rf "$R/.cascade/canvas"
+  canvas "$R" export --format json --stage 05b --slice s1 --output "$TMP/ac8-export.json" >/dev/null 2>&1; check_rc "AC8 canvas export" $?
+  [[ -f "$TMP/ac8-export.json" ]] && ok "AC8 canvas export wrote its bundle" || bad "AC8 canvas export wrote no bundle"
+  check_clean "AC8 canvas export leaves the repository clean" "$R" any
 else
-  bad "AC8 canvas export wrote no bundle"
+  bad "AC8 setup failed: context + publish"
 fi
 
 # AC9 — a state directory from an older canvas, without .gitignore, gets one at the next call.
-R9="$(new_repo ac9)"
-mkdir -p "$R9/.cascade/canvas"
-printf '{"bearer_token": "old"}\n' > "$R9/.cascade/canvas/server.json"
-if [[ -n "$(visible "$R9")" ]]; then
-  canvas "$R9" status >/dev/null 2>&1
-  if [[ "$(cat "$R9/.cascade/canvas/.gitignore" 2>/dev/null)" == "*" ]]; then
-    check_clean "AC9 an older state directory becomes invisible to git at the next canvas call" "$R9" yes
+R="$(new_repo ac9)"
+mkdir -p "$R/.cascade/canvas"
+printf '{"bearer_token": "old"}\n' > "$R/.cascade/canvas/server.json"
+if [[ -n "$(visible "$R")" ]]; then
+  canvas "$R" status >/dev/null 2>&1; check_rc "AC9 canvas status over an older state directory" $?
+  if gitignore_exact "$R"; then
+    check_clean "AC9 an older state directory becomes invisible to git at the next canvas call" "$R" created
   else
-    bad "AC9 the next canvas call did not write .cascade/canvas/.gitignore"
+    bad "AC9 the next canvas call did not write .cascade/canvas/.gitignore exactly"
   fi
 else
   bad "AC9 fixture is not real: git does not show the old server.json"
 fi
 
-# AC10 — an existing .gitignore in the state directory is never changed.
-R10="$(new_repo ac10)"
-mkdir -p "$R10/.cascade/canvas"
-printf '# user rule\n*.db\n' > "$R10/.cascade/canvas/.gitignore"
-before="$(shasum -a 256 "$R10/.cascade/canvas/.gitignore" | cut -d' ' -f1)"
-canvas "$R10" status >/dev/null 2>&1
-after="$(shasum -a 256 "$R10/.cascade/canvas/.gitignore" | cut -d' ' -f1)"
-if [[ "$before" == "$after" ]]; then
+# AC10 — an existing .gitignore in the state directory is never changed, and the command still succeeds.
+R="$(new_repo ac10)"
+mkdir -p "$R/.cascade/canvas"
+printf '# user rule\n*.db\n' > "$R/.cascade/canvas/.gitignore"
+cp "$R/.cascade/canvas/.gitignore" "$TMP/ac10-before"
+canvas "$R" status >/dev/null 2>&1; check_rc "AC10 canvas status with a user .gitignore" $?
+if cmp -s "$TMP/ac10-before" "$R/.cascade/canvas/.gitignore"; then
   ok "AC10 an existing .cascade/canvas/.gitignore stays byte-for-byte the same"
 else
   bad "AC10 the canvas changed an existing .cascade/canvas/.gitignore"
 fi
 
 # AC11 — the user path: a repository set up by install.sh, committed, then the canvas runs.
-R11="$(new_repo ac11)"
-STARTED+=("$R11")
-bash "$ROOT/install.sh" "$R11" >/dev/null 2>&1
-git -C "$R11" add -A
-git -C "$R11" -c core.hooksPath=/dev/null commit -qm "cascade: install" >/dev/null 2>&1
-canvas "$R11" serve --port 0 --no-open >/dev/null 2>&1
-if [[ -f "$R11/.cascade/canvas/server.json" ]]; then
-  check_clean "AC11 in an install.sh repository, git add -A stages no canvas state" "$R11" yes
+R="$(new_repo ac11)"; STARTED+=("$R")
+bash "$ROOT/install.sh" "$R" >/dev/null 2>&1
+git -C "$R" add -A
+git -C "$R" -c core.hooksPath=/dev/null commit -qm "cascade: install" >/dev/null 2>&1
+canvas "$R" serve --port 0 --no-open >/dev/null 2>&1; check_rc "AC11 canvas serve in an install.sh repository" $?
+if [[ -f "$R/.cascade/canvas/server.json" ]]; then
+  check_clean "AC11 in an install.sh repository, git add -A stages no canvas state" "$R" created
 else
   bad "AC11 canvas serve did not start in the install.sh repository"
 fi
-canvas "$R11" serve-stop >/dev/null 2>&1
-if bash "$ROOT/install.sh" --check "$R11" 2>&1 | grep -q 'no drift'; then
+canvas "$R" serve-stop >/dev/null 2>&1
+if bash "$ROOT/install.sh" --check "$R" 2>&1 | grep -q 'no drift'; then
   ok "AC11 install.sh --check reports no drift after canvas use"
 else
   bad "AC11 install.sh --check reports drift after canvas use"
 fi
 
-# AC12 — release 3.5.13: version files agree, CHANGELOG names the canvas and the fix.
+# AC14 — creators that no CLI command reaches without a live host, each alone in a new repository.
+R="$(new_repo ac14a)"
+PYTHONPATH="$ROOT" python3 -B - "$R" <<'PY' >/dev/null 2>&1; check_rc "AC14a BridgeOwner(repo, host) constructs" $?
+import sys
+from pathlib import Path
+from canvas import owner
+b = owner.BridgeOwner(Path(sys.argv[1]), "claude-code")
+b.log.close()
+PY
+check_clean "AC14a BridgeOwner.__init__ leaves .cascade/canvas/ invisible to git" "$R" created
+
+R="$(new_repo ac14b)"
+PYTHONPATH="$ROOT" python3 -B - "$R" <<'PY' >/dev/null 2>&1; check_rc "AC14b owner.launch() returns a result (the fake host fails)" $?
+import sys
+from pathlib import Path
+from canvas import owner
+res = owner.launch(Path(sys.argv[1]), "claude-code", "start", None, timeout=15)
+assert isinstance(res, dict), res
+PY
+check_clean "AC14b owner.launch() leaves .cascade/canvas/ invisible to git" "$R" created
+
+R="$(new_repo ac14c)"
+PYTHONPATH="$ROOT" python3 -B - "$R" <<'PY' >/dev/null 2>&1; check_rc "AC14c probe --live with a fake host writes its record" $?
+import sys
+from pathlib import Path
+import canvas.cli as cli
+
+class Caps:
+    supported = True
+    version = "0.0-fake"
+    reason = ""
+
+class FakeHost:
+    def capabilities(self):
+        return Caps()
+    def probe_live(self, repo, read_only):
+        return {"gates": {"round_trip": "pass"}}
+    def executable_path(self):
+        return "/usr/bin/true"
+
+cli.require_host = lambda host: FakeHost()
+rc = cli.main(["probe", "--host", "claude-code", "--live", "--repo", sys.argv[1]])
+assert rc == 0, rc
+assert (Path(sys.argv[1]) / ".cascade/canvas/probe-claude-code.json").is_file()
+PY
+check_clean "AC14c cmd_probe --live leaves .cascade/canvas/ invisible to git" "$R" created
+
+R="$(new_repo ac14d)"
+if publish_graph "$R" ac14d; then
+  rm -rf "$R/.cascade/canvas"
+  PYTHONPATH="$ROOT" python3 -B - "$R" <<'PY' >/dev/null 2>&1; check_rc "AC14d capture.create_capture() records a capture" $?
+import sys
+from pathlib import Path
+from canvas import capture
+rec = capture.create_capture(Path(sys.argv[1]), stage="05b", slice_name="s1", browser_connected=False)
+assert (Path(sys.argv[1]) / ".cascade/canvas/captures" / f"{rec['capture_id']}.json").is_file()
+PY
+  check_clean "AC14d a capture record is invisible to git" "$R" created
+else
+  bad "AC14d setup failed: context + publish"
+fi
+
+# AC12 — release 3.5.13: version files agree; CHANGELOG and README name it; t110 reads its own 3.5.12 section.
 if python3 - "$ROOT" <<'PY'
 import json, re, sys
 root = sys.argv[1]
@@ -203,12 +310,16 @@ vs = [p.get("version") for p in mk.get("plugins", []) if p.get("name") == "bdd"]
 assert vs == [v], f"marketplace.json bdd version {vs}"
 log = open(f"{root}/CHANGELOG.md", encoding="utf-8").read()
 heads = [m.start() for m in re.finditer(r"^## ", log, re.M)]
-assert heads and log[heads[0]:].startswith("## 3.5.13"), "first CHANGELOG heading is not 3.5.13"
+assert heads and log[heads[0]:].startswith("## 3.5.13 "), "first CHANGELOG heading is not ## 3.5.13"
 entry = log[heads[0]:heads[1]] if len(heads) > 1 else log[heads[0]:]
 assert "canvas" in entry.lower() and ".cascade/canvas/.gitignore" in entry, "3.5.13 entry lacks canvas or the fix"
+readme = open(f"{root}/README.md", encoding="utf-8").read()
+assert "Current release: **3.5.13**" in readme and "3.5.12" in readme, "README does not show 3.5.13 with the 3.5.12 history"
+t110 = open(f"{root}/tests/ac/t110_lesson_escalation.sh", encoding="utf-8").read()
+assert 'h="## 3.5.12 "' in t110 and 'h="## $v "' not in t110, "t110 AC5 still reads the current version's section"
 PY
 then
-  ok "AC12 release 3.5.13: VERSION, three plugin manifests and CHANGELOG agree"
+  ok "AC12 release 3.5.13: VERSION, manifests, CHANGELOG, README agree; t110 reads the ## 3.5.12 section"
 else
   bad "AC12 release 3.5.13 is incomplete"
 fi

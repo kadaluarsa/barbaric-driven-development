@@ -21,23 +21,29 @@ makes release 3.5.16. The frozen oracle `tests/ac/t120_canvas_spec_publish.sh` (
 2. The converter (spec R1), in a new module `canvas/specgraph.py`:
    - `spec_rel(stage, slice)`, `section(text)` (heading index and lines), `section_sha(text)`.
    - Two compiled patterns: one `NODE` line, one `NODE ARROW NODE` line, built from one `NODE` pattern with the
-     R1.5 label classes. Keywords from R1.5 are refused after the match.
+     R1.5 label classes and the six node forms (B12 adds `ID{text}` and `ID{"text"}`). Keywords from R1.5 are refused
+     after the match.
    - `convert(repo, text, path)` → `(graph, spec_sha256)` or `SpecError(line)` / `NoSection`. Grid from B5; edge IDs
      from B6; title from the first `# ` line; `source_tree_fingerprint` from `canvas.context.worktree_fingerprint`;
      `validate_graph` before return.
-   - `publish_spec(store, repo)` → reads the hop state (R4.3.6), the spec (R4.3.5), converts, writes (R2).
+   - `publish_spec(store, repo)` → reads the hop state (R4.3.6) and the spec (R4.3.5); reads the current graph and
+     returns "kept" for a protected status before it converts (R2.2); then converts and writes (R2.3).
 3. `canvas/store.py` (spec R2): `write_spec_graph(stage, slice, graph, *, spec_sha256, expected_context,
-   client_request_id)` through `_mutate_doc`. The mutator reads the status and `spec_sha256` under the store lock and
-   stops the write for "kept" and "unchanged" (an internal exception that `write_spec_graph` turns into the result).
-   The `flock` is not re-entrant: do not take `self.lock()` around `_mutate_doc`. `_build_reconciliation` does not
+   client_request_id)` through `_mutate_doc`. It reads the base revision and hash with `read_graph` (outside the
+   lock: `_mutate_doc` checks the base before it calls the mutator), and tries again on `ConflictError`, at most three
+   times (R2.3). The mutator gets the current document under the store lock, checks the status and `spec_sha256`
+   again, and stops the write for "kept" and "unchanged" (an internal exception that `write_spec_graph` turns into the
+   result). The `flock` is not re-entrant: do not take `self.lock()` around `_mutate_doc`. `_build_reconciliation` does not
    change: a `spec_derived` predecessor already gives `agent_published` or `human_proposed`.
 4. `canvas/server.py` (spec R3, R4.1):
    - `__init__`: the last stat signature, the last section hash per `(stage, slice)`, the notice revision.
    - `spec_publish(notice)`: under `_checkpoint_lock`, `publish_spec`; then `graph_updated` and `maybe_auto_open` on
      a publish, `checkpoint_error` (and the `/api/delivery` list) on `SpecError`, the notice and `spec_changed` on
-     "kept" when `notice` is true.
+     "kept" when `notice` is true. Any R2 result removes the `source: "spec"` entries from the error list (R3.4).
    - `_spec_poll()` and `_spec_watch_loop()` (1 s, first poll at once, `stopping.wait`), started with the other
-     threads in `start()`. The first poll for a `(stage, slice)` passes `notice=False`.
+     threads in `start()`. The first poll for a `(stage, slice)` passes `notice=False`. The poll records the stat
+     values and the section hash only after a result or a converter error; after a `StoreError` or `OSError` it
+     records nothing, so the next poll tries again (R3.2).
    - `/api/delivery`: `spec_changed_after_graph`.
    - `POST /api/spec-publish` next to `/api/launch`, with its rules; `spec_publish(notice=False)`; `200`, `409`,
      `400`.
@@ -75,7 +81,8 @@ makes release 3.5.16. The frozen oracle `tests/ac/t120_canvas_spec_publish.sh` (
   run, so the gate takes about 40 min). The oracle checks each grammar rule, each protected status, the notice
   timing and the error-once rule; a line that no check reaches will survive. Add no line outside the spec.
 - The watcher thread and the HTTP handlers write through the same store. Take `_checkpoint_lock` around
-  `publish_spec`, as the bridge checkpoint path does.
+  `publish_spec`, as the bridge checkpoint path does. `PUT /api/graph` does not take that lock, so a stale base is
+  possible: the retry of R2.3 and the record-after-result rule of R3.2 handle it.
 - A `--file`/`--context` parser change must keep the t112–t116 `publish` calls working, and the error text for a
   missing `--file` must stay readable.
 - The t119 AC6 checks count browser opens at start and at the first publish. The spec publish uses the same

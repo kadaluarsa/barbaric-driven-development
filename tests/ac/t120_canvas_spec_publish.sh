@@ -64,6 +64,7 @@ AFTER = [
     "  P[\"p\"]",
     "  Q[ q ]",
     "  R(r)",
+    "  S{\"s ok?\"} --> T{ t }",
 ]
 
 def spec_text(before=None, after=None, summary="The first text.", blocks=2, section=True):
@@ -90,14 +91,15 @@ def n(nid, title, x, y):
 def e(eid, a, b, label, delivery):
     return {"id": eid, "from": a, "to": b, "label": label, "delivery": delivery}
 
-EXP_BEFORE_NODES = [n("A", "A", 40, 40), n("B", "Second label", 240, 40), n("C", "Quoted [label]", 440, 40),
-                    n("D", "Round label", 640, 40), n("E", "E", 40, 160)]
+EXP_BEFORE_NODES = [n("A", "A", 40, 40), n("B", "Second label", 40, 160), n("C", "Quoted [label]", 40, 280),
+                    n("D", "Round label", 40, 400), n("E", "E", 240, 40)]
 EXP_BEFORE_EDGES = [e("B->C", "B", "C", "", "direct"), e("A->B", "A", "B", "calls", "direct"),
                     e("C->D", "C", "D", "reads data", "direct"), e("D->A", "D", "A", "", "async"),
                     e("A->B#2", "A", "B", "", "direct")]
-EXP_AFTER_NODES = [n("X1", "Only", 40, 40), n("Y_2", "Y_2", 40, 160), n("P", "p", 40, 280), n("Q", "q", 40, 400),
-                   n("R", "r", 240, 40)]
-EXP_AFTER_EDGES = [e("X1->Y_2", "X1", "Y_2", "", "direct"), e("Y_2->X1", "Y_2", "X1", "", "direct")]
+EXP_AFTER_NODES = [n("X1", "Only", 40, 40), n("Y_2", "Y_2", 240, 40), n("P", "p", 440, 40), n("Q", "q", 640, 40),
+                   n("R", "r", 40, 160), n("S", "s ok?", 240, 160), n("T", "t", 440, 160)]
+EXP_AFTER_EDGES = [e("X1->Y_2", "X1", "Y_2", "", "direct"), e("Y_2->X1", "Y_2", "X1", "", "direct"),
+                   e("S->T", "S", "T", "", "direct")]
 
 # ---- fixture repositories ---------------------------------------------------------------------------------------------
 GUARDED = ("docs/cascade/hop-state.md", "docs/cascade/envelope.md", "docs/cascade/laws/context.md",
@@ -266,8 +268,8 @@ def AC1():
           g is not None and isinstance(g.get("source_tree_fingerprint"), str) and len(g["source_tree_fingerprint"]) > 8,
           (g or {}).get("source_tree_fingerprint"))
     ok, got = views_match(g)
-    check("AC1 the nodes and edges are exact: IDs, titles (last label wins, ID when no label), kind spec, both grids, "
-          "every arrow form, #2 for a repeated pair", ok, got)
+    check("AC1 the nodes and edges are exact: IDs, titles (last label wins, ID when no label, decision nodes), kind spec, "
+          "both grids (TD fills columns, LR fills rows), every arrow form, #2 for a repeated pair", ok, got)
 
 def AC2():
     r1 = graph(C1)[1]
@@ -291,7 +293,7 @@ def AC2():
           (txt, titles))
 
 BAD_BEFORE = [
-    "  A{text}", "  A([text])", "  A[(db)]", "  A(a [b])", "  A --> B --> C", "  A & B --> C", "  A ==> B", "  A -.->|text| B",
+    "  A{{text}}", "  A{}", "  A{a (b)}", "  A([text])", "  A[(db)]", "  A(a [b])", "  A --> B --> C", "  A & B --> C", "  A ==> B", "  A -.->|text| B",
     "  subgraph S1", "  end", "  classDef x fill:#f00", "  style A fill:#f00", "  click A cb", "  %% a comment",
     "  1A --> B", "  A[] --> B", "  A -->|| B", "  A --> ",
 ]
@@ -357,6 +359,11 @@ def AC4():
         ("unresolved_disagreement", lambda: agent_publish(P1, "agent again")),
         ("reconciled", lambda: agent_publish(P1, "agent reconciles", reconcile=True)),
     ]
+    write_spec(P1, spec_text(before=BEFORE + ["  A ==> B"]))
+    h = graph(P1)[1]
+    rc, data, txt = cli(P1, "publish", "--from-spec")
+    check("AC4 over an agent_published graph a spec that does not convert still names agent_published, not a line",
+          rc != 0 and "agent_published" in txt and f"{SPEC_REL}:" not in txt and graph(P1)[1] == h, txt)
     for want, make in steps:
         if make is not None:
             make()
@@ -451,11 +458,31 @@ def AC5():
           rev(W1) == 2 and len(spec_errors(W1)) == 1, (rev(W1), spec_errors(W1)))
     write_spec(W1, spec_text(before=BEFORE[:-1] + ["  E[Echo two]"]))
     check("AC5 a fix makes revision 3", wait_rev(W1, 3) and status(W1) == "spec_derived", rev(W1))
+    time.sleep(0.5)
+    check("AC5 a later good conversion removes the spec errors from /api/delivery", spec_errors(W1) == [], spec_errors(W1))
+    # Same size and same modification time: the watcher does not read the file (R3.1), so only the server route sees it.
+    path = os.path.join(W1, SPEC_REL)
+    st0 = os.stat(path)
+    tmp = path + ".t120tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(spec_text(before=BEFORE[:-1] + ["  E[Echo tw2]"]))
+    os.utime(tmp, ns=(st0.st_atime_ns, st0.st_mtime_ns))
+    os.replace(tmp, path)
+    mark = len(events_text())
+    rc, data, txt = cli(W1, "publish", "--from-spec")
+    check("AC5 --from-spec with the server running publishes revision 4 through the server (graph_updated is sent)",
+          rc == 0 and data.get("published") is True and data.get("revision") == 4 and data.get("status") == "spec_derived"
+          and rev(W1) == 4 and wait_event("graph_updated", mark, 3.0), (txt, event_lines(mark)))
+    info = server_info(W1)
+    st, j = req(info["port"], "POST", "/api/spec-publish", {"Authorization": f"Bearer {info['bearer_token']}"})
+    check("AC5 POST /api/spec-publish with the bearer token and no body gets 200 unchanged",
+          st == 200 and j.get("published") is False and j.get("reason") == "unchanged" and j.get("revision") == 4, (st, j))
+    check("AC5 no publish opened the browser a second time", len(opens()) == 1, opens())
 
 def AC6():
     rc, data, txt = agent_publish(W1, "agent graph")
-    check("AC6 an agent publish through the server makes revision 4, agent_published",
-          rc == 0 and rev(W1) == 4 and status(W1) == "agent_published", txt)
+    check("AC6 an agent publish through the server makes revision 5, agent_published",
+          rc == 0 and rev(W1) == 5 and status(W1) == "agent_published", txt)
     time.sleep(1.5)
     check("AC6 spec_changed_after_graph is false before a spec edit", delivery(W1).get("spec_changed_after_graph") is False,
           delivery(W1).get("spec_changed_after_graph"))
@@ -465,8 +492,8 @@ def AC6():
     check("AC6 a section edit after the agent publish sends spec_changed", wait_event("spec_changed", mark),
           event_lines(mark))
     time.sleep(1.5)
-    check("AC6 the agent graph is kept: revision 4, agent_published, same bytes",
-          rev(W1) == 4 and status(W1) == "agent_published" and graph(W1)[1] == h, (rev(W1), status(W1)))
+    check("AC6 the agent graph is kept: revision 5, agent_published, same bytes",
+          rev(W1) == 5 and status(W1) == "agent_published" and graph(W1)[1] == h, (rev(W1), status(W1)))
     check("AC6 /api/delivery says spec_changed_after_graph: true", delivery(W1).get("spec_changed_after_graph") is True,
           delivery(W1))
     rc, data, txt = cli(W1, "publish", "--from-spec")
@@ -480,15 +507,23 @@ def AC6():
     check("AC6 POST /api/spec-publish with no bearer token gets 401", st == 401, (st, j))
     st, j = req(port, "POST", "/api/spec-publish", {"Authorization": f"Bearer {token}"}, b'{"x": 1}')
     check("AC6 POST /api/spec-publish with an unknown body field gets 400", st == 400, (st, j))
+    mark = len(events_text())
+    write_spec(W1, spec_text(before=BEFORE + ["  A ==> B"]))
+    check("AC6 over the agent graph, a section edit that does not convert still sends spec_changed",
+          wait_event("spec_changed", mark), event_lines(mark))
+    time.sleep(1.5)
+    check("AC6 ... and adds no spec checkpoint_error, keeps the graph and keeps the notice",
+          spec_errors(W1) == [] and rev(W1) == 5 and graph(W1)[1] == h
+          and delivery(W1).get("spec_changed_after_graph") is True, (spec_errors(W1), rev(W1)))
     rc, data, txt = agent_publish(W1, "agent graph two")
     time.sleep(0.5)
-    check("AC6 a new graph revision clears the notice", rc == 0 and rev(W1) == 5
+    check("AC6 a new graph revision clears the notice", rc == 0 and rev(W1) == 6
           and delivery(W1).get("spec_changed_after_graph") is False, (txt, delivery(W1).get("spec_changed_after_graph")))
     cli(W1, "serve-stop")
     rc, srv, txt = cli(W1, "serve", "--no-open")
     time.sleep(3.0)
     check("AC6 a restart with no edit makes no revision and sets no notice",
-          rc == 0 and rev(W1) == 5 and delivery(W1).get("spec_changed_after_graph") is False, (rc, rev(W1), txt))
+          rc == 0 and rev(W1) == 6 and delivery(W1).get("spec_changed_after_graph") is False, (rc, rev(W1), txt))
     cli(W1, "serve-stop")
 
 def AC7():

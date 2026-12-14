@@ -2,8 +2,8 @@
 /**
  * t120 frozen oracle — the browser half. Loads the exact canvas/public/editor.js and review.js in one Node vm sandbox
  * with a mock DOM built from every id in canvas/public/index.html, a mock fetch and a mock EventSource, and checks:
- *   - #drawer-alerts shows "spec changed after this graph" when /api/delivery says spec_changed_after_graph: true,
- *     and not when it says false;
+ *   - #drawer-alerts shows "spec changed after this graph" when /api/delivery says spec_changed_after_graph: true
+ *     (over an agent_published graph), and not when it says false (over a spec_derived graph) — the flag decides;
  *   - #reconciliation-banner has the spec_derived text for a spec_derived graph and the old text for agent_published;
  *   - a spec_changed event reloads the snapshot.
  * Prints one PASS/FAIL line per check; exits 1 when any check fails.
@@ -182,14 +182,15 @@ function harness({ status, flag }) {
 const texts = (node) => node.children.map((c) => c.textContent);
 
 {
-  const h = harness({ status: 'spec_derived', flag: true });
+  // The notice follows the flag, not the status: the server sets the flag only over an agent or human graph.
+  const h = harness({ status: 'agent_published', flag: true });
   await h.start();
   const alerts = h.byId.get('drawer-alerts');
   const hits = alerts ? texts(alerts).filter((t) => t === NOTICE) : [];
-  check('the drawer shows exactly one "spec changed after this graph" line when the flag is true', hits.length === 1,
-    alerts ? JSON.stringify(texts(alerts)) : 'no #drawer-alerts');
+  check('over an agent_published graph the drawer shows exactly one "spec changed after this graph" line when the flag is true',
+    hits.length === 1, alerts ? JSON.stringify(texts(alerts)) : 'no #drawer-alerts');
   const banner = h.byId.get('reconciliation-banner');
-  check('the editor banner shows the spec_derived text', banner && banner.textContent === SPEC_BANNER,
+  check('the editor banner keeps the agent_published text', banner && banner.textContent === AGENT_BANNER,
     banner ? banner.textContent : 'no #reconciliation-banner');
   const before = h.s.calls.filter((c) => c.url === '/api/context').length;
   const bound = await h.fire('spec_changed');
@@ -197,13 +198,13 @@ const texts = (node) => node.children.map((c) => c.textContent);
   check('a spec_changed event reloads the snapshot', bound > 0 && after > before, `listeners=${bound} context fetches ${before} -> ${after}`);
 }
 {
-  const h = harness({ status: 'agent_published', flag: false });
+  const h = harness({ status: 'spec_derived', flag: false });
   await h.start();
   const alerts = h.byId.get('drawer-alerts');
   const all = alerts ? texts(alerts).join('\n') : '';
-  check('the drawer shows no spec notice when the flag is false', alerts && !all.includes(NOTICE), all);
+  check('over a spec_derived graph the drawer shows no spec notice when the flag is false', alerts && !all.includes(NOTICE), all);
   const banner = h.byId.get('reconciliation-banner');
-  check('the editor banner keeps the agent_published text', banner && banner.textContent === AGENT_BANNER,
+  check('the editor banner shows the spec_derived text', banner && banner.textContent === SPEC_BANNER,
     banner ? banner.textContent : 'no #reconciliation-banner');
 }
 

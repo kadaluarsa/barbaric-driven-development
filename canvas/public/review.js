@@ -299,7 +299,10 @@
   function renderAgentStatus() {
     const statusEl = el('agent-status');
     if (state.agent.connected) {
-      statusEl.textContent = `Connected (${state.agent.host} ${state.agent.session_id})`;
+      // canvas-spec Footer: connected/busy/idle/paused state (t120 punch); textContent only
+      const activity = state.agent.paused ? 'paused' : (state.agent.busy ? 'busy' : 'idle');
+      const blocked = state.agent.blocked_reason ? ` • blocked: ${state.agent.blocked_reason}` : '';
+      statusEl.textContent = `Connected (${state.agent.host} ${state.agent.session_id}) • ${activity}${blocked}`;
     } else {
       statusEl.textContent = 'Disconnected (manual review mode)';
     }

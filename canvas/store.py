@@ -353,7 +353,7 @@ class CanvasStore:
         author_role: str = "agent", edit_summary: str = "", reconcile: bool = False,
     ) -> dict:
         validate_graph(graph)
-        if author_role not in AUTHOR_ROLES:
+        if not isinstance(author_role, str) or author_role not in AUTHOR_ROLES:   # a list is a 400, not a TypeError
             raise ValidationError(f"invalid author_role: {author_role!r}")
         if not isinstance(edit_summary, str) or len(edit_summary) > MAX_EDIT_SUMMARY:
             raise ValidationError(f"edit_summary must be a string up to {MAX_EDIT_SUMMARY} chars")

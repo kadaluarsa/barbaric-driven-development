@@ -25,7 +25,7 @@ from . import capture as cap_mod
 from . import owner as owner_mod
 from .bridge import context as bridge_context
 from .bridge import halted, hop_state, signature_pending
-from .context import SourceRefError, read_context
+from .context import SourceRefError, live_expected_context, read_context
 from .evidence import evidence_watch_token, read_evidence_bundle
 from .publish import CheckpointError, extract_graph_payload, publish_checkpoint
 from . import specgraph as spec_mod
@@ -323,12 +323,9 @@ class CanvasServer:
             return {"error": str(exc), "code": 400}
         except StoreError as exc:
             return {"error": str(exc), "code": exc.status_code, "retry": True}
-        except Exception as exc:   # t120 punch: an unexpected converter or read error is reported once, never a crash
-            err = {"source": "spec", "path": rel, "line": None, "error": f"{type(exc).__name__}: {exc}", "ts": time.time()}
-            with self.lat_lock:
-                self.checkpoint_errors.append(err)
-            self.broadcast("checkpoint_error", err)
-            return {"error": err["error"], "line": None, "code": 500}
+        except Exception as exc:   # 05b-t120 R3.2: any other error records nothing, so the next poll tries again
+            return {"error": f"spec publish failed ({type(exc).__name__}); the next poll tries again", "code": 500,
+                    "retry": True}
         with self.lat_lock:   # any R2 result ends the spec's converter errors (R3.4)
             self.checkpoint_errors = deque((e for e in self.checkpoint_errors if e.get("source") != "spec"),
                                            maxlen=self.checkpoint_errors.maxlen)
@@ -369,11 +366,13 @@ class CanvasServer:
         self._spec_sig = sig
 
     def _context_poll(self) -> None:
-        """t120 punch (10-audit FR-14): a hop-state change reaches the browser as `context_updated`."""
-        hs = hop_state(self.repo)
-        key = (hs["hop"], hs["stage"], hs["slice"])
+        """t120 punch (10-audit FR-14): a change of the hop, stage, slice or branch (the browser's
+        `expected_context`) reaches the browser as `context_updated`."""
+        ctx = live_expected_context(self.repo)
+        key = (ctx["hop"], ctx["stage"], ctx["slice"], ctx["branch"])
         if self._ctx_seen is not None and key != self._ctx_seen:
-            self.broadcast("context_updated", {"hop": hs["hop"], "stage": hs["stage"], "slice": hs["slice"]})
+            self.broadcast("context_updated", {"hop": ctx["hop"], "stage": ctx["stage"], "slice": ctx["slice"],
+                                               "branch": ctx["branch"]})
         self._ctx_seen = key
 
     def _agent_poll(self) -> None:
@@ -807,6 +806,8 @@ class CanvasServer:
                     self._send_json(500, {"error": str(exc)})
                 except (StoreError, SourceRefError) as exc:
                     self._send_json(exc.status_code, {"error": str(exc)})
+                except Exception as exc:   # t120 punch: one JSON reply, never a dropped connection
+                    self._send_json(500, {"error": f"internal error: {type(exc).__name__}"})
 
             def _handle_sse(self) -> None:
                 self.send_response(200)
@@ -866,6 +867,8 @@ class CanvasServer:
                     self._send_json(200, res)
                 except StoreError as exc:
                     self._send_json(exc.status_code, {"error": str(exc)})
+                except Exception as exc:   # t120 punch: one JSON reply, never a dropped connection
+                    self._send_json(500, {"error": f"internal error: {type(exc).__name__}"})
 
             def do_POST(self):
                 if not self._check_host_and_origin():

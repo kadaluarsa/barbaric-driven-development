@@ -5,7 +5,10 @@
 #       (`publish --from-spec`, `POST /api/spec-publish`), and the watcher reports each one once (05b-t120 R1.4, R3.4, R4.3);
 #   P2  a hop-state change reaches the browser as a `context_updated` event, and the page reloads on it;
 #   P3  a change of the agent state reaches the browser as an `agent_state` event (05b-t112 GET /api/events), and the
-#       page reloads on it; `GET /api/agent` keeps its fields.
+#       page reloads on it; `GET /api/agent` keeps its fields; the footer shows busy/idle/paused (canvas-spec Footer).
+#   P4  round 2 (re-audit of 707c15d): an error that is not a converter error records nothing and the next poll
+#       tries again (05b-t120 R3.2); a branch switch sends `context_updated`; a wrongly typed field is a 400, not a
+#       dropped connection; the CLI prints one JSON object for an unexpected error.
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR CANVAS_LAUNCH_TTL_S
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -211,6 +214,11 @@ mark = len("".join(EVENTS))
 time.sleep(2.5)
 check("P2 no context_updated without a hop-state change", events_after(mark, "context_updated") == [],
       events_after(mark, "context_updated"))
+mark = len("".join(EVENTS))
+subprocess.run(["git", "-C", W1, "switch", "-q", "-c", "feature-x"], check=True)
+got = wait_for(lambda: [e for e in events_after(mark, "context_updated") if e.get("branch") == "feature-x"], 4.0)
+check("P4 a branch switch sends context_updated with the new branch within 4 s", bool(got),
+      events_after(mark, "context_updated") or "".join(EVENTS)[mark:][:300])
 
 # P3 — agent state
 st, agent = req("GET", "/api/agent")
@@ -232,9 +240,53 @@ st, body = req("POST", "/api/agent/pause")
 got = wait_for(lambda: [e for e in events_after(mark, "agent_state") if e.get("paused") is True], 4.0)
 check("P3 a pause sends agent_state with paused true within 4 s", st == 200 and bool(got), (st, body, got))
 check("P3 the agent_state event carries no secret", TOKEN not in "".join(EVENTS), "bearer token in the stream")
+st, body = req("PUT", "/api/graph", json.dumps({"graph": json.load(open(gf)), "author_role": [], "base_revision": 0,
+                                                "base_document_hash": "", "client_request_id": "p4-role"}))
+check("P4 PUT /api/graph with a list as author_role gets 400 JSON, not a dropped connection",
+      st == 400 and "author_role" in str(body.get("error")), (st, body))
 STOP.set()
 
+# P4 — R3.2: an error that is not a converter error (here a read-only slice directory) records nothing, and the next
+# poll tries again, so the graph appears once the directory is writable, with no spec edit
+W2 = mkrepo("w2", GOOD_SPEC)
+SLICE2 = os.path.join(W2, "docs/cascade/canvas/05b-s1")
+os.makedirs(SLICE2)
+os.chmod(SLICE2, 0o555)
+rc, data, lines, txt = cli(W2, "serve")
+check("P4 fixture: serve starts with a read-only slice directory", rc == 0, txt)
+info = json.load(open(os.path.join(W2, ".cascade", "canvas", "server.json")))
+PORT, TOKEN = info["port"], info["bearer_token"]
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+time.sleep(2.5)
+check("P4 while the directory is read-only there is no graph and no spec checkpoint_error (R3.2 records nothing)",
+      not os.path.exists(os.path.join(SLICE2, "graph.json")) and spec_errors() == [], spec_errors())
+st, body = req("POST", "/api/spec-publish")
+check("P4 POST /api/spec-publish over a write error gets one JSON 500 that names no local path",
+      st == 500 and "error" in body and TMP not in str(body), (st, body))
+os.chmod(SLICE2, 0o755)
+check("P4 with no spec edit, the next polls publish the graph once the directory is writable",
+      wait_for(lambda: os.path.exists(os.path.join(SLICE2, "graph.json")), 4.0), "no graph after the restore")
+check("P4 still no spec checkpoint_error after the recovery", spec_errors() == [], spec_errors())
+
+# P4 — the CLI prints one JSON object for an unexpected error (patched command, in process)
+import contextlib, io
+sys.path.insert(0, ROOT)
+from canvas import cli as cli_mod
+def _boom(args, repo):
+    return [][0]
+cli_mod.cmd_status = _boom
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    code = cli_mod.main(["status", "--repo", W2])
+lines = [l for l in buf.getvalue().splitlines() if l.strip()]
+check("P4 an unexpected error in a CLI command is one JSON object with an error and exit 1",
+      code == 1 and len(lines) == 1 and "IndexError" in json.loads(lines[0]).get("error", ""), (code, buf.getvalue()))
+
 js = open(os.path.join(ROOT, "canvas/public/review.js"), encoding="utf-8").read()
+m = re.search(r"function renderAgentStatus\(\) \{(.*?)\n  \}", js, re.S)
+body = m.group(1) if m else ""
+check("P3 the footer shows paused, busy or idle and the blocked reason from the agent state (textContent only)",
+      all(w in body for w in ("paused", "busy", "idle", "blocked_reason", "textContent")) and "innerHTML" not in body, body[:300])
 for ev in ("context_updated", "agent_state"):
     check(f"P2/P3 the page reloads its snapshot on {ev}",
           re.search(r"addEventListener\('" + ev + r"',\s*\(\)\s*=>\s*safeReload\(\)\)", js) is not None)

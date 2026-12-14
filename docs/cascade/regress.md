@@ -131,3 +131,6 @@ REGRESS: bash tests/ac/t118_canvas_entry_points.sh
 
 ### t119-canvas-reentry
 REGRESS: bash tests/ac/t119_canvas_reentry.sh
+
+### t120-canvas-spec-publish
+REGRESS: bash tests/ac/t120_canvas_spec_publish.sh

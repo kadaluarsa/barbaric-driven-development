@@ -12,6 +12,7 @@
     unresolved_disagreement: 'Unresolved disagreement between human proposal and published graph',
     reconciled: 'Reconciled proposal — human BDD signing still required',
     agent_published: 'Agent-published proposal — human BDD signing still required',
+    spec_derived: 'Spec-derived diagram from the Before vs after section — not reviewed; human BDD signing still required',
   };
 
   let api = null;

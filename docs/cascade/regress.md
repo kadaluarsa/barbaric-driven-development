@@ -128,3 +128,6 @@ REGRESS: bash tests/ac/t117_canvas_state_ignore.sh
 
 ### t118-canvas-entry-points
 REGRESS: bash tests/ac/t118_canvas_entry_points.sh
+
+### t119-canvas-reentry
+REGRESS: bash tests/ac/t119_canvas_reentry.sh

@@ -20,6 +20,7 @@ from pathlib import Path
 from . import capture as cap_mod
 from . import owner as owner_mod
 from . import server as server_mod
+from . import specgraph as spec_mod
 from .adapters import HOSTS, make_adapter
 from .adapters.base import ProbeFailed, ProbeResult, TransportError, UnsupportedHostError, platform_id
 from .bridge import context, hop_state, read_only_phase
@@ -311,6 +312,18 @@ def cmd_context(args, repo: Path) -> dict:
 
 
 def cmd_publish(args, repo: Path) -> dict:
+    if args.from_spec:
+        if args.file or args.context:
+            raise CliError("--from-spec cannot go with --file or --context")
+        via = _server_request(repo, "POST", "/api/spec-publish", {})
+        if via is not None:
+            return via
+        hs = hop_state(repo)
+        try:
+            res = spec_mod.publish_spec(CanvasStore(repo), repo)
+        except (spec_mod.SpecError, spec_mod.NoSection, spec_mod.NoHop) as exc:
+            raise CliError(str(exc)) from None
+        return spec_mod.outcome(res, spec_mod.spec_rel(hs["stage"], hs["slice"]))[1]   # "kept" has an error: exit 1
     graph = json.loads(Path(args.file).read_text(encoding="utf-8"))
     ctx = json.loads(Path(args.context).read_text(encoding="utf-8"))
     rid = args.client_request_id or f"pub-{uuid.uuid4().hex[:12]}"
@@ -517,7 +530,7 @@ def cmd_simple(op: str):
     return run
 
 
-def parser() -> argparse.ArgumentParser:
+def parser(argv: list[str]) -> argparse.ArgumentParser:
     ap = _JsonParser(prog="canvas", description="BDD canvas session bridge and connected review")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -575,8 +588,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--output")
 
     p = add("publish", cmd_publish)
-    p.add_argument("--file", required=True)
-    p.add_argument("--context", required=True)
+    p.add_argument("--file", required="--from-spec" not in argv)   # t120: required only without --from-spec
+    p.add_argument("--context", required="--from-spec" not in argv)
+    p.add_argument("--from-spec", action="store_true")
     p.add_argument("--client-request-id")
     p.add_argument("--reconcile", action="store_true")
     p.add_argument("--edit-summary", default="")
@@ -635,7 +649,8 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        args = parser().parse_args(argv)
+        argv = sys.argv[1:] if argv is None else argv
+        args = parser(argv).parse_args(argv)
         repo = Path(os.path.realpath(args.repo))
         res = args.fn(args, repo)
         if isinstance(res, tuple):

@@ -388,6 +388,37 @@ class CanvasStore:
         )
         return {**res, "orphans_changed": orphans_changed[0]}
 
+    def write_spec_graph(self, stage, slice_name, graph, *, spec_sha256, expected_context, client_request_id):
+        """Write a graph that `specgraph.convert` made (and validated) as `spec_derived` (t120, spec R2)."""
+        sdir = self.slice_dir(stage, slice_name)
+        cur = self.read_graph(stage, slice_name)
+        base_rev = int(cur["context"]["revision"]) if cur else 0
+        base_hash = cur["document_hash"] if cur else ""
+
+        class _Skip(Exception):
+            pass
+
+        def mutator(cur_doc, cur_rev, _cur_hash, new_rev):
+            rec_cur = (cur_doc or {}).get("reconciliation") or {}
+            if cur_doc is not None and rec_cur.get("status") != "spec_derived":
+                raise _Skip({"result": "kept", "status": rec_cur.get("status"), "revision": cur_rev})
+            if cur_doc is not None and rec_cur.get("spec_sha256") == spec_sha256:
+                raise _Skip({"result": "unchanged", "revision": cur_rev})
+            rec = {"spec_ref": graph["spec_ref"], "bdd_acceptance": False, "reconciled_at": None, "reconciled_by": None,
+                   "reconciled_revision": None, "status": "spec_derived", "proposed_by": None, "proposed_revision": None,
+                   "summary": f"derived from {graph['spec_ref']} ## Before vs after", "spec_sha256": spec_sha256}
+            def after():
+                self._sync_orphans_locked(sdir, stage, slice_name, graph)
+            return {**graph, "reconciliation": rec}, {"result": "published", "revision": new_rev, "reconciliation": rec, "bdd_acceptance": False}, after
+
+        try:
+            return self._mutate_doc(sdir / "graph.json", stage, slice_name, expected_context=expected_context,
+                                    client_request_id=client_request_id, payload_hash=spec_sha256,
+                                    base_revision=base_rev, base_document_hash=base_hash, require_existing=False,
+                                    mutator=mutator, max_bytes=MAX_GRAPH_BYTES)
+        except _Skip as sk:
+            return sk.args[0]
+
     # ---- feedback writes ----
     def _anchor_exists(self, g_doc: dict | None, view: str, anchor_kind: str, anchor_id: str) -> bool:
         if g_doc is None or view not in VIEWS or anchor_kind not in ANCHOR_KINDS:

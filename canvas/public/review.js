@@ -290,6 +290,7 @@
     for (const err of state.delivery.checkpoint_errors) {
       alertEl.appendChild(textEl('div', `Checkpoint error: ${err.error}`));
     }
+    if (state.delivery.spec_changed_after_graph === true) alertEl.appendChild(textEl('div', 'spec changed after this graph'));
     for (const apr of state.agent.pending_approvals) {
       alertEl.appendChild(textEl('div', `Pending native approval ${apr.request_id} — handle via terminal canvas approve`));
     }
@@ -390,6 +391,7 @@
     });
     es.addEventListener('graph_updated', () => safeReload());
     es.addEventListener('checkpoint_error', () => safeReload());
+    es.addEventListener('spec_changed', () => safeReload());
     es.addEventListener('evidence_updated', () => safeReload());
     es.addEventListener('capture_requested', (ev) => {
       if (window.CanvasExport) return window.CanvasExport.handleCaptureRequest(JSON.parse(ev.data));

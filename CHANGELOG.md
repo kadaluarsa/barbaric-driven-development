@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.5.16 — 2026-12-14
+
+The canvas shows the spec diagram during a hop. (05b t120-canvas-spec-publish)
+
+- While `bdd canvas serve` runs, the server watches the current GENERATE or EXECUTE hop's spec and publishes the first
+  two Mermaid blocks of its **`## Before vs after`** section as a **`spec_derived`** graph (`before` and `after` views),
+  once for each distinct section text. The browser opens on it at the first publish. The banner says it is not reviewed
+  and `bdd_acceptance` stays `false`.
+- A spec-derived graph never replaces an agent or human graph; an agent publish or a browser edit replaces it. A later
+  section change over such a graph shows `spec changed after this graph` in the drawer (`spec_changed` event,
+  `/api/delivery` `spec_changed_after_graph`).
+- **`bdd canvas publish --from-spec`** runs the same conversion from the terminal, through the running server's
+  **`POST /api/spec-publish`** (bearer token only; `403` with an `Origin` header) or in process without a server.
+- Supported Mermaid: `flowchart`/`graph` `TD`/`LR`; nodes `ID`, `ID[…]`, `ID["…"]`, `ID(…)`, `ID{…}`, `ID{"…"}`; edges
+  `-->`, `-->|…|`, `-- … -->`, `-.->`. Any other line is one checkpoint error that names `<path>:<line>`.
+
 ## 3.5.15 — 2026-12-14
 
 A user can get back into the canvas browser view at any time. (05b t119-canvas-reentry)

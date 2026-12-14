@@ -28,6 +28,7 @@ from .bridge import halted, hop_state, signature_pending
 from .context import SourceRefError, read_context
 from .evidence import evidence_watch_token, read_evidence_bundle
 from .publish import CheckpointError, extract_graph_payload, publish_checkpoint
+from . import specgraph as spec_mod
 from .queue import MAX_OUTSTANDING_PER_SLICE, FeedbackQueue, QueueOverflowError
 from .store import (
     MAX_FEEDBACK_MUTATION_BYTES,
@@ -215,6 +216,9 @@ class CanvasServer:
         self._watch_lock = threading.Lock()
         self._poll_lock = threading.Lock()
         self._evidence_token = evidence_watch_token(self.repo)
+        self._spec_sig = None
+        self._spec_seen: dict = {}
+        self._spec_notice_rev = None
 
     def acquire_lock(self) -> None:
         self.lock_fh = open(self.dir / "server.lock", "a", encoding="utf-8")
@@ -299,6 +303,80 @@ class CanvasServer:
             return
         if graph is not None:
             self.maybe_auto_open(hs["stage"], hs["slice"], hs["hop"])
+
+    def spec_publish(self) -> dict:
+        """t120 R2/R3.3/R3.4: one spec publish now, under the checkpoint lock; the R4.3 object with its HTTP code."""
+        hs = hop_state(self.repo)
+        rel = spec_mod.spec_rel(hs["stage"], hs["slice"])
+        try:
+            with self._checkpoint_lock:
+                res = spec_mod.publish_spec(self.store, self.repo)
+        except spec_mod.SpecError as exc:
+            err = {"source": "spec", "path": rel, "line": exc.line, "error": str(exc), "ts": time.time()}
+            with self.lat_lock:
+                self.checkpoint_errors.append(err)
+            self.broadcast("checkpoint_error", err)
+            return {"error": str(exc), "line": exc.line, "code": 400}
+        except (spec_mod.NoSection, spec_mod.NoHop) as exc:
+            return {"error": str(exc), "code": 400}
+        except StoreError as exc:
+            return {"error": str(exc), "code": exc.status_code, "retry": True}
+        with self.lat_lock:   # any R2 result ends the spec's converter errors (R3.4)
+            self.checkpoint_errors = deque((e for e in self.checkpoint_errors if e.get("source") != "spec"),
+                                           maxlen=self.checkpoint_errors.maxlen)
+        if res["result"] == "published":
+            self.broadcast("graph_updated", {"revision": res["revision"], "document_hash": res["document_hash"]})
+            self.maybe_auto_open(hs["stage"], hs["slice"], hs["hop"])
+        code, body = spec_mod.outcome(res, rel)
+        return {**body, "code": code}
+
+    def _spec_poll(self) -> None:
+        """t120 R3: read the hop spec when its path, size or mtime changes; publish each distinct section text once.
+        A "kept" result after the first poll sets the notice (R3.5)."""
+        hs = hop_state(self.repo)
+        if hs["hop"] not in ("GENERATE", "EXECUTE") or not hs["stage"] or not hs["slice"]:
+            return
+        rel = spec_mod.spec_rel(hs["stage"], hs["slice"])
+        try:
+            stt = os.stat(self.repo / rel)
+        except OSError:
+            return
+        sig = (rel, stt.st_size, stt.st_mtime_ns)
+        if sig == self._spec_sig:
+            return
+        try:
+            h = spec_mod.section_sha((self.repo / rel).read_text(encoding="utf-8")) or ""   # "": no section
+        except OSError:
+            return
+        key = (hs["stage"], hs["slice"])
+        first = key not in self._spec_seen
+        if first or h != self._spec_seen[key]:
+            out = self.spec_publish()
+            if out.get("retry"):
+                return
+            if out["code"] == 409 and not first:
+                self._spec_notice_rev = out["revision"]
+                self.broadcast("spec_changed", {"revision": out["revision"]})
+            self._spec_seen[key] = h
+        self._spec_sig = sig
+
+    def _spec_watch_loop(self) -> None:
+        """t120 R3.1: the first poll at start, then one each second until the server stops."""
+        while True:
+            try:
+                self._spec_poll()
+            except Exception:
+                pass
+            if self.stopping.wait(1.0):
+                return
+
+    def spec_notice(self) -> bool:
+        hs = hop_state(self.repo)
+        try:
+            g = self.store.read_graph(hs["stage"], hs["slice"])
+        except (StoreError, OSError):
+            return False
+        return g is not None and self._spec_notice_rev == int(g["context"]["revision"])
 
     def maybe_auto_open(self, stage: str, slice_name: str, hop: str) -> bool:
         if not self.auto_open:
@@ -550,6 +628,18 @@ class CanvasServer:
                 url = server_ref.mint_launch()
                 self._send_json(200, {"url": url, "expires_in": server_ref.launch_ttl})
 
+            def _handle_spec_publish(self) -> None:
+                """POST /api/spec-publish (t120 R4.1): the /api/launch rules, then one spec publish now."""
+                if self.headers.get("Origin") is not None:
+                    return self._send_json(403, {"error": "browser origin"})
+                if not self._bearer_ok():
+                    return self._send_json(403 if self._has_session() else 401, {"error": "unauthorized"})
+                data = self._read_json(4096) if self.headers.get("Content-Length", "0") != "0" else {}
+                if data:
+                    raise ValidationError("the spec-publish body must be empty or {}")
+                res = server_ref.spec_publish()
+                self._send_json(res.pop("code"), res)
+
             def _require_api(self, parsed) -> bool:
                 auth_kind = None
                 auth_h = self.headers.get("Authorization") or ""
@@ -662,6 +752,7 @@ class CanvasServer:
                             "deltas": deltas,
                             "latencies": lats,
                             "checkpoint_errors": cp_errs,
+                            "spec_changed_after_graph": server_ref.spec_notice(),
                         })
                     elif path == "/api/evidence":
                         self._send_json(200, read_evidence_bundle(server_ref.repo))
@@ -757,6 +848,8 @@ class CanvasServer:
                 try:
                     if path == "/api/launch":
                         return self._handle_launch()
+                    if path == "/api/spec-publish":
+                        return self._handle_spec_publish()
                     if path == "/api/session":
                         if self.headers.get("Origin") not in self._allowed_origins():
                             self._send_json(403, {"error": "missing same-origin Origin header"})
@@ -928,6 +1021,7 @@ class CanvasServer:
         self._reconcile_canonical_to_outbox()
         threading.Thread(target=self._dispatch_loop, daemon=True).start()
         threading.Thread(target=self._event_pump_loop, daemon=True).start()
+        threading.Thread(target=self._spec_watch_loop, daemon=True).start()
         self._open_at_start()
         return {
             "url": f"http://127.0.0.1:{self.port}", "port": self.port, "pid": os.getpid(),

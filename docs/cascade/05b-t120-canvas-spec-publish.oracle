@@ -1,5 +1,5 @@
 # t120-canvas-spec-publish frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
-12f5480fd63a52a22f403709ee44b4daa838df9377f476429dda39efc95c3d53  tests/ac/t120_canvas_spec_publish.sh
+9acb241d781f49f5df9096bbe8d46b131408230f433a558e214a4f96d9e687d0  tests/ac/t120_canvas_spec_publish.sh
 755650c01c173f76482318aceabe7bf18b2ed17b919ad93e3250cd89802132ae  tests/fixtures/t120/check_spec_ui.mjs
 run: bash tests/ac/t120_canvas_spec_publish.sh
 run: bash tests/mutants.sh

@@ -67,12 +67,12 @@ AFTER = [
     "  S{\"s ok?\"} --> T{ t }",
 ]
 
-def spec_text(before=None, after=None, summary="The first text.", blocks=2, section=True):
+def spec_text(before=None, after=None, summary="The first text.", blocks=2, section=True, preface=()):
     b = BEFORE if before is None else before
     a = AFTER if after is None else after
     lines = ["# s1 demo spec", "", "## Summary", "", summary, ""]
     if section:
-        lines += ["## Before vs after", ""]
+        lines += ["## Before vs after", "", *preface]
         lines += ["```mermaid", *b, "```", ""]
         if blocks >= 2:
             lines += ["```mermaid", *a, "```", ""]
@@ -211,6 +211,15 @@ def delivery(repo):
 def opens():
     return [l for l in open(OPEN_LOG).read().splitlines() if l.strip()]
 
+def wait_opens(want, timeout=5.0):
+    """The open log once it has `want` lines or at the deadline, then 0.5 s more so that one more open would show
+    (round 2: the fake opener is a subprocess, so a fixed 0.5 s after the publish can race it)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and len(opens()) < want:
+        time.sleep(0.1)
+    time.sleep(0.5)
+    return opens()
+
 def agent_publish(repo, title, reconcile=False):
     ctxf = os.path.join(TMP, f"ctx-{uuid.uuid4().hex}.json")
     cli(repo, "context", "--output", ctxf)
@@ -250,6 +259,9 @@ def ac(fn):
 SPEC1 = spec_text()
 SPEC2 = spec_text(before=BEFORE[:-1] + ["  E[Echo]"])
 C1 = mkrepo("c1", spec=SPEC1)
+# round 2 (kills 10193244): prose and a non-Mermaid fence before the two diagrams are not a block (R1.3)
+FENCED = ("Today, and after this slice:", "", "```text", "not a diagram", "```", "")
+C1F = mkrepo("c1f", spec=spec_text(preface=FENCED))
 
 def AC1():
     rc, data, txt = cli(C1, "publish", "--from-spec")
@@ -270,6 +282,10 @@ def AC1():
     ok, got = views_match(g)
     check("AC1 the nodes and edges are exact: IDs, titles (last label wins, ID when no label, decision nodes), kind spec, "
           "both grids (TD fills columns, LR fills rows), every arrow form, #2 for a repeated pair", ok, got)
+    rc, data, txt = cli(C1F, "publish", "--from-spec")
+    ok, got = views_match(graph(C1F)[0])
+    check("AC1 a non-Mermaid fence before the two diagrams is not a block (R1.3): the same exact graph, revision 1",
+          rc == 0 and data.get("published") is True and data.get("revision") == 1 and ok, (txt, got))
 
 def AC2():
     r1 = graph(C1)[1]
@@ -423,8 +439,8 @@ def AC5():
     ok, detail = views_match(g)
     check("AC5 the server publishes revision 1 with status spec_derived and the expected graph within 5 s",
           got and status(W1) == "spec_derived" and ok, detail)
-    time.sleep(0.5)
-    check("AC5 the first spec-derived publish starts CANVAS_OPEN_CMD once", len(opens()) == 1, opens())
+    got_opens = wait_opens(1)
+    check("AC5 the first spec-derived publish starts CANVAS_OPEN_CMD once", len(got_opens) == 1, got_opens)
     info = server_info(W1)
     threading.Thread(target=sse_reader, args=(info["port"], info["bearer_token"]), daemon=True).start()
     time.sleep(0.4)

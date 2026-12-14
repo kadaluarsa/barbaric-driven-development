@@ -89,3 +89,12 @@ makes release 3.5.16. The frozen oracle `tests/ac/t120_canvas_spec_publish.sh` (
   `maybe_auto_open` key, so the browser opens once per stage, slice and hop.
 - An unsupported line in the before block would publish nothing during a hop. The two diagrams of the t120 spec
   itself use the subset only.
+
+## Round 2 (send-back 2026-12-14)
+
+Round 1 got `T120 90/90`, green t112–t116 and t119 suites, D1 green and `MUTANTS 39/40`. The survivor `10193244` is
+`cur is None and …` → `or` at the start of a Mermaid block (`canvas/specgraph.py:131`). The oracle had no fixture spec
+with a fence that is not Mermaid. Round 2 adds one AC1 check: prose and a ```` ```text ```` fence before the two
+diagrams give the same graph. The AC5 first-open check now waits for the open log (up to 5 s) instead of a fixed
+0.5 s, because the fake opener is a subprocess. The goal does not change. EXECUTE round 2 starts from a clean tree. It applies the
+round 1 change again (kept as a patch outside the repository), checks it against R1–R6, and runs the loop again.

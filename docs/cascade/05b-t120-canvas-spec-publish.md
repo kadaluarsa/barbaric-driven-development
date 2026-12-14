@@ -243,7 +243,8 @@ flowchart TD
   status `spec_derived`, `bdd_acceptance` false, `spec_ref`, `spec_sha256`, the title; the exact node IDs, titles,
   kinds, coordinates (both grids, B5) and empty fields; the exact edge IDs (with `#2`), ends, labels and deliveries for
   every arrow form; both decision forms (B12); a node with two labels has the last one; a node with no label has its
-  ID.
+  ID. When the section has prose and a ```` ```text ```` fence before the two diagrams, `--from-spec` publishes the
+  same graph (R1.3; round 2).
 - **AC2** A second `--from-spec` with no edit, a change of the file time only, and an edit outside the section each
   give `unchanged` and keep the revision. An edit in the section gives revision 2.
 - **AC3** Each unsupported line of R1.7 (and a bad header) gives a non-zero exit with `docs/cascade/05b-s1.md:<line>`
@@ -278,12 +279,31 @@ flowchart TD
   `## 3.5.16` section that names `--from-spec`, `spec_derived`, `Before vs after` and `/api/spec-publish`; README
   names the current release and `t120 in 3.5.16`.
 
-On the tree before the fix (measured at GENERATE after the critique, `T120 16/91`), every AC fails. The checks that
+On the tree before the fix (measured at GENERATE round 2, `T120 18/94`; the two more passes are the AC7 checks of
+the round 2 fixture repository), every AC fails. The checks that
 pass before the fix are behaviour the fix must keep: nothing writes hop state, the envelope, a law shard or an oracle
 file; `CURRENT_HOP: NONE` makes no graph; `--from-spec` with `--file` and a hop without a slice are errors;
 `POST /api/spec-publish` without the bearer token gets `401`; no spec error is left after a good conversion; the
 drawer and the banner do not change for an `agent_published` graph with no notice. The brief is tagged `[feature]`, so
 the oracle manifest has no `fails-before-fix` line.
+
+### Round 2 (send-back 2026-12-14, chosen in the dialog)
+
+EXECUTE round 1 reached `T120 90/90`, kept the t112–t116 and t119 suites green, kept D1 green, and reached
+`MUTANTS 39/40` (the 40 lowest ids of 222). The survivor `10193244` changes `cur is None and …` to `cur is None or …`
+on the line that starts a Mermaid block (`canvas/specgraph.py:131`). The mutant is not equivalent. With it, each line
+outside a block starts a block. When the section has a fence that is not Mermaid before the two diagrams, the mutant
+reads the prose and that fence as block 1 and stops with `unsupported Mermaid`. R1.3 says that only a
+```` ```mermaid ```` fence starts a block. The round 1 oracle did not see it, because no fixture spec had another fence.
+
+- **AC1 (added check)** A fixture spec has a prose line and a ```` ```text ```` fence between `## Before vs after` and
+  the first diagram. `--from-spec` publishes revision 1 with the same exact nodes and edges as the AC1 spec.
+- **AC5 (wait, not a new check)** The check "the first spec-derived publish starts `CANVAS_OPEN_CMD` once" waited a
+  fixed 0.5 s after revision 1. The fake opener is a subprocess, so under load it can log after that time (seen once
+  at GENERATE round 2: `T120 92/93` on the round 1 build). The check now reads the open log until it has one line or
+  5 s pass (the AC5 time limit), waits 0.5 s more, and then requires exactly one line, as before.
+- R1–R6 do not change. The other AC checks do not change. The AC1 spec text does not change, so the line numbers of
+  AC3 do not change.
 
 ## Out of Scope
 

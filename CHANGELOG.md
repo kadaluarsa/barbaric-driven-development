@@ -15,6 +15,9 @@ The canvas shows the spec diagram during a hop. (05b t120-canvas-spec-publish)
   **`POST /api/spec-publish`** (bearer token only; `403` with an `Origin` header) or in process without a server.
 - Supported Mermaid: `flowchart`/`graph` `TD`/`LR`; nodes `ID`, `ID[…]`, `ID["…"]`, `ID(…)`, `ID{…}`, `ID{"…"}`; edges
   `-->`, `-->|…|`, `-- … -->`, `-.->`. Any other line is one checkpoint error that names `<path>:<line>`.
+- Stage 10 punch (`tests/ac/t120_stage10_punch.sh`): an empty Mermaid block or a spec that is not UTF-8 is one
+  checkpoint error with its line (never a traceback or a dropped connection); a hop-state change sends `context_updated`
+  and an agent-state change sends `agent_state` (05b-t112) on `GET /api/events`; the page reloads on both.
 
 ## 3.5.15 — 2026-12-14
 

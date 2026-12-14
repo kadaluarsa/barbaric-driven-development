@@ -666,6 +666,8 @@ def main(argv: list[str] | None = None) -> int:
         OSError, ValueError, KeyError, TypeError, RuntimeError,
     ) as exc:
         return out({"error": str(exc)})
+    except Exception as exc:   # t120 punch: one JSON object per call, never a traceback
+        return out({"error": f"internal error: {type(exc).__name__}: {exc}"})
 
 
 if __name__ == "__main__":

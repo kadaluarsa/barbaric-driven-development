@@ -55,7 +55,7 @@ Then open any repo and type what you want built. That's the install.
 | Signed, measured lessons | [Lessons](USAGE.md#b24-lessons-sign-one-then-see-whether-it-worked-t106) | `tests/ac/t106_lessons.sh` |
 | Lesson recall and the context budget (law D1) | [Recall](USAGE.md#b25-lesson-recall-and-the-context-budget-t107) | `tests/ac/t107_lesson_recall.sh` |
 | A question is not a hop | [Stop hook](USAGE.md#b26-a-question-is-not-a-hop-t105) | `tests/ac/t105_question_not_a_hop.sh` |
-| Optional connected canvas review, evidence, editing & capture | [Canvas review](USAGE.md#b30-optional-connected-canvas-review-evidence-editing--capture-t111t116), [canvas spec](docs/cascade/canvas-spec.md) | `tests/ac/t111_canvas_session_bridge.sh`, `tests/ac/t112_canvas_review.sh`, `tests/ac/t113_canvas_hardening.sh`, `tests/ac/t114_canvas_evidence.sh`, `tests/ac/t115_canvas_editor.sh`, `tests/ac/t116_canvas_capture.sh` |
+| Optional connected canvas review, evidence, editing & capture | [Canvas review](USAGE.md#b30-optional-connected-canvas-review-evidence-editing--capture-t111t116), [canvas spec](docs/cascade/canvas-spec.md) | `tests/ac/t111_canvas_session_bridge.sh`, `tests/ac/t112_canvas_review.sh`, `tests/ac/t113_canvas_hardening.sh`, `tests/ac/t114_canvas_evidence.sh`, `tests/ac/t115_canvas_editor.sh`, `tests/ac/t116_canvas_capture.sh`, `tests/ac/t117_canvas_state_ignore.sh`, `tests/ac/t118_canvas_entry_points.sh`, `tests/ac/t119_canvas_reentry.sh`, `tests/ac/t120_canvas_spec_publish.sh`, `tests/ac/t120_stage10_punch.sh` |
 
 **Canvas entry points.** Standalone: `bdd canvas <subcommand>`. Plugin: `/canvas <subcommand>` in Claude Code. Pack
 checkout: `python3 -m canvas <subcommand>`. Upgrading from 3.5.13 or earlier? Run `bash <pack>/install-global.sh` once —

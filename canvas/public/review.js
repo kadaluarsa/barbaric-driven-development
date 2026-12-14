@@ -392,6 +392,8 @@
     es.addEventListener('graph_updated', () => safeReload());
     es.addEventListener('checkpoint_error', () => safeReload());
     es.addEventListener('spec_changed', () => safeReload());
+    es.addEventListener('context_updated', () => safeReload());   // t120 punch: a hop edge reloads the snapshot
+    es.addEventListener('agent_state', () => safeReload());       // 05b-t112 agent_state
     es.addEventListener('evidence_updated', () => safeReload());
     es.addEventListener('capture_requested', (ev) => {
       if (window.CanvasExport) return window.CanvasExport.handleCaptureRequest(JSON.parse(ev.data));

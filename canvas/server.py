@@ -219,6 +219,8 @@ class CanvasServer:
         self._spec_sig = None
         self._spec_seen: dict = {}
         self._spec_notice_rev = None
+        self._ctx_seen = None     # t120 punch: last (hop, stage, slice) pushed as context_updated
+        self._agent_seen = None   # t120 punch: last /api/agent snapshot pushed as agent_state
 
     def acquire_lock(self) -> None:
         self.lock_fh = open(self.dir / "server.lock", "a", encoding="utf-8")
@@ -321,6 +323,12 @@ class CanvasServer:
             return {"error": str(exc), "code": 400}
         except StoreError as exc:
             return {"error": str(exc), "code": exc.status_code, "retry": True}
+        except Exception as exc:   # t120 punch: an unexpected converter or read error is reported once, never a crash
+            err = {"source": "spec", "path": rel, "line": None, "error": f"{type(exc).__name__}: {exc}", "ts": time.time()}
+            with self.lat_lock:
+                self.checkpoint_errors.append(err)
+            self.broadcast("checkpoint_error", err)
+            return {"error": err["error"], "line": None, "code": 500}
         with self.lat_lock:   # any R2 result ends the spec's converter errors (R3.4)
             self.checkpoint_errors = deque((e for e in self.checkpoint_errors if e.get("source") != "spec"),
                                            maxlen=self.checkpoint_errors.maxlen)
@@ -345,7 +353,7 @@ class CanvasServer:
         if sig == self._spec_sig:
             return
         try:
-            h = spec_mod.section_sha((self.repo / rel).read_text(encoding="utf-8")) or ""   # "": no section
+            h = spec_mod.section_sha((self.repo / rel).read_bytes().decode("utf-8", "replace")) or ""   # "": no section
         except OSError:
             return
         key = (hs["stage"], hs["slice"])
@@ -360,13 +368,47 @@ class CanvasServer:
             self._spec_seen[key] = h
         self._spec_sig = sig
 
+    def _context_poll(self) -> None:
+        """t120 punch (10-audit FR-14): a hop-state change reaches the browser as `context_updated`."""
+        hs = hop_state(self.repo)
+        key = (hs["hop"], hs["stage"], hs["slice"])
+        if self._ctx_seen is not None and key != self._ctx_seen:
+            self.broadcast("context_updated", {"hop": hs["hop"], "stage": hs["stage"], "slice": hs["slice"]})
+        self._ctx_seen = key
+
+    def _agent_poll(self) -> None:
+        """05b-t112 `agent_state` (10-audit FR-14): each change of the /api/agent snapshot reaches the browser."""
+        snap = self.agent_snapshot()
+        if self._agent_seen is not None and snap != self._agent_seen:
+            self.broadcast("agent_state", snap)
+        self._agent_seen = snap
+
+    def agent_snapshot(self) -> dict:
+        """The `GET /api/agent` object: capabilities, binding, paused, busy, blocker, pending approvals (no secrets)."""
+        hello = self._owner_hello()
+        approvals = [
+            {"request_id": a["request_id"], "host": a["host"], "turn_id": a["turn_id"], "info": json.loads(a["info"] or "{}")}
+            for a in self.queue.pending_approvals()
+        ] if hello else []
+        return {
+            **self.capabilities(hello),
+            "host": hello.get("host") if hello else None,
+            "session_id": hello.get("session_id") if hello else None,
+            "paused": bool(self.queue.flag("paused")) if hello else False,
+            "busy": bool(hello and self.active_batch_id),
+            "blocked_reason": self._current_blocker(hello) if hello else None,
+            "pending_approvals": approvals,
+        }
+
     def _spec_watch_loop(self) -> None:
-        """t120 R3.1: the first poll at start, then one each second until the server stops."""
+        """t120 R3.1: the first poll at start, then one each second until the server stops. The same tick pushes
+        hop-state and agent-state changes (t120 punch); one failing poll does not stop the others."""
         while True:
-            try:
-                self._spec_poll()
-            except Exception:
-                pass
+            for poll in (self._spec_poll, self._context_poll, self._agent_poll):
+                try:
+                    poll()
+                except Exception:
+                    pass
             if self.stopping.wait(1.0):
                 return
 
@@ -724,22 +766,7 @@ class CanvasServer:
                             fb = {**fb, "threads": [t for t in fb["threads"] if t.get("state") == wanted]}
                         self._send_json(200, fb)
                     elif path == "/api/agent":
-                        hello = server_ref._owner_hello()
-                        caps = server_ref.capabilities(hello)
-                        approvals = [
-                            {"request_id": a["request_id"], "host": a["host"], "turn_id": a["turn_id"],
-                             "info": json.loads(a["info"] or "{}")}
-                            for a in server_ref.queue.pending_approvals()
-                        ] if hello else []
-                        self._send_json(200, {
-                            **caps,
-                            "host": hello.get("host") if hello else None,
-                            "session_id": hello.get("session_id") if hello else None,
-                            "paused": bool(server_ref.queue.flag("paused")) if hello else False,
-                            "busy": bool(hello and server_ref.active_batch_id),
-                            "blocked_reason": server_ref._current_blocker(hello) if hello else None,
-                            "pending_approvals": approvals,
-                        })
+                        self._send_json(200, server_ref.agent_snapshot())
                     elif path == "/api/delivery":
                         with server_ref.lat_lock:
                             lats = list(server_ref.latencies.values())
@@ -1010,6 +1037,8 @@ class CanvasServer:
                     self._send_json(exc.status_code, {"error": str(exc)})
                 except QueueOverflowError as exc:
                     self._send_json(429, {"error": str(exc)})
+                except Exception as exc:   # t120 punch: one JSON reply, never a dropped connection
+                    self._send_json(500, {"error": f"internal error: {type(exc).__name__}"})
 
         class LoopbackServer(ThreadingHTTPServer):
             allow_reuse_address = True

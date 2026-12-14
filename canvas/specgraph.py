@@ -64,10 +64,11 @@ def _label(m, p):
     return next((v.strip() for v in (m.group(p + g) for g in ("sq", "dq", "rd", "bq", "br")) if v is not None), None)
 
 
-def _block(lines: list[tuple[int, str]], path: str) -> dict:
+def _block(fence: int, lines: list[tuple[int, str]], path: str) -> dict:
+    """One Mermaid block; `fence` is the line of its opening fence, named when the block has no line (t120 punch)."""
     body = [(n, l) for n, l in lines if l.strip()]
     if not body or body[0][1].strip() not in HEADERS:
-        ln = body[0][0] if body else lines[0][0] - 1
+        ln = body[0][0] if body else fence
         raise SpecError(f"unsupported Mermaid at {path}:{ln}", ln)
     direction = HEADERS[body[0][1].strip()]
     order: list[str] = []
@@ -129,9 +130,9 @@ def convert(repo: Path, text: str, path: str) -> tuple[dict, str]:
     for off, l in enumerate(lines):
         n = start + off + 1
         if cur is None and l.strip() == "```mermaid":
-            cur = []
+            cur, fence = [], n
         elif cur is not None and l.strip() == "```":
-            blocks.append(cur)
+            blocks.append((fence, cur))
             cur = None
             if len(blocks) == 2:
                 break
@@ -139,7 +140,7 @@ def convert(repo: Path, text: str, path: str) -> tuple[dict, str]:
             cur.append((n, l))
     if len(blocks) < 2:
         raise SpecError(f"`{HEADING}` needs two Mermaid blocks at {path}:{start + 1}", start + 1)
-    views = {"before": _block(blocks[0], path), "after": _block(blocks[1], path)}
+    views = {"before": _block(*blocks[0], path), "after": _block(*blocks[1], path)}
     title = next((l[2:].strip() for l in text.split("\n") if l.startswith("# ")), path)
     g = {"schema_version": 1, "title": title, "spec_ref": path, "source_tree_fingerprint": worktree_fingerprint(repo),
          "views": views}
@@ -168,13 +169,18 @@ def publish_spec(store: CanvasStore, repo: Path) -> dict:
     store.slice_dir(st, sl)
     rel = spec_rel(st, sl)
     try:
-        text = (repo / rel).read_text(encoding="utf-8")
+        raw = (repo / rel).read_bytes()
     except OSError:
         raise NoSection(f"no `{HEADING}` section: {rel} cannot be read") from None
     cur = store.read_graph(st, sl)
     cur_status = ((cur or {}).get("reconciliation") or {}).get("status")
     if cur is not None and cur_status != "spec_derived":
         return {"result": "kept", "status": cur_status, "revision": int(cur["context"]["revision"])}
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:   # t120 punch: a line, not a crash; after the R2.2 protection check
+        ln = raw[:exc.start].count(b"\n") + 1
+        raise SpecError(f"the spec is not UTF-8 at {rel}:{ln}", ln) from None
     g, sha = convert(repo, text, rel)
     for _ in range(3):
         try:

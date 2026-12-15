@@ -3,8 +3,9 @@
 ## Summary
 
 The pack's CI on a pull request takes about 60 minutes. The `eval` job took 59 min 26 s on PR #46 (`f571a09`), and its
-limit is 60 minutes. This slice makes the PR wall-clock time about 12 to 15 minutes. Every check that runs on a PR
-today still runs on each PR, with the same power to find a defect.
+limit is 60 minutes. This slice makes the PR wall-clock time about 14 minutes at hop NONE. Every check that runs on a
+PR today still runs on each PR, with the same power to find a defect. After this slice, `eval` is the slowest job: it
+is mostly the farm's `tests/enforcement.sh` (the farm step took 13.7 min on 2026-11-26, when T32's audit took 34 s).
 
 Measured on PR #46 (GitHub `ubuntu-latest`, 4 vCPU). The repository is public, so standard runners and matrix jobs
 cost nothing. `main` has no required status checks.
@@ -35,6 +36,18 @@ stage 11 is READY and signed, the gate needs `REGRESS n/n`, so `self-check` cann
   each command that ran on a PR before this slice and the place where it runs after this slice.
 - Exact texts: the lines that this slice adds to frozen tests and workflows are pinned in `tests/fixtures/t121/`.
   The oracle compares the files with them. EXECUTE copies them; it does not write its own version.
+- Item (a) adds a guard (critique C1): the farm skips a missing `lint.sh` or `enforcement.sh`, so the eval job gets a
+  step that fails when one of the four farm scripts is missing. Removing the old steps then makes no check weaker.
+- Item (c) is narrower than the brief (critique C3): only a script call is split and reused, and only a PASS is
+  reused. A `cd`, an `export`, a `.` or a bare assignment changes the shell, so such a value runs whole, as now.
+- The brief's "a READY-signed fixture pack makes `self-check` pass with t101 executed" is proved in parts
+  (critique C6): AC5 proves that the gate runs the suite once READY is signed; AC6 proves that `self-check` fetches
+  the same pinned Gradle as the `regress` job; the `regress` jobs run t101's line with that Gradle on each PR. A full
+  READY run needs real Gradle and about 25 min, so no oracle runs it. The first full proof is the first `self-check`
+  run after the human signs READY.
+- Products (critique C2): `install.sh` ships `control-line.yml`, so products get the shards and the join too. The
+  join job reports as `regress`, the check name that the `regress` job had, so a product that requires `regress`
+  still gets that check. On a private repository each shard is billed separately; USAGE.md B31 says so.
 
 ## Decisions
 
@@ -47,6 +60,8 @@ stage 11 is READY and signed, the gate needs `REGRESS n/n`, so `self-check` cann
   `docs/cascade/regress-durations.tsv`. A line with no weight counts as 60 s.
 - **Default taken:** `gradle-runner` is a matrix with one job for each Gradle script. Each job fetches both Gradle
   versions, as now.
+- **Default taken (critique C2):** products get the same 4 shards; the join job keeps the check name `regress`.
+  A product that wants fewer billed minutes can edit its copy; `bdd check .` then reports the drift, as for any edit.
 
 ## Before vs after
 
@@ -75,9 +90,9 @@ flowchart LR
 |---|---|---|
 | (a) eval duplicates | about 30 min on `eval` | a failing check shows inside the farm's output, not as a separate step |
 | (b) T32 on a fixture | about 19 min per enforcement run | T32 proves the property on a fixture, not on the pack's own audit |
-| (c) audit runs each test once | about 14 min per audit | a flaky test gets one run, not up to six |
+| (c) audit runs each test once | about 14 min per audit | a flaky test that passes once is not run again; values with `cd`, `export` or other shell words get no saving |
 | (d) Gradle in `self-check` | none; it repairs the READY path | about 10 s for the download |
-| (e) regress shards | 21 → about 6 min | five more runner jobs; a receipt and a join job to keep |
+| (e) regress shards | 21 → about 6 min | five more runner jobs; a receipt and a join job to keep; more billed minutes for a product on a private repository |
 | (f) gradle-runner matrix | 24 → about 9 min | four more runner jobs |
 | (g) gate skips regress before READY | about 22 min on `self-check` | before READY, only the `regress` jobs show regress lines |
 | (h) nested reruns | about 3 min of runner time | four frozen tests change |
@@ -92,6 +107,9 @@ flowchart LR
    `run: bash tests/i17_dune.sh` and `run: bash tests/barbar.sh`. Keep `timeout-minutes: 60` and `fetch-depth: 0`.
 3. Do not write `CASCADE_FAST` or `continue-on-error` anywhere in the file, not even in a comment (T48, T3).
    The farm (`tests/barbar.sh`) still runs `control-line.sh`, `lint.sh`, `i17_dune.sh` and `enforcement.sh`.
+4. Before the farm step, add the step
+   `run: ls tests/control-line.sh tests/lint.sh tests/i17_dune.sh tests/enforcement.sh`. It fails when a file is
+   missing, because the farm skips a missing `lint.sh` or `enforcement.sh` (`tests/barbar.sh:76`, `:84`).
 
 ### R2. T32 (`tests/enforcement.sh`)
 
@@ -107,21 +125,25 @@ flowchart LR
 
 ### R3. Each test once in an audit run (`tests/audit.sh`)
 
-1. A `test:` value is plain when it splits on ` && ` into parts that each match
-   `^[A-Za-z0-9_./=:+,@%-][A-Za-z0-9_./=:+,@% -]*$`.
-2. For a plain value, run the parts in order. Stop at the first part that fails. Keep the result of each part for the
-   rest of this audit run. A later row that names the same part uses that result and does not run the part again.
+1. A part is a script call when it matches
+   `^(?:[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:+,@%-]* )*(?:bash|sh|python3) [A-Za-z0-9_./-]+(?: [A-Za-z0-9_./=:+,@%-]+)*$`:
+   optional `NAME=value` words, then `bash`, `sh` or `python3`, a script path and plain arguments. A `test:` value is
+   plain when it splits on ` && ` into script calls only. A `cd`, `export`, `.`, `source` or bare assignment is not
+   a script call, so its value is not plain.
+2. For a plain value, run the parts in order, each as its own command. Stop at the first part that fails. When a part
+   passes, keep its PASS for the rest of this audit run. A later row that names the same part uses that PASS and does
+   not run the part again. Do not keep a failure: a later row runs a failed part again.
 3. Run any other value as one shell command, as now. Do not reuse its result.
 4. Keep no result after the audit run ends. The next run runs each test again.
-5. The 600 s limit applies to a row. A part gets the time that is left of its row's 600 s. A reused part counts its
-   first run time. A part that the limit stops has failed.
-6. Verdicts, output lines and the exit code do not change for any audit file.
+5. The 600 s limit applies to a row. A part gets the time that is left of its row's 600 s. A reused PASS takes no
+   time. A part that the limit stops has failed, so a later row runs it again with its own 600 s.
+6. For tests that give the same result each time, verdicts, output lines and the exit code do not change.
 
 ### R4. The Gradle step in self-check (`.github/workflows/pack-self-check.yml`, `tests/ac/t97_self_check_gate.sh`)
 
-1. Before the gate step, add one step `name: real Gradle 9.1.0 for t101` whose `run: |` block is exactly
-   `tests/fixtures/t121/gradle_step.txt` (the `regress` job's step: sha256 `a17ddd85…c806`, then
-   `BDD_T101_GRADLE` and `JAVA_HOME` to `$GITHUB_ENV`).
+1. Before the gate step, add one step whose first two lines are `      - name: real Gradle 9.1.0 for t101` and
+   `        run: |`, and whose block is exactly `tests/fixtures/t121/gradle_step.txt` (the `regress` job's step:
+   sha256 `a17ddd85…c806`, then `BDD_T101_GRADLE` and `JAVA_HOME` to `$GITHUB_ENV`).
 2. T97's stub runs only the run block that calls `tests/barbar.sh gate`. There must be exactly one such block.
 3. A new T97 check fails when the job's other run blocks are not exactly one block equal to the pinned Gradle text,
    or when that block comes after the gate. The check holds the six pinned lines itself.
@@ -149,7 +171,8 @@ flowchart LR
    pinned Gradle step before the suite; `run: bash tests/regress.sh --gate --ci --shard ${{ matrix.shard }}/4`; then
    an `actions/upload-artifact@v4` step with `if: ${{ !cancelled() }}`, `name: regress-shard-${{ matrix.shard }}`,
    `path: .cascade/regress/shard-*.tsv` and `include-hidden-files: true` (`.cascade/` is a hidden directory).
-8. A `regress-join` job: `needs: regress`, `if: ${{ !cancelled() }}`, `fetch-depth: 0`, an
+8. A `regress-join` job: `name: regress` (the check name that products may require), `needs: regress`,
+   `if: ${{ !cancelled() }}`, `fetch-depth: 0`, an
    `actions/download-artifact@v4` step with `pattern: regress-shard-*`, `merge-multiple: true` and
    `path: .cascade/regress-receipts`, then `run: bash tests/regress.sh --gate --ci --join .cascade/regress-receipts`.
 9. Keep the string `bash tests/regress.sh --gate --ci` in the `regress` job (t78 AC10). Keep the line
@@ -199,8 +222,9 @@ flowchart LR
 
 ### R10. Docs and release 3.5.17
 
-1. `USAGE.md` gets `### B31.` that names `--shard`, `--join`, `regress-durations.tsv`, `RG SKIPPED` and
-   `BDD_REGRESS_LINES`.
+1. `USAGE.md` gets `### B31.` that names `--shard`, `--join`, `regress-durations.tsv`, `RG SKIPPED`,
+   `BDD_REGRESS_LINES` and `regress-join`. It says that the shard checks are `regress (1)` to `regress (4)`, that the
+   join reports as `regress`, and that a private repository pays for each shard.
 2. Set `VERSION`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json` to
    3.5.17. Add a `## 3.5.17` CHANGELOG entry that names `--shard`, `--join`, `regress-join`, `RG SKIPPED` and
    `bdd_nested_skip`. `README.md` names the current release and `t121 in 3.5.17`.
@@ -213,7 +237,7 @@ R1 to R10, the T97 change (R4), the frozen test changes (R8, R9) and their `## D
 
 - `bash tests/ac/t121_ci_speed.sh` passes, and `bash tests/mutants.sh` kills every mutant.
 - The goal's standing validators stay green: `tests/lint.sh`, `tests/enforcement.sh`, `tests/regress.sh` and D1.
-- After the push, one PR run on GitHub has a slowest job of 15 min or less.
+- After the push, one PR run on GitHub at hop NONE has a slowest job of 15 min or less.
 
 ## What the user can do when this slice is done
 
@@ -226,22 +250,26 @@ R1 to R10, the T97 change (R4), the frozen test changes (R8, R9) and their `## D
 Fixtures pinned with it: `tests/fixtures/t121/` (`gradle_step.txt`, `gradle_runner_block.txt`, `nested_call.txt`,
 `t106_call.txt`, `t111_collect.txt`, `t99_launch.txt`, `t99_collect.txt`).
 
-- **AC1** the eval job: the five kept steps, no `control-line.sh`, `lint.sh` or `enforcement.sh` run line, the timeout
-  and the history; no `CASCADE_FAST` or `continue-on-error`; the farm still runs the four scripts.
+- **AC1** the eval job: the five kept steps and the presence step before the farm, no `bash tests/control-line.sh`,
+  `bash tests/lint.sh` or `bash tests/enforcement.sh` run line, the timeout and the history; no `CASCADE_FAST` or
+  `continue-on-error`; the farm still runs the four scripts.
 - **AC2** T32, run alone for `audit.sh`: it passes and never audits the pack root; red twins: an `audit.sh` with no
   `unset GIT_DIR …` line turns T32 red; an `audit.sh` that runs no git turns T32 red with `called no git`.
-- **AC3** the audit on an 8-row fixture: each plain part runs once per run; a failing part runs once and fails each
-  row that names it; a part after a failure does not run; a value that is not plain runs for each row; a second run
-  runs everything again; verdicts, `AUDIT 6/8`, DIRTY, exit 1 and the `test red:` note do not change.
+- **AC3** the audit on an 11-row fixture: each script call that passes runs once per run; a failed part runs again
+  in each row that names it (a setup part before it can make it pass); a part after a failure does not run (`c1`
+  occurs only there); `cd …`, `export …` and other values run whole for each row; a second run runs everything again;
+  verdicts, `AUDIT 8/11`, DIRTY, exit 1 and the `test red:` note do not change.
 - **AC4** regress: the split of six weighted lines into 3 shards, the receipts, the join (all; a missing receipt, a
-  duplicate, a FAIL, a stray line, a SKIP that is not gate-only, two shard counts, no receipt, another commit), a bad
+  full set with one suite line in no receipt, a duplicate, a FAIL, a stray line, a SKIP that is not gate-only, two
+  shard counts, no receipt, another commit), a bad
   `--shard`, no `--shard` runs all, `BDD_REGRESS_LINES`, the `--gate --ci` receipts and join, and the committed
   weights (at least 40, the four slowest lines at 60 s or more).
 - **AC5** the gate: a signed READY fixture runs the suite (ALLOWED, `+ REGRESS 1/1.`); an unsigned READY and a
   fixture with no stage 11 skip it, print the `RG SKIPPED` line and show `(REGRESS skipped)`; a red line refuses.
-- **AC6** the workflows: the regress matrix and receipt upload, t78's own check, the join job, t101's REGRESS line,
-  the `self-check` Gradle step before the gate, the gradle-runner matrix and block, no t101 there; T97 passes the
-  tree; red twins: T97 fails an extra step, another checksum and an extra `$GITHUB_ENV` line.
+- **AC6** the workflows: the regress matrix and receipt upload, t78's own check, the join job named `regress`, t101's
+  REGRESS line, the named `self-check` Gradle step before the gate, the gradle-runner matrix and block, no t101
+  there; T97 passes the tree; red twins: T97 fails an extra step, another checksum, an extra `$GITHUB_ENV` line, the
+  Gradle step after the gate, and two gate steps.
 - **AC7** `bdd_nested_skip` on 11 inputs, under `set -u`, with no caller variable changed; its use in t105 to t108.
 - **AC8** the t111 and t99 order, against the pinned fixtures.
 - **AC9** USAGE.md B31 and release 3.5.17.
@@ -258,7 +286,13 @@ Larger runners (paid, organization plans only); caching (it saves less than 1 mi
 
 - The minutes are from one PR run (`f571a09`). The speed of a hosted runner changes from run to run.
 - The shard balance uses those times. A test that becomes slower changes the balance until a human refreshes the file.
-- The 15-minute target is measured on GitHub after the push. No local test proves it.
+- The 15-minute target is measured on GitHub after the push, at hop NONE. No local test proves it. The margin is
+  small: `eval` is about 14 min, almost all of it the farm's `tests/enforcement.sh`.
+- During an open EXECUTE 05b hop, CI is slower: the regress line `bash tests/mutants.sh` runs the full mutant sweep in
+  its shard (its committed weight is the 0 s of a NONE-hop run), and T32's `loop.sh` runs the hop's goal.
+- No oracle runs `self-check` with a signed READY and real Gradle (see Changes from the brief). The first proof is the
+  first such run on GitHub.
+- A flaky test that passes once is reused as a PASS for the rest of the audit run (R3.2).
 - When stage 11 is READY and signed on the pack, `self-check` runs the whole suite (about 22 min). The 15-minute
   target is for a PR before READY.
 - The oracle runs T32 for `audit.sh` only. The other three scripts in T32 do not change, and the full

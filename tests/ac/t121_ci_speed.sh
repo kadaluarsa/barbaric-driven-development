@@ -2,9 +2,9 @@
 # Frozen acceptance oracle for t121-ci-speed: the pack's PR CI in about 15 minutes, and every check it ran before
 # still runs. Written at GENERATE; EXECUTE builds against it and does not edit it. The exact texts that EXECUTE must
 # write into test files and workflows are in tests/fixtures/t121/ (pinned with this file).
-#   AC1  eval: no step runs control-line.sh, lint.sh or enforcement.sh; the farm still runs them
+#   AC1  eval: no step runs control-line.sh, lint.sh or enforcement.sh; the farm runs them; a step requires all four
 #   AC2  T32: tests/audit.sh on a one-row fixture; an empty shim log fails T32 (red twins: a leak, a silent audit.sh)
-#   AC3  tests/audit.sh runs each plain test part once per run, with the same verdicts
+#   AC3  tests/audit.sh runs each plain script part once per run and reuses only a PASS, with the same verdicts
 #   AC4  tests/regress.sh --shard / --join, the receipts and BDD_REGRESS_LINES
 #   AC5  the merge gate skips the regression suite until stage 11 is READY and human-signed
 #   AC6  workflows: the regress matrix and its join, the gradle-runner matrix, the self-check Gradle step; T97 accepts
@@ -87,7 +87,12 @@ for need in ("bash tests/drift.sh", "bash tests/critique.sh", "bash tests/diverg
     if need not in one:
         bad.append(f"the eval job has no step `run: {need}`")
 ran = [l for b in runs(ev) for l in b]
-for gone in ("tests/control-line.sh", "tests/lint.sh", "tests/enforcement.sh"):
+present = "ls tests/control-line.sh tests/lint.sh tests/i17_dune.sh tests/enforcement.sh"
+if present not in one:
+    bad.append(f"the eval job has no step `run: {present}`: the farm skips a missing lint.sh or enforcement.sh")
+elif "bash tests/barbar.sh" in one and one.index(present) > one.index("bash tests/barbar.sh"):
+    bad.append("the presence step runs after the farm")
+for gone in ("bash tests/control-line.sh", "bash tests/lint.sh", "bash tests/enforcement.sh"):
     if any(gone in l for l in ran):
         bad.append(f"the eval job still runs {gone}; the farm (tests/barbar.sh) runs it")
 if not re.search(r"^\s+timeout-minutes: 60\s*$", ev, re.M): bad.append("the eval job lost timeout-minutes: 60 (t96)")
@@ -102,7 +107,7 @@ sys.exit(1 if bad else 0)
 PY
 rc=$?; out="$(cat "$TMP/o1")"
 [[ -n "$out" ]] && echo "$out"
-ac "AC1 the eval job runs drift, critique, diverge, i17 and the farm, and no separate control-line, lint or enforcement step; the farm runs those" $(( rc == 0 ))
+ac "AC1 the eval job runs drift, critique, diverge, i17, a presence check of the four farm scripts and the farm, and no separate control-line, lint or enforcement step; the farm runs those" $(( rc == 0 ))
 
 # ---------- AC2: T32 audits a one-row fixture, never the pack; an empty log fails it ----------
 ok=1
@@ -154,41 +159,57 @@ ac "AC2 T32 runs tests/audit.sh with --root on a one-row fixture whose test runs
 
 # ---------- AC3: each plain test part runs once per audit run; verdicts unchanged ----------
 ok=1
-A3="$TMP/a3"; mkdir -p "$A3/docs/cascade"; echo hi > "$A3/README.md"
-printf '#!/usr/bin/env bash\necho "$1" >> "%s/count.log"\n[[ "$1" != bad* ]]\n' "$TMP" > "$A3/count.sh"
+A3="$TMP/a3"; mkdir -p "$A3/docs/cascade" "$A3/sub"; echo hi > "$A3/README.md"
+cat > "$A3/count.sh" <<'SH'
+#!/usr/bin/env bash
+echo "$1" >> "$T121_TMP/count.log"
+case "$1" in
+  bad*)   exit 1 ;;
+  need*)  [[ -n "${NEED:-}" ]] ;;
+  mkflag) touch "$T121_TMP/a3.flag" ;;
+  flag)   [[ -e "$T121_TMP/a3.flag" ]] ;;
+esac
+SH
 cat > "$A3/docs/cascade/10-audit.md" <<'MD'
 | ID | Claim | Evidence | Status |
 |---|---|---|---|
 | FR-1 | one | path: README.md test: bash count.sh a && bash count.sh b | IMPLEMENTED |
 | FR-2 | two | path: README.md test: bash count.sh a | IMPLEMENTED |
-| FR-3 | three | path: README.md test: bash count.sh bad1 && bash count.sh c | IMPLEMENTED |
+| FR-3 | three | path: README.md test: bash count.sh bad1 && bash count.sh c1 | IMPLEMENTED |
 | FR-4 | four | path: README.md test: bash count.sh bad1 | IMPLEMENTED |
 | FR-5 | five | path: README.md test: bash count.sh d; true | IMPLEMENTED |
 | FR-6 | six | path: README.md test: bash count.sh d; true | IMPLEMENTED |
-| FR-7 | seven | path: README.md test: bash count.sh c | IMPLEMENTED |
-| FR-8 | eight | path: README.md test: E=1 bash count.sh e && bash count.sh a | IMPLEMENTED |
+| FR-7 | seven | path: README.md test: E=1 bash count.sh e && bash count.sh a | IMPLEMENTED |
+| FR-8 | eight | path: README.md test: cd sub && bash ../count.sh f | IMPLEMENTED |
+| FR-9 | nine | path: README.md test: export NEED=1 && bash count.sh needx | IMPLEMENTED |
+| FR-10 | ten | path: README.md test: bash count.sh flag | IMPLEMENTED |
+| FR-11 | eleven | path: README.md test: bash count.sh mkflag && bash count.sh flag | IMPLEMENTED |
 MD
 for round in 1 2; do
+  rm -f "$TMP/a3.flag"
   out="$(bash "$ROOT/tests/audit.sh" --root "$A3" 2>&1)"; rc=$?
   pyc "$round" "$rc" "$out" "$TMP/count.log" <<'PY' || ok=0
 import collections, re, sys
 rnd, rc, out, log = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
 bad = []
 got = collections.Counter(open(log).read().split())
-want = {k: v * rnd for k, v in {"a": 1, "b": 1, "bad1": 1, "c": 1, "d": 2, "e": 1}.items()}
+want = {k: v * rnd for k, v in {"a": 1, "b": 1, "bad1": 2, "d": 2, "e": 1, "f": 1, "needx": 1, "flag": 2, "mkflag": 1}.items()}
 if dict(got) != want:
     bad.append(f"after audit run {rnd} the test parts ran {dict(sorted(got.items()))}, want {dict(sorted(want.items()))}")
+if got["c1"]: bad.append("c1 ran: a part after a failing part ran")
+if got["bad1"] < 2 * rnd or got["flag"] < 2 * rnd: bad.append("a failed part was reused; only a PASS may be reused")
 verdicts = [m.groups() for m in (re.match(r"^(\w+)\s+(FR-\d+)\b", l) for l in out.splitlines()) if m]
 exp = [("IMPLEMENTED", "FR-1"), ("IMPLEMENTED", "FR-2"), ("VIOLATED", "FR-3"), ("VIOLATED", "FR-4"),
-       ("IMPLEMENTED", "FR-5"), ("IMPLEMENTED", "FR-6"), ("IMPLEMENTED", "FR-7"), ("IMPLEMENTED", "FR-8")]
+       ("IMPLEMENTED", "FR-5"), ("IMPLEMENTED", "FR-6"), ("IMPLEMENTED", "FR-7"), ("IMPLEMENTED", "FR-8"),
+       ("IMPLEMENTED", "FR-9"), ("VIOLATED", "FR-10"), ("IMPLEMENTED", "FR-11")]
 if verdicts != exp: bad.append(f"verdicts {verdicts}, want {exp}")
-if "AUDIT 6/8" not in out or "Audit verdict: DIRTY" not in out or rc != 1: bad.append(f"score/verdict/rc changed (rc {rc})")
-if "test red: bash count.sh bad1 && bash count.sh c" not in out: bad.append("FR-3's note does not name its test as written")
+if "AUDIT 8/11" not in out or "Audit verdict: DIRTY" not in out or rc != 1: bad.append(f"score/verdict/rc changed (rc {rc})")
+if "test red: bash count.sh bad1 && bash count.sh c1" not in out: bad.append("FR-3's note does not name its test as written")
 for b in bad: print("      " + b)
 sys.exit(1 if bad else 0)
 PY
 done
-ac "AC3 tests/audit.sh runs each plain ' && ' part once per run and reuses its exit code; a part after a failure does not run; other tests run per row; a second run runs them again; verdicts, score and exit code unchanged" "$ok"
+ac "AC3 tests/audit.sh runs each plain script part once per run and reuses only its PASS; a part after a failure does not run; a failed part runs again; cd, export and other values run whole for each row; a second run runs them again; verdicts, score and exit code unchanged" "$ok"
 
 # ---------- AC4: regress.sh --shard / --join, receipts, BDD_REGRESS_LINES ----------
 ok=1
@@ -244,6 +265,9 @@ jn "$J"
 [[ "$RC" -eq 0 && "$OUT" == *"REGRESS JOIN 6/6"* ]] || { ok=0; echo "      --join of the three receipts: rc $RC, want 0 and REGRESS JOIN 6/6: $(echo "$OUT" | tail -1)"; }
 jcase jm; rm -f "$A4/jm/shard-2-of-3.tsv"; jn "$A4/jm"
 [[ "$RC" -ne 0 ]] || { ok=0; echo "      --join passed with a receipt missing"; }
+jcase jl; subst "$A4/jl/shard-2-of-3.tsv" "PASS	bash t.sh c
+" "" || ok=0; jn "$A4/jl"
+[[ "$RC" -ne 0 ]] || { ok=0; echo "      --join passed a full set of receipts with one suite line in none of them"; }
 jcase jd; printf 'PASS\tbash t.sh a\n' >> "$A4/jd/shard-3-of-3.tsv"; jn "$A4/jd"
 [[ "$RC" -ne 0 ]] || { ok=0; echo "      --join passed with a line in two receipts"; }
 jcase jf; subst "$A4/jf/shard-1-of-3.tsv" "PASS	bash t.sh a" "FAIL	bash t.sh a" || ok=0; jn "$A4/jf"
@@ -353,7 +377,8 @@ if jn is None:
 else:
     if ["bash tests/regress.sh --gate --ci --join .cascade/regress-receipts"] not in runs(jn):
         bad.append("regress-join does not run `bash tests/regress.sh --gate --ci --join .cascade/regress-receipts`")
-    for pat, what in ((r"^    needs: regress\s*$", "needs: regress"), (r"^    if: \$\{\{ !cancelled\(\) \}\}\s*$", "if: ${{ !cancelled() }}"),
+    for pat, what in ((r"^    name: regress\s*$", "name: regress (the check name the regress job had before)"),
+                      (r"^    needs: regress\s*$", "needs: regress"), (r"^    if: \$\{\{ !cancelled\(\) \}\}\s*$", "if: ${{ !cancelled() }}"),
                       (r"^\s+fetch-depth: 0\b", "fetch-depth: 0"), (r"^\s+(- )?uses: actions/download-artifact@v4\s*$", "a download-artifact@v4 step"),
                       (r"^\s+pattern: regress-shard-\*\s*$", "pattern: regress-shard-*"), (r"^\s+merge-multiple: true\s*$", "merge-multiple: true"),
                       (r"^\s+path: \.cascade/regress-receipts\s*$", "path: .cascade/regress-receipts")):
@@ -368,6 +393,8 @@ if len(gates) != 1: bad.append(f"the self-check job has {len(gates)} steps that 
 elif [b for b in R if b is not gates[0]] != [G]:
     bad.append("the self-check job's only other run step must be the pinned Gradle 9.1.0 step (tests/fixtures/t121/gradle_step.txt)")
 elif R.index(G) > R.index(gates[0]): bad.append("the self-check job fetches Gradle after the gate")
+if "      - name: real Gradle 9.1.0 for t101\n        run: |\n" not in sc:
+    bad.append("the self-check job has no step `- name: real Gradle 9.1.0 for t101` with `run: |`")
 gr = job(ps, "gradle-runner") or ""
 cmds = ['CONF_MS=1000 bash tests/stress/gradle_runner.sh "$G85" "$G91"', 'bash tests/stress/law_harness.sh "$G85" "$G91"',
         'bash tests/stress/affected.sh "$G91"', 'bash tests/stress/verdict_cache.sh "$G91"',
@@ -399,7 +426,12 @@ t97twin other-sha 'import sys; p = sys.argv[1]; s = open(p).read(); k = "echo \"
 sys.exit(1) if k not in s else open(p, "w").write(s.replace(k, "echo \"b17ddd85", 1))'
 t97twin env-line 'import re, sys; p = sys.argv[1]; s = open(p).read(); k = r"(?m)^(\s*)(echo \"JAVA_HOME=\$JAVA_HOME_21_X64\" >> \"\$GITHUB_ENV\")$"
 sys.exit(1) if not re.search(k, s) else open(p, "w").write(re.sub(k, lambda m: m.group(0) + "\n" + m.group(1) + "echo \"BARBAR_ROOT=evals/fixtures/ready-product\" >> \"$GITHUB_ENV\"", s, count=1))'
-ac "AC6 regress is a 4-shard matrix with receipts and a regress-join job; gradle-runner is a 5-job matrix without t101; self-check fetches the pinned Gradle before the gate; T97 passes it and fails an extra step, another checksum or an extra line" "$ok"
+t97twin gradle-after-gate 'import re, sys; p = sys.argv[1]; s = open(p).read(); k = "\n  gradle-runner:\n"
+m = re.search(r"(?m)^      - name: real Gradle 9\.1\.0 for t101\n        run: \|\n(?:          .*\n)*?          echo \"JAVA_HOME=\$JAVA_HOME_21_X64\" >> \"\$GITHUB_ENV\"\n", s)
+sys.exit(1) if not m or k not in s else open(p, "w").write(s.replace(m.group(0), "", 1).replace(k, "\n" + m.group(0) + k[1:], 1))'
+t97twin two-gates 'import sys; p = sys.argv[1]; s = open(p).read(); k = "\n  gradle-runner:\n"
+sys.exit(1) if k not in s else open(p, "w").write(s.replace(k, "\n      - name: gate again\n        run: bash tests/barbar.sh gate" + k, 1))'
+ac "AC6 regress is a 4-shard matrix with receipts and a regress-join job that reports as regress; gradle-runner is a 5-job matrix without t101; self-check fetches the pinned Gradle before the gate; T97 passes it and fails an extra step, another checksum, an extra line, Gradle after the gate and two gate steps" "$ok"
 
 # ---------- AC7: bdd_nested_skip, and the four tests that use it ----------
 ok=1
@@ -520,7 +552,7 @@ usage = open(f"{root}/USAGE.md", encoding="utf-8").read()
 u = re.search(r"^### B31\. .*?(?=^### |\Z)", usage, re.M | re.S)
 if not u: bad.append("USAGE.md has no ### B31. section")
 else:
-    for needle in ("--shard", "--join", "regress-durations.tsv", "RG SKIPPED", "BDD_REGRESS_LINES"):
+    for needle in ("--shard", "--join", "regress-durations.tsv", "RG SKIPPED", "BDD_REGRESS_LINES", "regress-join", "regress (1)"):
         if needle not in u.group(0): bad.append(f"USAGE.md B31 does not name {needle!r}")
 readme = open(f"{root}/README.md", encoding="utf-8").read()
 if f"Current release: **{v}**" not in readme: bad.append("README.md does not name the current release")

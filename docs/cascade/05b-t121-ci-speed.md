@@ -1,0 +1,267 @@
+# 05b t121-ci-speed
+
+## Summary
+
+The pack's CI on a pull request takes about 60 minutes. The `eval` job took 59 min 26 s on PR #46 (`f571a09`), and its
+limit is 60 minutes. This slice makes the PR wall-clock time about 12 to 15 minutes. Every check that runs on a PR
+today still runs on each PR, with the same power to find a defect.
+
+Measured on PR #46 (GitHub `ubuntu-latest`, 4 vCPU). The repository is public, so standard runners and matrix jobs
+cost nothing. `main` has no required status checks.
+
+| Job | Minutes | Where the time goes |
+|---|---|---|
+| `eval` | 59.4 | `tests/enforcement.sh` runs as a step and again in the `/barbar` farm. In each run, T32 runs the full `tests/audit.sh` on the pack (about 1151 s; 34 s on 2026-11-26) |
+| `regress` | 21.4 | 42 lines in series; t111 215 s, t99 157 s, t108 129 s, t105 112 s |
+| `self-check` | 37.5 | the gate runs the audit (33 test runs, 12 different) and then the whole regression suite again |
+| `gradle-runner` | 23.8 | six Gradle scripts in series |
+
+The bug: the `self-check` log has `RG FAIL bash tests/ac/t101_goal_verdict_cache.sh`. That job has no Gradle. When
+stage 11 is READY and signed, the gate needs `REGRESS n/n`, so `self-check` cannot pass.
+
+## Domain Laws in Force
+
+- **D1** — the prompt hook MUST NOT add more than 400 bytes per prompt over release 3.5.6.
+  `check: bash tests/inv/D1_context_budget.sh --grow 400`. This slice does not change the prompt hook. D1 stays in the
+  goal and must stay GREEN. This slice does not change `tests/inv/`.
+
+## Changes from the brief
+
+- Item (b): T32 keeps its four scripts. Only the `audit.sh` call changes: it gets `--root` on a fixture with one row.
+- Item (e): each shard writes a receipt. A separate join job reads the receipts. The `regress` job keeps its name.
+- Item (h): one helper, `tests/lib/nested.sh`, holds the skip rule. The four tests call it.
+- Item (i): t99 collects AC2 after its last AC (AC6), not after AC3. AC3 to AC6 then all run during the 90 s wait.
+- The brief's "list of each test command before and after" is part of AC1 and AC6 of the oracle. The oracle names
+  each command that ran on a PR before this slice and the place where it runs after this slice.
+- Exact texts: the lines that this slice adds to frozen tests and workflows are pinned in `tests/fixtures/t121/`.
+  The oracle compares the files with them. EXECUTE copies them; it does not write its own version.
+
+## Decisions
+
+- **2026-12-15, human (brief scope):** items (a) to (i), with the frozen tests t99, t105, t106, t107, t108 and t111.
+  Each changed slice's spec gets a `## Decisions` entry. Their `.oracle` manifests become stale, as for t117 and t119.
+- **2026-12-15, human (item d, in the dialog):** change T97 (`tests/ac/t97_self_check_gate.sh`) and add a Gradle step
+  to the `self-check` job. T97's stub runs only the gate step. A new T97 check accepts exactly one more step, and that
+  step only fetches the pinned Gradle 9.1.0.
+- **Default taken (standing preference):** 4 regress shards. The weight of a line comes from
+  `docs/cascade/regress-durations.tsv`. A line with no weight counts as 60 s.
+- **Default taken:** `gradle-runner` is a matrix with one job for each Gradle script. Each job fetches both Gradle
+  versions, as now.
+
+## Before vs after
+
+```mermaid
+flowchart LR
+  PR[Pull request] --> Eval[eval: drift, control-line, lint, critique, diverge, i17, enforcement, farm with enforcement again]
+  PR --> Reg[regress: 42 lines in series]
+  PR --> SC[self-check: gate = full audit + full regress again; no Gradle]
+  PR --> GR[gradle-runner: 6 scripts in series]
+  Eval --> T32[T32: full audit of the pack, two times]
+```
+
+```mermaid
+flowchart LR
+  PR[Pull request] --> Eval[eval: drift, critique, diverge, i17, farm with enforcement once]
+  PR --> Reg[regress: 4 shards in parallel, each writes a receipt]
+  Reg --> Join[regress-join: every line ran once, at this commit, and passed]
+  PR --> SC[self-check: Gradle step, then gate = audit with each test once; regress only when READY]
+  PR --> GR[gradle-runner: 5 parallel jobs]
+  Eval --> T32[T32: audit of a one-row fixture]
+```
+
+## Benefits and trade-offs
+
+| Item | Saves (estimate) | Trade-off |
+|---|---|---|
+| (a) eval duplicates | about 30 min on `eval` | a failing check shows inside the farm's output, not as a separate step |
+| (b) T32 on a fixture | about 19 min per enforcement run | T32 proves the property on a fixture, not on the pack's own audit |
+| (c) audit runs each test once | about 14 min per audit | a flaky test gets one run, not up to six |
+| (d) Gradle in `self-check` | none; it repairs the READY path | about 10 s for the download |
+| (e) regress shards | 21 → about 6 min | five more runner jobs; a receipt and a join job to keep |
+| (f) gradle-runner matrix | 24 → about 9 min | four more runner jobs |
+| (g) gate skips regress before READY | about 22 min on `self-check` | before READY, only the `regress` jobs show regress lines |
+| (h) nested reruns | about 3 min of runner time | four frozen tests change |
+| (i) overlap long waits | about 2.5 min of runner time | the AC lines of t99 and t111 print in a new order |
+
+## Requirements
+
+### R1. The eval job (`.github/workflows/control-line.yml`)
+
+1. Remove the steps that run `bash tests/control-line.sh`, `bash tests/lint.sh` and `bash tests/enforcement.sh`.
+2. Keep the steps `run: bash tests/drift.sh`, `run: bash tests/critique.sh`, `run: bash tests/diverge.sh`,
+   `run: bash tests/i17_dune.sh` and `run: bash tests/barbar.sh`. Keep `timeout-minutes: 60` and `fetch-depth: 0`.
+3. Do not write `CASCADE_FAST` or `continue-on-error` anywhere in the file, not even in a comment (T48, T3).
+   The farm (`tests/barbar.sh`) still runs `control-line.sh`, `lint.sh`, `i17_dune.sh` and `enforcement.sh`.
+
+### R2. T32 (`tests/enforcement.sh`)
+
+1. Keep the T32 block between the lines that start with `# ---- T32 ` and `# ---- T34 `. Keep its loop line
+   `for script in barbar.sh loop.sh dsharp_strength.sh audit.sh; do` without a change.
+2. T32 makes a fixture audit root: a directory with `README.md` and a `docs/cascade/10-audit.md` that has one
+   IMPLEMENTED row with `path: README.md` and a `test:` that runs `git`.
+3. T32 runs `audit.sh` with `--root` on that fixture. It runs the other three scripts as now.
+4. When the shim log for `audit.sh` is empty, T32 fails with the text
+   `tests/audit.sh called no git under the shim — the check proves nothing`.
+5. The T32 block uses no function or variable from outside the block, except `t`, `ROOT`, `TMP` and the exported
+   git author variables. (The oracle runs the block alone.)
+
+### R3. Each test once in an audit run (`tests/audit.sh`)
+
+1. A `test:` value is plain when it splits on ` && ` into parts that each match
+   `^[A-Za-z0-9_./=:+,@%-][A-Za-z0-9_./=:+,@% -]*$`.
+2. For a plain value, run the parts in order. Stop at the first part that fails. Keep the result of each part for the
+   rest of this audit run. A later row that names the same part uses that result and does not run the part again.
+3. Run any other value as one shell command, as now. Do not reuse its result.
+4. Keep no result after the audit run ends. The next run runs each test again.
+5. The 600 s limit applies to a row. A part gets the time that is left of its row's 600 s. A reused part counts its
+   first run time. A part that the limit stops has failed.
+6. Verdicts, output lines and the exit code do not change for any audit file.
+
+### R4. The Gradle step in self-check (`.github/workflows/pack-self-check.yml`, `tests/ac/t97_self_check_gate.sh`)
+
+1. Before the gate step, add one step `name: real Gradle 9.1.0 for t101` whose `run: |` block is exactly
+   `tests/fixtures/t121/gradle_step.txt` (the `regress` job's step: sha256 `a17ddd85…c806`, then
+   `BDD_T101_GRADLE` and `JAVA_HOME` to `$GITHUB_ENV`).
+2. T97's stub runs only the run block that calls `tests/barbar.sh gate`. There must be exactly one such block.
+3. A new T97 check fails when the job's other run blocks are not exactly one block equal to the pinned Gradle text,
+   or when that block comes after the gate. The check holds the six pinned lines itself.
+4. Record the change in the `## Decisions` section of `docs/cascade/05b-t97-self-check-gate.md`.
+
+### R5. Regress shards and join (`tests/regress.sh`, `.github/workflows/control-line.yml`)
+
+1. `--shard I/N` (1 ≤ I ≤ N): run only the lines of shard I. Any other value exits 64 and runs nothing.
+2. The split is longest-first. Sort the lines by weight, high first; a tie keeps suite order. Give each line to the
+   shard with the lowest total; a tie goes to the lowest shard number. A shard runs its lines in suite order.
+3. Weights come from `docs/cascade/regress-durations.tsv` under `--root`: one line for each command,
+   `<seconds><TAB><command>`. Seconds is an integer or a decimal. Other lines are ignored. A command with no weight
+   counts as 60 s. The file is optional.
+4. A shard writes `.cascade/regress/shard-<I>-of-<N>.tsv`. Line 1 is `HEAD<TAB><git rev-parse HEAD>` (`-` when the
+   root is not a git repository). Then one line for each line of the shard, in run order: `PASS`, `FAIL` or `SKIP`,
+   a tab, then the command.
+5. `--join DIR` runs no line and removes no file. It reads every `shard-<I>-of-<N>.tsv` in DIR and exits 0 only when:
+   all receipts have one N; receipts 1 to N are all there; each has the current HEAD; each suite line is in exactly
+   one receipt; no receipt has a line that is not in the suite; no line is `FAIL`; a `SKIP` is only on a line that
+   ends in `# gate-only`. It prints `REGRESS JOIN k/n`: n is the number of suite lines that are not `SKIP`, k is the
+   number of `PASS` lines. It uses the same suite as the shards (`--gate`, `--ci` as given).
+6. Each line that a regress run executes gets the environment variable `BDD_REGRESS_LINES`: every line that this run
+   executes in all its shards, in suite order, one per line. In `--ci`, the `# gate-only` lines are not in it.
+7. The `regress` job: `strategy:` with `fail-fast: false` and `matrix: shard: [1, 2, 3, 4]`; `fetch-depth: 0`; the
+   pinned Gradle step before the suite; `run: bash tests/regress.sh --gate --ci --shard ${{ matrix.shard }}/4`; then
+   an `actions/upload-artifact@v4` step with `if: ${{ !cancelled() }}`, `name: regress-shard-${{ matrix.shard }}`,
+   `path: .cascade/regress/shard-*.tsv` and `include-hidden-files: true` (`.cascade/` is a hidden directory).
+8. A `regress-join` job: `needs: regress`, `if: ${{ !cancelled() }}`, `fetch-depth: 0`, an
+   `actions/download-artifact@v4` step with `pattern: regress-shard-*`, `merge-multiple: true` and
+   `path: .cascade/regress-receipts`, then `run: bash tests/regress.sh --gate --ci --join .cascade/regress-receipts`.
+9. Keep the string `bash tests/regress.sh --gate --ci` in the `regress` job (t78 AC10). Keep the line
+   `    echo "SKIP  gate-only  $l"; skipped=$((skipped + 1)); continue` of `regress.sh` word for word (t78 red twin).
+10. Commit `docs/cascade/regress-durations.tsv` with the time of each line in the PR #46 `regress` job (42 lines).
+
+### R6. The gradle-runner matrix (`.github/workflows/pack-self-check.yml`)
+
+1. `gradle-runner` has `strategy:` with `fail-fast: false` and `matrix: include:` with exactly these five entries,
+   each as `- cmd: <command>`:
+   `CONF_MS=1000 bash tests/stress/gradle_runner.sh "$G85" "$G91"`, `bash tests/stress/law_harness.sh "$G85" "$G91"`,
+   `bash tests/stress/affected.sh "$G91"`, `bash tests/stress/verdict_cache.sh "$G91"`,
+   `bash tests/stress/gradle_tuning.sh "$G85" "$G91"`.
+2. Its one run block is exactly `tests/fixtures/t121/gradle_runner_block.txt`: the current download of both
+   versions (both sha256 values kept), then `G85=…; G91=…`, then `${{ matrix.cmd }}`. Comment lines may be added.
+3. Remove `tests/ac/t101_goal_verdict_cache.sh` from this job. The `regress` jobs run it with the same Gradle 9.1.0.
+4. Keep the job name `gradle-runner` (T97 AC5).
+
+### R7. The gate skips regress before READY (`tests/barbar.sh`)
+
+1. When stage 11 is not READY or not human-signed, the gate does not run `tests/regress.sh`. It prints this line:
+   `  RG SKIPPED  stage 11 is not READY and human-signed — the merge gate runs the regression suite once it is`.
+   The REFUSED line then ends its regress part with `(REGRESS skipped)`.
+2. When stage 11 is READY and signed, the gate runs the regression suite as now.
+
+### R8. Nested reruns (`tests/lib/nested.sh`; t105, t106, t107, t108)
+
+1. `tests/lib/nested.sh` defines `bdd_nested_skip <name>`. It returns 0 only when one line of `$BDD_REGRESS_LINES`
+   is exactly `bash tests/ac/<name>.sh`. Otherwise it returns 1, also when the variable is not set (`set -u` safe).
+   It changes no variable of its caller.
+2. Each of the four files has the line `. "$ROOT/tests/lib/nested.sh"` one time, before its nested run.
+3. t105, t107 and t108: the line after the nested loop's `for x in …; do` is `  bdd_nested_skip "$x" && continue`.
+   The line after it is the old call (`tests/fixtures/t121/nested_call.txt`), not changed. The `for` lines do not
+   change, so t63 still runs.
+4. t106: line 1 of `tests/fixtures/t121/t106_call.txt` becomes line 2 of that file.
+5. Record the change in the `## Decisions` section of each of the four specs.
+
+### R9. Overlap long waits (t111, t99)
+
+1. t111: the code between `t AC6 "$ok" …` and the final `echo` is exactly `tests/fixtures/t121/t111_collect.txt`
+   (comment lines may differ). AC1's body ends with `ok1=$ok` after its last `export FAKE_CODEX_STATE=…` line.
+   `wait "$LOST_PID"` and `wait "$NOAPP_PID"` each occur one time.
+2. t99: the code between the r2k stub's `PY2` and the AC3 header is exactly `tests/fixtures/t121/t99_launch.txt`.
+   The code between `ac AC6 "$ok" …` and the final `echo` is exactly `tests/fixtures/t121/t99_collect.txt`.
+   `ac AC2` occurs one time.
+3. No assertion is removed. No wait becomes shorter. Record the change in each spec's `## Decisions` section.
+
+### R10. Docs and release 3.5.17
+
+1. `USAGE.md` gets `### B31.` that names `--shard`, `--join`, `regress-durations.tsv`, `RG SKIPPED` and
+   `BDD_REGRESS_LINES`.
+2. Set `VERSION`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json` to
+   3.5.17. Add a `## 3.5.17` CHANGELOG entry that names `--shard`, `--join`, `regress-join`, `RG SKIPPED` and
+   `bdd_nested_skip`. `README.md` names the current release and `t121 in 3.5.17`.
+
+## In scope this execute
+
+R1 to R10, the T97 change (R4), the frozen test changes (R8, R9) and their `## Decisions` entries.
+
+## Definition of done
+
+- `bash tests/ac/t121_ci_speed.sh` passes, and `bash tests/mutants.sh` kills every mutant.
+- The goal's standing validators stay green: `tests/lint.sh`, `tests/enforcement.sh`, `tests/regress.sh` and D1.
+- After the push, one PR run on GitHub has a slowest job of 15 min or less.
+
+## What the user can do when this slice is done
+
+- Get a PR verdict in about 15 minutes, not 60.
+- Sign Stage 11 READY on the pack, and see `self-check` pass with t101 executed.
+- Shard a product's own regression suite: `control-line.yml` ships to products with the matrix and the join.
+
+## Acceptance Criteria (Frozen Oracle: `tests/ac/t121_ci_speed.sh`)
+
+Fixtures pinned with it: `tests/fixtures/t121/` (`gradle_step.txt`, `gradle_runner_block.txt`, `nested_call.txt`,
+`t106_call.txt`, `t111_collect.txt`, `t99_launch.txt`, `t99_collect.txt`).
+
+- **AC1** the eval job: the five kept steps, no `control-line.sh`, `lint.sh` or `enforcement.sh` run line, the timeout
+  and the history; no `CASCADE_FAST` or `continue-on-error`; the farm still runs the four scripts.
+- **AC2** T32, run alone for `audit.sh`: it passes and never audits the pack root; red twins: an `audit.sh` with no
+  `unset GIT_DIR …` line turns T32 red; an `audit.sh` that runs no git turns T32 red with `called no git`.
+- **AC3** the audit on an 8-row fixture: each plain part runs once per run; a failing part runs once and fails each
+  row that names it; a part after a failure does not run; a value that is not plain runs for each row; a second run
+  runs everything again; verdicts, `AUDIT 6/8`, DIRTY, exit 1 and the `test red:` note do not change.
+- **AC4** regress: the split of six weighted lines into 3 shards, the receipts, the join (all; a missing receipt, a
+  duplicate, a FAIL, a stray line, a SKIP that is not gate-only, two shard counts, no receipt, another commit), a bad
+  `--shard`, no `--shard` runs all, `BDD_REGRESS_LINES`, the `--gate --ci` receipts and join, and the committed
+  weights (at least 40, the four slowest lines at 60 s or more).
+- **AC5** the gate: a signed READY fixture runs the suite (ALLOWED, `+ REGRESS 1/1.`); an unsigned READY and a
+  fixture with no stage 11 skip it, print the `RG SKIPPED` line and show `(REGRESS skipped)`; a red line refuses.
+- **AC6** the workflows: the regress matrix and receipt upload, t78's own check, the join job, t101's REGRESS line,
+  the `self-check` Gradle step before the gate, the gradle-runner matrix and block, no t101 there; T97 passes the
+  tree; red twins: T97 fails an extra step, another checksum and an extra `$GITHUB_ENV` line.
+- **AC7** `bdd_nested_skip` on 11 inputs, under `set -u`, with no caller variable changed; its use in t105 to t108.
+- **AC8** the t111 and t99 order, against the pinned fixtures.
+- **AC9** USAGE.md B31 and release 3.5.17.
+
+Goal `run:` lines: `bash tests/ac/t121_ci_speed.sh` and `bash tests/mutants.sh`.
+
+## Out of Scope
+
+Larger runners (paid, organization plans only); caching (it saves less than 1 min); parallel tests on one runner
+(`tests/mutants.sh` changes files in place, Gradle lines run in series, and short sleeps become flaky);
+`concurrency:` groups; the D1 validator and `tests/inv/`; any `REGRESS:` line; automatic refresh of the weights.
+
+## Evidence limits
+
+- The minutes are from one PR run (`f571a09`). The speed of a hosted runner changes from run to run.
+- The shard balance uses those times. A test that becomes slower changes the balance until a human refreshes the file.
+- The 15-minute target is measured on GitHub after the push. No local test proves it.
+- When stage 11 is READY and signed on the pack, `self-check` runs the whole suite (about 22 min). The 15-minute
+  target is for a PR before READY.
+- The oracle runs T32 for `audit.sh` only. The other three scripts in T32 do not change, and the full
+  `tests/enforcement.sh` in the goal still runs them.
+- No local test proves `include-hidden-files`, `merge-multiple` or the matrix syntax. The first GitHub run does.
+- Item (c)'s saving assumes the 16 audit rows of `docs/cascade/10-audit.md`.

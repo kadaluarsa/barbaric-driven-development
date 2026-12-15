@@ -1,0 +1,11 @@
+set -euo pipefail
+export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
+fetch() {  # fetch <version> <sha256>
+  curl -fsSL -o "$RUNNER_TEMP/gradle-$1.zip" "https://services.gradle.org/distributions/gradle-$1-bin.zip"
+  echo "$2  $RUNNER_TEMP/gradle-$1.zip" | sha256sum -c -
+  unzip -q "$RUNNER_TEMP/gradle-$1.zip" -d "$RUNNER_TEMP"
+}
+fetch 8.5   9d926787066a081739e8200858338b4a69e837c3a821a33aca9db09dd4a41026
+fetch 9.1.0 a17ddd85a26b6a7f5ddb71ff8b05fc5104c0202c6e64782429790c933686c806
+G85="$RUNNER_TEMP/gradle-8.5/bin/gradle"; G91="$RUNNER_TEMP/gradle-9.1.0/bin/gradle"
+${{ matrix.cmd }}

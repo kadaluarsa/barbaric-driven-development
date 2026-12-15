@@ -1,0 +1,11 @@
+# t121-ci-speed frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+4931e6400b7dbc90d9e5f3c793298f08904ebfae9d13e560332ec833d3f299ce  tests/ac/t121_ci_speed.sh
+fb53f1ebdc6e51b43adcee392ac62f5a46437e857d743823f2dea66d35c18399  tests/fixtures/t121/gradle_step.txt
+6ec934937c5041dd1f865c804cd324abd173cb26659c86e8318e78c45a689273  tests/fixtures/t121/gradle_runner_block.txt
+0db7e4cba84c7b2281d9760c8cf04e7a611e91b3f77694f3f3ab10318e8eccb6  tests/fixtures/t121/nested_call.txt
+4feaba125b838856eeb1bf0b53b95d02cb1639962c796243894d5973f082842f  tests/fixtures/t121/t106_call.txt
+60d4dccaf8188167edff2f296cc51cd12ed3ff5ffebae0e3a8a50c6178d4378f  tests/fixtures/t121/t111_collect.txt
+77b32564e2d5d89e0719b9aefc8e88e51c3d30589607868a4475b6b583d323df  tests/fixtures/t121/t99_launch.txt
+43bb96fbea8bceeff9dd0635f9de19f48ec6970cdbefeb0ec7d9d2e71e9ada93  tests/fixtures/t121/t99_collect.txt
+run: bash tests/ac/t121_ci_speed.sh
+run: bash tests/mutants.sh

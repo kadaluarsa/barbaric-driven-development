@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.5.19 — 2026-12-16
+
+A cold `gradle-runner` job shows why it fails, and a short download fault does not fail it. (05b
+t128-gradle-runner-cold)
+
+- **The pack's own CI only** (`pack-self-check`, job `gradle-runner`). `install.sh` does not ship `tests/stress/`, so a
+  product gets no change.
+- **`tests/stress/common.sh`** (new), sourced by the five `gradle-runner` scripts:
+  - `stress_glog_init`: when the script fails, it prints `GRADLE LOG (last 60 of <n> lines)` and the last 60 lines
+    of every Gradle run. Before, the output went to `/dev/null` or to the temp files of `tests/dsharp_strength.sh` and
+    `tests/loop.sh`, and a red job did not say why.
+  - `stress_log_gradlew`: each fixture's `gradlew` copies the stdout and stderr of each run to that log; the caller
+    gets the same streams and exit status.
+  - `stress_warm`: before any check, each fixture resolves its test dependencies (`bddWarm`) in up to 4 attempts,
+    with waits of 30, 90 and 180 s (`STRESS_WARM_WAIT`). Each retry prints `WARM retry k/4 <fixture>: <the last
+    Could not line>`; after 4 failures it prints `WARM FAIL` with Gradle's last 40 lines, and the script skips its
+    later warm-ups. A check is never retried.
+- **`actions/cache@v4`** in the `gradle-runner` job keeps `~/.gradle/caches/modules-2` and `~/.gradle/wrapper/dists`,
+  one cache per matrix job, so a fresh runner downloads only what changed.
+- `gradle_runner.sh` and `gradle_tuning.sh` record a FAIL when a fixture cannot resolve its dependencies; before, they
+  went on with a fixture that did not build. No check or verdict changed.
+
 ## 3.5.18 — 2026-12-15
 
 Every shipped workflow parses, and lint proves it. (05b t125-workflow-yaml)

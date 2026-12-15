@@ -138,3 +138,6 @@ REGRESS: bash tests/ac/t120_canvas_spec_publish.sh
 
 ### t121-ci-speed
 REGRESS: bash tests/ac/t121_ci_speed.sh
+
+### t125-workflow-yaml
+REGRESS: bash tests/ac/t125_workflow_yaml.sh

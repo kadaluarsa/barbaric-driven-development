@@ -21,6 +21,7 @@ CONF_MS="${CONF_MS:-5000}"
 fail=0
 t() { if [[ "$2" -eq 1 ]]; then echo "PASS  $1  $3"; else echo "FAIL  $1  $3"; fail=1; fi; }
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+source "$ROOT/tests/stress/common.sh"; stress_glog_init   # t128: GRADLE LOG on a FAIL
 [[ $# -gt 0 ]] || set -- gradle
 
 fixture() {  # fixture <dir> <gradle>
@@ -67,7 +68,9 @@ PY
   printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: x\n' > "$d/docs/cascade/hop-state.md"
   printf '# envelope\n' > "$d/docs/cascade/envelope.md"
   printf '.cascade/\n.gradle/\nbuild/\n*/build/\nconf-count.txt\n' > "$d/.gitignore"
+  stress_log_gradlew "$d"        # t128: a copy of each gradlew run to $STRESS_GLOG
   ( cd "$d" && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm init )
+  stress_warm "$d" || return 1   # t128: resolve the test dependencies before any build of the fixture
   echo "$v"
 }
 commit_envelope() { git -C "$1" -c user.name=t -c user.email=t@t commit -qam envelope >/dev/null 2>&1 || true; }
@@ -101,7 +104,8 @@ LOOP_CONF=0   # only the timing step (c/f) pays the simulated configuration time
 for G in "$@"; do
   if ! command -v "$G" >/dev/null 2>&1; then t "AC7[$G]" 0 "no such Gradle executable"; continue; fi
   F="$TMP/fx-$(basename "$G")-$RANDOM"
-  V="$(fixture "$F" "$G" | tail -1)"
+  V="$(fixture "$F" "$G")" || { t "AC7[$G]" 0 "the fixture's test dependencies did not resolve (WARM FAIL above)"; continue; }
+  V="$(tail -1 <<<"$V")"
   echo "== Gradle $V ($G), CONF_MS=$CONF_MS =="
   if ! ( cd "$F" && CONF_MS=0 ./gradlew -q :core:testClasses :app:testClasses >"$TMP/fx-build.log" 2>&1 ); then
     grep -v '^Picked up' "$TMP/fx-build.log" | tail -15 | sed 's/^/    /'

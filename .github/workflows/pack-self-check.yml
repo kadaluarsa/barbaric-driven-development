@@ -59,6 +59,14 @@ jobs:
           - cmd: bash tests/stress/gradle_tuning.sh "$G85" "$G91"
     steps:
       - uses: actions/checkout@v4
+      # t128: one cache per matrix job (each job resolves its own fixtures); a fresh runner downloads only what changed
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: ${{ runner.os }}-stress-gradle-${{ strategy.job-index }}-${{ hashFiles('tests/stress/*.sh') }}
+          restore-keys: ${{ runner.os }}-stress-gradle-${{ strategy.job-index }}-
       - name: real Gradle 8.5 and 9.1.0
         run: |
           set -euo pipefail

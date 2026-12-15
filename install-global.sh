@@ -43,6 +43,7 @@ cat > "$BIN/bdd" <<'BDD'
 #   bdd loop             LOOP k/n (this hop)              bdd audit          AUDIT k/n (stage 10)
 #   bdd status           autopilot status                 bdd auto           run the signed list headless (nohup, logs to autopilot.log)
 #   bdd doctor           DOCTOR k/n — is the pipeline working, not just installed
+#   bdd autonomy        preview or verify a maintainer-granted PR scope
 #   bdd upgrade          git pull the pack                bdd pack           print the pack path
 #   bdd init             scan the repo, propose laws + audit rows into docs/cascade/proposals.md (you sign)
 #   bdd disable [repo]   stand L1+L2 down while you debug        bdd enable [repo]  put them back
@@ -59,6 +60,7 @@ case "${1:-help}" in
   loop)    here; bash tests/loop.sh ;;
   audit)   here; bash tests/audit.sh ;;
   doctor)  here; bash tests/doctor.sh ;;
+  autonomy) shift; bash "$PACK/tests/autonomy.sh" "$@" ;;
   status)  here
            if [[ -f .cascade/disabled/state.json ]]; then echo "BDD DISABLED — L1+L2 stood down, L0 still enforcing"; fi
            python3 tests/lib/autopilot.py --status . ;;

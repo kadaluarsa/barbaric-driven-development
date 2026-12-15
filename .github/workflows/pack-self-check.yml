@@ -55,3 +55,18 @@ jobs:
           bash tests/ac/t101_goal_verdict_cache.sh "$RUNNER_TEMP/gradle-9.1.0/bin/gradle"
           # t69 AC4/AC5/AC7: tuning never changes a verdict; signed forks reach the check copy only; daemon reporting
           bash tests/stress/gradle_tuning.sh "$RUNNER_TEMP/gradle-8.5/bin/gradle" "$RUNNER_TEMP/gradle-9.1.0/bin/gradle"
+  scoped-autonomy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Test the real scoped-autonomy container on disposable Git repos
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull alpine:3.22
+          export BDD_AUTONOMY_TEST_IMAGE
+          BDD_AUTONOMY_TEST_IMAGE="$(docker image inspect --format '{{index .RepoDigests 0}}' alpine:3.22)"
+          python3 -B tests/ac/scoped_autonomy.py

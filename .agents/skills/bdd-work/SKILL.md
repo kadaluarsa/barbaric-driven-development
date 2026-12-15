@@ -28,6 +28,12 @@ applied, and never applied by the skill. Do not invent phase, risk, complexity o
 The full decision contract (capability profile, override, task evidence) is available through the CLI:
 `bash tests/effort.sh --context FILE [--profile FILE]`. `BDD_EFFORT=off` removes only the advisory line.
 
+## Scoped autonomy (explicit opt-in)
+
+Before delegating or starting work, identify the goal, allowed changes, and applicable invariants. Reuse the accepted brief, existing scope and declared D# laws in `docs/cascade/envelope.md` and `docs/cascade/laws/`. Do not ask for an already-defined decision. Ask one focused question when something material is missing, vague, or conflicts; do not ask the recipient to decide around a law. Pass the resolved scope and invariant IDs to any delegated work.
+
+If there is an explicit scoped-autonomy PR grant and the classic hop is idle, use that dedicated lane. Read `docs/cascade/scoped-autonomy.md`, inspect the existing laws with `bdd autonomy inventory`, then use the protected-base grant. Iterate within scope; the verifier runs all already-defined active D# checks without re-approval. Stop on a real conflict or missing decision. Do not edit the grant, verifier, or check scripts, and do not merge or report a pass without the independent check. Without an explicit grant, use the normal cascade below.
+
 ## Cascade boundaries
 
 The route selects craft steps only. The BDD cascade, accepted spec, laws, and human signatures remain authoritative.

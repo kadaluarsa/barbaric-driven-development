@@ -1,0 +1,42 @@
+# Opt-in. Register this immutable reusable workflow as required outside the PR's control.
+name: BDD scoped autonomy
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: scoped-autonomy
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Require a same-repository pull request
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          test "$EVENT" = pull_request
+          test "$HEAD_REPO" = "$GITHUB_REPOSITORY"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify with the base evaluator and its pinned image
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          trusted="$(mktemp -d)"
+          trap 'rm -rf -- "$trusted"' EXIT
+          # Never invoke scripts, actions, hooks, or config from the candidate tree.
+          git --no-replace-objects show "$BASE:tests/lib/autonomy.py" > "$trusted/autonomy.py"
+          git --no-replace-objects show "$BASE:tests/lib/laws.py" > "$trusted/laws.py"
+          args=(--repo "$GITHUB_WORKSPACE" --base "$BASE" --head "$HEAD" --pr "$PR")
+          python3 -B "$trusted/autonomy.py" plan "${args[@]}" > "$trusted/plan.json"
+          image="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["image"])' "$trusted/plan.json")"
+          docker pull "$image"
+          python3 -B "$trusted/autonomy.py" gate "${args[@]}"

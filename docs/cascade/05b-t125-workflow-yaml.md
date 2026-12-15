@@ -51,12 +51,13 @@ run lint, so a workflow that does not parse makes them red.
   and most products get the check.
 - **Default taken:** the helper checks only `.github/workflows/*.yml` and `*.yaml` under the root. Other YAML files are
   not in scope.
-- **Human (critique C6):** R4 changes another slice's acceptance test (the T69 AC9 list of shipped paths). Each earlier
-  change to that list was a human decision (t102, t104, t110, t118). This spec asks for that signature at the GENERATE
-  edge; EXECUTE does not do R4 without it.
+- **Human decision 2026-12-15 (critique C6), signed at the GENERATE edge:** R4 changes another slice's acceptance test
+  (the T69 AC9 list of shipped paths). Each earlier change to that list was a human decision (t102, t104, t110, t118).
+  The human signed this one ("Sign it"), so EXECUTE does R4.
 - **Human (critique C1):** the `pack-self-check` job for `verdict_cache.sh` on PR #46 is red too (green at `f571a09`,
   run 49489529134; red at `0b25d5b`, run 49553035537, since t121 gave it its own matrix job). It is a different
-  defect, so this slice does not fix it. The edge asks whether it gets its own brief.
+  defect, so this slice does not fix it. Human decision 2026-12-15 at the GENERATE edge: a new bug-fix brief after
+  t125 is accepted (the next free slug), for the human to sign onto AUTOPILOT.
 
 ## Before vs after
 
@@ -124,9 +125,9 @@ flowchart LR
 
 ### R4. T69's shipped paths (`tests/ac/t69_gradle_tuning.sh`)
 
-1. Only after the human signs it at the GENERATE edge (critique C6): add `\./tests/lib/workflow_yaml\.sh` to AC9's
-   list of paths accepted after t69, and record it as a human decision in the `## Decisions` section of
-   `docs/cascade/05b-t69-gradle-tuning.md`. Without that signature, EXECUTE stops and asks; it does not change T69.
+1. Add `\./tests/lib/workflow_yaml\.sh` to AC9's list of paths accepted after t69 (human decision 2026-12-15,
+   critique C6), and record it as a human decision in the `## Decisions` section of
+   `docs/cascade/05b-t69-gradle-tuning.md`.
 
 ### R5. Release 3.5.18
 

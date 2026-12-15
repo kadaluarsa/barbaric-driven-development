@@ -166,16 +166,17 @@ if __name__ == "__main__":
     # inside tests/oracle.sh's 300 s fails-before-fix check (a timeout there counts as "did not fail").
     time.sleep(150)
 PY2
+# AC2's real timeout runs in the background (t121); it is collected after AC6
+ok2=$ok
+{
 s0=$SECONDS
 out="$(cd "$ROOT/.claude/hooks" && R="$TMP/r2k" python3 -B -c '
 import os, hop_guard
 ok, why = hop_guard.autopilot_ok(os.environ["R"], "CURRENT_HOP: EXECUTE\n", "CURRENT_HOP: GENERATE\n")
 print(f"ok={ok} why={why!r}")' 2>&1)"; took=$((SECONDS - s0))
-[[ "$out" == ok=False* && "$out" == *"did not finish"* ]] || { ok=0; echo "      real timeout: $out"; }
-(( took >= 80 && took <= 110 )) || { ok=0; echo "      real timeout: hop_guard gave up after ${took}s, want about 90 s (H=120)"; }
-sleep 2
-! pgrep -f "$TMP/r2k-kid" >/dev/null || { ok=0; echo "      real timeout: the gate's child kept running after hop_guard gave up"; }
-ac AC2 "$ok" "when hop_guard's own wait ends or the gate cannot start, the edge is refused with a reason that names BDD_AUTOPILOT_LOOP_MINUTES, and the gate's process group is killed"
+printf '%s\n' "$took" "$out" > "$TMP/r2k.res"
+} &
+R2K_PID=$!
 
 # ---- AC3  end to end: autopilot.py's own message reaches the dialog -------------------------------------------------
 ok=1
@@ -257,6 +258,15 @@ sys.exit(0 if ok else 1)
 PY
 done
 ac AC6 "$ok" "both copies of the /barbar command tell the agent to commit both autopilot edges (steps 2 and 4) with run_in_background, because pre-commit runs the gate again"
+
+# AC2, collected last (t121): hop_guard's own 90 s wait ran while AC3 to AC6 ran
+wait "$R2K_PID"; ok=$ok2
+took="$(head -n 1 "$TMP/r2k.res")"; out="$(tail -n +2 "$TMP/r2k.res")"
+[[ "$out" == ok=False* && "$out" == *"did not finish"* ]] || { ok=0; echo "      real timeout: $out"; }
+(( took >= 80 && took <= 110 )) || { ok=0; echo "      real timeout: hop_guard gave up after ${took}s, want about 90 s (H=120)"; }
+sleep 2
+! pgrep -f "$TMP/r2k-kid" >/dev/null || { ok=0; echo "      real timeout: the gate's child kept running after hop_guard gave up"; }
+ac AC2 "$ok" "when hop_guard's own wait ends or the gate cannot start, the edge is refused with a reason that names BDD_AUTOPILOT_LOOP_MINUTES, and the gate's process group is killed"
 
 echo
 if [[ "$FAILS" -eq 0 ]]; then echo "T99 AC all PASS"; else echo "T99 AC FAILED ($FAILS)"; fi

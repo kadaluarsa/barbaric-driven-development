@@ -181,3 +181,10 @@ AC1–AC5 pass, t104's frozen oracle passes 7/7 under the new hop rule, and with
 pack AC6 and AC7 pass. Wrong versions each fail the AC aimed at them: next id ignoring malformed lines (AC2, AC4),
 exact match instead of a prefix (AC2–AC4), a wrong `SETTLED` rule (AC3), every `hop-state.md` commit a hop (AC2, AC3),
 scope ignored (AC3), `NONE` not ending a hop (AC3), a verdict with no baseline (AC3).
+
+## Decisions
+
+- **2026-12-15 (05b t121-ci-speed):** The nested run of another slice's test now starts with `bdd_nested_skip <name>`
+  (`tests/lib/nested.sh`). It skips that run only when the regression run executes `bash tests/ac/<name>.sh` as its
+  own line (`BDD_REGRESS_LINES`); then that line proves the same thing in the same run. Outside a regression run, and
+  under `/loop`, nothing changes. No assertion is removed. The `.oracle` manifest is now stale.

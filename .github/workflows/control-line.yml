@@ -15,18 +15,16 @@ jobs:
           fetch-depth: 0
       - name: Shipped files match the manifest (t96)
         run: bash tests/drift.sh
-      - name: Pack eval (I15+I16+I17+I18)
-        run: bash tests/control-line.sh
-      - name: Lint (bash 3.2 syntax, shellcheck, python compile)
-        run: bash tests/lint.sh
       - name: Spec critic (t57; n/a unless a GENERATE 05b hop is open)
         run: bash tests/critique.sh
       - name: Divergence (t58; n/a unless a [diverge] brief is on GENERATE 05b)
         run: bash tests/diverge.sh
       - name: I17 Dune bar T1–T7
         run: bash tests/i17_dune.sh
-      - name: I18 Enforcement T8–T96
-        run: bash tests/enforcement.sh
+      # t121: the farm runs tests/control-line.sh, tests/lint.sh, tests/i17_dune.sh and tests/enforcement.sh
+      # itself (this job never sets fast mode), so each pack check runs once here.
+      - name: The farm's pack checks are present (t121: the farm skips a missing lint.sh or enforcement.sh)
+        run: ls tests/control-line.sh tests/lint.sh tests/i17_dune.sh tests/enforcement.sh
       - name: /barbar farm
         run: bash tests/barbar.sh
   # t78: accepted slices' tests (docs/cascade/regress.md) on every PR, with the merge gate's rules. Lines ending in
@@ -35,6 +33,11 @@ jobs:
   regress:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # t121: four shards, longest-first by docs/cascade/regress-durations.tsv; regress-join checks the receipts.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,5 +51,31 @@ jobs:
           unzip -q "$RUNNER_TEMP/gradle-9.1.0.zip" -d "$RUNNER_TEMP"
           echo "BDD_T101_GRADLE=$RUNNER_TEMP/gradle-9.1.0/bin/gradle" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-      - name: Regression suite (t78)
-        run: bash tests/regress.sh --gate --ci
+      - name: Regression suite (t78), shard ${{ matrix.shard }} of 4 (t121)
+        run: bash tests/regress.sh --gate --ci --shard ${{ matrix.shard }}/4
+      - name: receipt for regress-join
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: regress-shard-${{ matrix.shard }}
+          path: .cascade/regress/shard-*.tsv
+          include-hidden-files: true
+          if-no-files-found: error
+  # t121: every line of the suite ran in exactly one shard, at this commit, and passed.
+  regress-join:
+    name: regress
+    needs: regress
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: regress-shard-*
+          merge-multiple: true
+          path: .cascade/regress-receipts
+      - name: every regression line ran exactly once and passed (t121)
+        run: bash tests/regress.sh --gate --ci --join .cascade/regress-receipts

@@ -46,8 +46,14 @@ merge_gate() {
   # t78: the regression suite — an accepted slice's tests. The committed suite plus every line removed since the base
   # unless the human retired it, so a removal made with --no-verify gains nothing. With no lines the gate's two lines
   # are what they were before t78. A missing runner refuses (fail closed), as for retirements.sh.
+  # t121: without a READY, human-signed stage 11 the gate refuses whatever the suite says, so it does not spend the
+  # suite's 20 minutes on a verdict that cannot change; CI's regress shards run it on every PR, and the gate runs it
+  # once READY is signed.
   local rg_out rg_ok=0 rg_score="REGRESS 0/0"
-  if [[ -f "$ROOT/tests/regress.sh" ]]; then
+  if [[ "$ready" -ne 1 || "$signed" -ne 1 ]]; then
+    echo "  RG SKIPPED  stage 11 is not READY and human-signed — the merge gate runs the regression suite once it is"
+    rg_score="REGRESS skipped"
+  elif [[ -f "$ROOT/tests/regress.sh" ]]; then
     rg_out="$(bash "$ROOT/tests/regress.sh" --root "$GATE_ROOT" --gate 2>&1)" && rg_ok=1
     echo "$rg_out" | grep -E '^FAIL  ' | sed 's/^FAIL  /  RG FAIL /' || true
     echo "$rg_out" | grep -E '^REGRESS REFUSED' | sed 's/^/  RG /' || true

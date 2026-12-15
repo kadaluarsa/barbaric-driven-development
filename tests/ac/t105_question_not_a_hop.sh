@@ -232,7 +232,10 @@ t AC7 "$ok" "the prompt hook records the tree in <git dir>/cascade-tree-<session
 
 # ---------- AC8: earlier slices; docs and release ----------
 ok=1
+# t121: a nested run of a test that this regression run also runs as its own line is skipped
+. "$ROOT/tests/lib/nested.sh"
 for x in t107_lesson_recall t106_lessons t63_quiet_stop_guard; do
+  bdd_nested_skip "$x" && continue
   bash "$ROOT/tests/ac/$x.sh" > "$TMP/$x.out" 2>&1 || { ok=0; echo "      tests/ac/$x.sh fails:"; grep -E '^FAIL' "$TMP/$x.out" | sed 's/^/        /'; }
 done
 if ! grep -q '^### B26\.' "$ROOT/USAGE.md" || ! grep -q 'cascade-tree' "$ROOT/USAGE.md"; then

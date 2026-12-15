@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.5.17 — 2026-12-15
+
+Faster CI with the same checks. (05b t121-ci-speed)
+
+- **`tests/regress.sh --shard I/N`** runs one shard of the regression suite, split longest-first by
+  `docs/cascade/regress-durations.tsv`, and writes the receipt `.cascade/regress/shard-I-of-N.tsv`.
+  **`tests/regress.sh --join DIR`** runs nothing and passes only when the receipts hold every suite line exactly once,
+  from one shard count and the current commit, with no `FAIL`. `control-line.yml` runs the `regress` job as 4 shards
+  and a **`regress-join`** job that reports as `regress` (USAGE.md B31). Each line sees `BDD_REGRESS_LINES`.
+- The merge gate does not run the regression suite while stage 11 is not READY and human-signed: it prints
+  **`RG SKIPPED`** and the refusal ends with `(REGRESS skipped)`. With READY signed it runs the suite as before.
+- `tests/audit.sh` runs each script call of a `test:` value once in an audit run and reuses only its PASS; a value
+  with `cd`, `export` or other shell words runs whole for each row.
+- **`bdd_nested_skip <name>`** (`tests/lib/nested.sh`): a test that reruns another slice's test skips that rerun when
+  the regression run executes it as its own line (t105, t106, t107, t108).
+- The `eval` job no longer runs `control-line.sh`, `lint.sh` and `enforcement.sh` before the farm, which runs them; a
+  step fails when one of the farm's four scripts is missing. T32 runs `tests/audit.sh` on a one-row fixture.
+- Pack CI (not shipped): the `self-check` job fetches the pinned Gradle 9.1.0 for t101 (05b-t97 Decisions);
+  `gradle-runner` is one job for each Gradle script; t111 and t99 wait for their slow probes after the other checks.
+
 ## 3.5.16 — 2026-12-14
 
 The canvas shows the spec diagram during a hop. (05b t120-canvas-spec-publish)

@@ -187,3 +187,10 @@ scaled-down copy of the same rule.
 - The second gate run in `pre-commit` stays. Each EXECUTE→next edge runs the loop two times.
 - The critic reviewed the spec at `1de3d61`. The answers changed the spec and the oracle, and no second critic has
   reviewed the changes.
+
+## Decisions
+
+- **2026-12-15 (05b t121-ci-speed):** AC2's real gate timeout now runs in the background from where it ran before,
+  and the test collects its result after AC6 (`tests/fixtures/t121/t99_launch.txt`, `t99_collect.txt`). The
+  commands, the limits and the asserts are the same text; only their order changed. The test takes less time on CI.
+  The `.oracle` manifest is now stale.

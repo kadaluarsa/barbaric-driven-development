@@ -223,7 +223,9 @@ t AC7 "$ok" "hop_guard asks the human for a Write or Edit that adds or changes a
 
 # ---------- AC8: t104 unchanged; docs and release ----------
 ok=1
-bash "$ROOT/tests/ac/t104_pattern_report.sh" >"$TMP/t104.out" 2>&1 || { ok=0; grep -E '^FAIL' "$TMP/t104.out" | sed 's/^/      /'; }
+# t121: skipped when this regression run also runs t104 as its own line
+. "$ROOT/tests/lib/nested.sh"
+bdd_nested_skip t104_pattern_report || bash "$ROOT/tests/ac/t104_pattern_report.sh" >"$TMP/t104.out" 2>&1 || { ok=0; grep -E '^FAIL' "$TMP/t104.out" | sed 's/^/      /'; }
 if ! grep -q '^### B24\.' "$ROOT/USAGE.md" || ! grep -q 'lessons.md' "$ROOT/USAGE.md" || ! grep -q -- '--propose' "$ROOT/USAGE.md"; then
   ok=0; echo "      USAGE.md has no B24 naming lessons.md and --propose"
 fi

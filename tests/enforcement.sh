@@ -598,12 +598,21 @@ echo "${GIT_DIR-<unset>}" >> "$T32_LOG"
 exec /usr/bin/env -u T32_LOG PATH="$T32_REALPATH" git "$@"
 SHIMEOF
 chmod +x "$SHIM/git"
+# t121: tests/audit.sh runs on a one-row fixture, not on the pack (whose audit runs every product test, about 20
+# min). The row's test runs git, so a correct audit.sh leaves <unset> lines in the log; an empty log proves nothing.
+A32="$TMP/t32audit"; mkdir -p "$A32/docs/cascade"; echo hi > "$A32/README.md"
+printf '| ID | Claim | Evidence | Status |\n|---|---|---|---|\n| FR-1 | git runs | path: README.md test: git --version | IMPLEMENTED |\n' \
+  > "$A32/docs/cascade/10-audit.md"
 for script in barbar.sh loop.sh dsharp_strength.sh audit.sh; do
   [[ -f "$ROOT/tests/$script" ]] || continue
+  root_arg=""; [[ "$script" == audit.sh ]] && root_arg="$A32"
   : > "$TMP/t32.env"
   ( cd "$TMP" && GIT_DIR="$V/.git" GIT_WORK_TREE="$V" CASCADE_FAST=1 CASCADE_ENFORCEMENT_NESTED=1 \
       T32_LOG="$TMP/t32.env" PATH="$SHIM:$T32_REALPATH" \
-      bash "$ROOT/tests/$script" >/dev/null 2>&1 ) || true
+      bash "$ROOT/tests/$script" ${root_arg:+--root "$root_arg"} >/dev/null 2>&1 ) || true
+  if [[ "$script" == audit.sh && ! -s "$TMP/t32.env" ]]; then
+    ok=0; echo "  tests/audit.sh called no git under the shim — the check proves nothing"
+  fi
   if [[ -s "$TMP/t32.env" ]] && grep -qv '^<unset>$' "$TMP/t32.env"; then
     ok=0; echo "  tests/$script passed a hook's GIT_DIR through to git ($(grep -v '^<unset>$' "$TMP/t32.env" | head -1)) — its throwaway repos would target the real one"
   fi

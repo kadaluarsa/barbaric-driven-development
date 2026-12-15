@@ -136,3 +136,10 @@ receipt fingerprint.
 | AC5 | During a live lock: accept with no receipt is `NOEVID`, a halt with no `WHAT TO DO` is `NOHALTBLOCK`, an edge with a red gate is logged `NOSPECGATE` (not `UNFINISHED`) | 3, 8 |
 | AC6 | Red twin: a hook that reads "waiting for the loop" lets an unfinished hop with no lock pass; the real hook does not | 1, 5 |
 | AC7 | A GENERATE 05b and an EXECUTE 05b stop each under 5 s; t105 (widened, pinned) and t63 pass; USAGE.md B27; release 3.5.10 or later | 4, 9–11 |
+
+## Decisions
+
+- **2026-12-15 (05b t121-ci-speed):** The nested run of another slice's test now starts with `bdd_nested_skip <name>`
+  (`tests/lib/nested.sh`). It skips that run only when the regression run executes `bash tests/ac/<name>.sh` as its
+  own line (`BDD_REGRESS_LINES`); then that line proves the same thing in the same run. Outside a regression run, and
+  under `/loop`, nothing changes. No assertion is removed. The `.oracle` manifest is now stale.

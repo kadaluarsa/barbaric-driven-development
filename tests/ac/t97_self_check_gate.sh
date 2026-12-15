@@ -39,7 +39,7 @@ if start is None:
 end = next((i for i in range(start + 1, len(lines)) if re.match(r"  \S", lines[i])), len(lines))
 body = lines[start + 1:end]
 # Split the job's own keys from the text of its run blocks.
-keys, run = [], []
+keys, blocks = [], []
 i = 0
 while i < len(body):
     l = body[i]
@@ -48,21 +48,43 @@ while i < len(body):
         keys.append((len(m.group(1)), "run", m.group(4)))
         if m.group(4).strip() in ("|", "|-", ">"):
             i += 1
-            ind = None
+            ind, block = None, []
             while i < len(body) and (not body[i].strip() or ind is None or body[i].startswith(ind)):
                 if ind is None and body[i].strip():
                     ind = re.match(r"\s*", body[i]).group(0)
-                run.append(body[i][len(ind or ""):])
+                block.append(body[i][len(ind or ""):])
                 i += 1
+            while block and not block[-1].strip():
+                block.pop()
+            blocks.append(block)
             continue
-        run.append(m.group(4))
+        blocks.append([m.group(4)])
     elif m:
         keys.append((len(m.group(1)), m.group(3), m.group(4)))
     elif l.strip() and not l.strip().startswith("#"):
         keys.append((0, "unparsed:" + l.strip(), ""))
     i += 1
+# t121 (human decision 2026-12-15): the stub runs the gate step only. The job's one other run step must be exactly
+# this pinned Gradle 9.1.0 fetch, before the gate: t101's regression line needs it once stage 11 is READY.
+GRADLE = [
+    'set -euo pipefail',
+    'curl -fsSL -o "$RUNNER_TEMP/gradle-9.1.0.zip" "https://services.gradle.org/distributions/gradle-9.1.0-bin.zip"',
+    'echo "a17ddd85a26b6a7f5ddb71ff8b05fc5104c0202c6e64782429790c933686c806  $RUNNER_TEMP/gradle-9.1.0.zip" | sha256sum -c -',
+    'unzip -q "$RUNNER_TEMP/gradle-9.1.0.zip" -d "$RUNNER_TEMP"',
+    'echo "BDD_T101_GRADLE=$RUNNER_TEMP/gradle-9.1.0/bin/gradle" >> "$GITHUB_ENV"',
+    'echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"',
+]
+gates = [n for n, b in enumerate(blocks) if any("tests/barbar.sh gate" in l for l in b)]
 if field == "run":
-    print("\n".join(run))
+    print("\n".join(blocks[gates[0]]) if len(gates) == 1 else "")
+elif field == "steps":
+    others = [n for n in range(len(blocks)) if n not in gates]
+    if len(gates) != 1:
+        print(f"{len(gates)} steps call tests/barbar.sh gate, want 1")
+    elif [blocks[n] for n in others] != [GRADLE]:
+        print("the steps other than the gate are not exactly one pinned Gradle 9.1.0 fetch")
+    elif others[0] > gates[0]:
+        print("the Gradle fetch comes after the gate")
 elif field == "timeout":
     for ind, k, v in keys:
         if k == "timeout-minutes" and ind == 4:
@@ -146,6 +168,8 @@ ac "AC4 the checkout has the full history" "$([[ "$d" == "0" ]] && echo 1 || ech
 # ---- AC5 YAML cannot switch the job off, and the rest of the workflow stays
 bad="$(job bad)"
 ac "AC5 the job holds only the keys it needs" "$([[ -z "$bad" ]] && echo 1 || echo 0)" "$(tr '\n' ' ' <<<"$bad")"
+steps="$(job steps)"
+ac "AC5 the job's only other step fetches the pinned Gradle 9.1.0, before the gate (t121)" "$([[ -z "$steps" ]] && echo 1 || echo 0)" "$steps"
 top="$(job top)"
 ac "AC5 no filter or default above jobs" "$([[ -z "$top" ]] && echo 1 || echo 0)" "$(tr '\n' ' ' <<<"$top")"
 ac "AC5 the workflow still runs on pull_request and on a push to main" \

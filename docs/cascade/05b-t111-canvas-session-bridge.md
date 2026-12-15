@@ -471,3 +471,10 @@ The current `canvas/` (round 2) fails the re-pinned oracle in AC1, AC2 and AC6, 
 - Reads: `envelope.md`, `hop-state.md`, `05b-briefs.md`, `laws/context.md`, `product-e2e-gre-pipeline.md` (hop parts),
   `CONTROL-LINE.md` (hop parts), `canvas-c0-codex-probe.md`, `05b-t111-canvas-session-bridge-critique.md`,
   `05b-t111-canvas-session-bridge-mutants.md`, `docs/cascade/evidence/t111-r4/*`.
+
+## Decisions
+
+- **2026-12-15 (05b t121-ci-speed):** AC1's two 120 s expiry probes still start where they did, but the test now
+  collects them after AC6, so the other checks run while the probes wait. The waits, the asserts and the `t AC1`
+  line are the same text (`tests/fixtures/t121/t111_collect.txt`). The test takes about 120 s less on CI. The
+  `.oracle` manifest is now stale.

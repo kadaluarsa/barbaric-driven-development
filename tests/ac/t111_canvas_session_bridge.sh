@@ -339,24 +339,8 @@ path_out="$(cd "$ROOT" && env -u PYTHONPATH python3 -m canvas start --repo "$R1P
 [[ "$(jget "$path_out" status 2>/dev/null)" == "running" ]] || { ok=0; echo "  start without PYTHONPATH: $path_out"; }
 cv stop --repo "$R1P" >/dev/null 2>&1
 export FAKE_CODEX_STATE="$TMP/state1.json"
+ok1=$ok
 
-# 1n. A turn end that never reaches the owner after the approval answer fails the approval gate
-wait "$LOST_PID"
-python3 - "$(cat "$TMP/lost.out")" <<'PY' || { ok=0; echo "  lost turn end after the approval answer not named: $(cat "$TMP/lost.out")"; }
-import json, sys
-d = json.loads(sys.argv[1]); gates = d["details"]["gates"]
-assert d["error"].startswith("live probe failed: approval"), d["error"]
-assert gates["approval"].startswith("fail") and gates["round_trip"] == "pass", gates
-PY
-wait "$NOAPP_PID"
-python3 - "$(cat "$TMP/noapp.out")" <<'PY' || { ok=0; echo "  approval turn without a request not named: $(cat "$TMP/noapp.out")"; }
-import json, sys
-d = json.loads(sys.argv[1]); gates = d["details"]["gates"]
-assert d["error"].startswith("live probe failed: approval"), d["error"]
-assert gates["approval"].startswith("fail"), gates
-PY
-[[ ! -e "$R1N/.cascade/canvas/probe-codex.json" ]] || { ok=0; echo "  failed probe left live evidence"; }
-t AC1 "$ok" "discovery alone never enables start; live evidence bound to version; one owner outlives the CLI and stops cleanly; native single writer and foreign sessions refused; no bypass flags"
 
 # ---------- AC2: state machine on the owner; approvals kept for a human ----------
 ok=1
@@ -1075,6 +1059,26 @@ for flag, value in (("--permission-prompts", "host"), ("--permission-prompt-tool
 assert "--replay-user-messages" in cmd, cmd
 PY
 t AC6 "$ok" "claude-code: discovery vs live probe with BDD guards; plan mode on GENERATE turns; stale version refused; bridge-minted session round trip; permission kept until approve; self-approval refused; foreign transcript write blocks; transcript recovery; no bypass flags"
+
+# AC1, collected last (t121): its two background probes wait out their 120 s limit while AC2 to AC6 run
+ok=$ok1
+# 1n. A turn end that never reaches the owner after the approval answer fails the approval gate
+wait "$LOST_PID"
+python3 - "$(cat "$TMP/lost.out")" <<'PY' || { ok=0; echo "  lost turn end after the approval answer not named: $(cat "$TMP/lost.out")"; }
+import json, sys
+d = json.loads(sys.argv[1]); gates = d["details"]["gates"]
+assert d["error"].startswith("live probe failed: approval"), d["error"]
+assert gates["approval"].startswith("fail") and gates["round_trip"] == "pass", gates
+PY
+wait "$NOAPP_PID"
+python3 - "$(cat "$TMP/noapp.out")" <<'PY' || { ok=0; echo "  approval turn without a request not named: $(cat "$TMP/noapp.out")"; }
+import json, sys
+d = json.loads(sys.argv[1]); gates = d["details"]["gates"]
+assert d["error"].startswith("live probe failed: approval"), d["error"]
+assert gates["approval"].startswith("fail"), gates
+PY
+[[ ! -e "$R1N/.cascade/canvas/probe-codex.json" ]] || { ok=0; echo "  failed probe left live evidence"; }
+t AC1 "$ok" "discovery alone never enables start; live evidence bound to version; one owner outlives the CLI and stops cleanly; native single writer and foreign sessions refused; no bypass flags"
 
 echo
 [[ "$fail" -eq 0 ]] && echo "T111 AC all PASS" || echo "T111 AC FAILED"

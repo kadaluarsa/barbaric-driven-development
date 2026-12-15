@@ -154,3 +154,9 @@ The oracle never runs the gate on `$ROOT`. The gate runs `tests/regress.sh`, and
   now stale.
 - `timeout-minutes` is 60, the AC4 limit. The gate now runs the pack's audit (34 test runs, about 20 min locally) and
   the regression suite (about 22 min on GitHub). This is an estimate, not a measurement on GitHub.
+- **2026-12-15, human decision (05b t121-ci-speed):** the job gets one more step before the gate:
+  `real Gradle 9.1.0 for t101`, the `regress` job's pinned download (sha256 `a17ddd85…c806`), which sets
+  `BDD_T101_GRADLE` and `JAVA_HOME`. With stage 11 READY and signed the gate runs the regression suite, and t101's
+  line needs real Gradle. The test changed: its stub runs only the gate step, and a new AC5 check allows exactly
+  this one other step, before the gate, with exactly the pinned text. An extra step, another checksum, an extra
+  line, the step after the gate, or a second gate step fails it (t121 AC6 red twins).

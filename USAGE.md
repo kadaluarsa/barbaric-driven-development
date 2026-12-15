@@ -939,3 +939,31 @@ untouched).
 - **Security & governance boundary.** Loopback `127.0.0.1` only; strict `Host`/`Origin` + restrictive CSP + one-time `#launch=` cookie bootstrap; source inspection blocks `.env*`, `.git/`, `.ssh/`, `secrets/`, `credentials/`, keys, symlinks escaping the repo, and binary files; canvas actions never sign hop edges, laws, or approvals — those stay in the existing human-signed BDD flow (`docs/cascade/canvas-spec.md`).
 - **Local state stays out of git (t117).** The canvas writes `.cascade/canvas/.gitignore` (`*`) when it first creates its state directory, so `server.json`, `bridge.db`, logs, probe and evidence records and captures stay out of `git status` and `git add -A` in every repository; canonical graphs and threads under `docs/cascade/canvas/` stay visible for you to commit.
 
+
+### B31. Faster CI: regress shards, one audit run per test, no regress before READY (t121)
+
+- **The `regress` job runs in 4 shards.** Each shard runs `bash tests/regress.sh --gate --ci --shard I/4`. The split
+  is longest-first by `docs/cascade/regress-durations.tsv` (`<seconds><TAB><command>`; a line that it does not list
+  counts as 60 s). A shard writes the receipt `.cascade/regress/shard-I-of-4.tsv`: `HEAD<TAB><commit>`, then
+  `PASS`, `FAIL` or `SKIP`, a tab and the line. Run one shard on your machine with `bash tests/regress.sh --shard 2/4`.
+- **The `regress-join` job checks the receipts.** It runs `bash tests/regress.sh --gate --ci --join DIR` and prints
+  `REGRESS JOIN k/n`. It passes only when every suite line is in exactly one receipt, all receipts have one shard
+  count and the current commit, no line is `FAIL`, and a `SKIP` is only on a `# gate-only` line. A shard that did not
+  run, or a line that no shard ran, fails the join.
+- **Check names.** The shard checks are `regress (1)` to `regress (4)`. The join job reports as `regress`, the check
+  name that the single job had, so branch protection that requires `regress` still works. Require `regress`; the
+  shard checks are optional. On a private repository GitHub bills each shard as its own job (each rounds up to a full
+  minute and repeats the checkout and the Gradle download). To pay less, edit your copy of `control-line.yml`;
+  `bdd check .` then reports the drift, as for any edit.
+- **Nested reruns.** Each line that `regress.sh` runs sees `BDD_REGRESS_LINES`: every line that this run executes, in
+  suite order (under `--ci`, not the `# gate-only` lines). A test that reruns another slice's test calls
+  `bdd_nested_skip <name>` (`tests/lib/nested.sh`) and skips that rerun when `bash tests/ac/<name>.sh` is itself a
+  line of the run.
+- **The merge gate skips the suite before READY.** While stage 11 is not READY and human-signed, `tests/barbar.sh gate`
+  does not run `regress.sh`, prints `RG SKIPPED  stage 11 is not READY and human-signed — the merge gate runs the
+  regression suite once it is`, and the refusal ends with `(REGRESS skipped)`. With READY signed it runs the suite as
+  before. The shards run it on every pull request.
+- **`tests/audit.sh` runs each test once in a run.** A `test:` value made only of ` && `-joined script calls
+  (`[NAME=value …] bash|sh|python3 <script> [args]`) runs each call once in an audit run and reuses only its PASS; a
+  failed call runs again in the next row that names it. A value with `cd`, `export`, `.` or other shell words runs
+  whole for each row, as before.

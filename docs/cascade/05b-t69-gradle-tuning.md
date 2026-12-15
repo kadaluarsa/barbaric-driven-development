@@ -416,3 +416,7 @@ numbers.
   (`bdd_nested_skip`, t121 R8). `install.sh` ships `tests/lib` as one directory, so the new file is a shipped path
   that `8d5b269` did not have. This is the same kind of change as t109 (`mutants`) and t110 (`escalate`). The AC9
   parity checks do not change. The `.oracle` manifest is now stale.
+- **2026-12-15 (05b t125-workflow-yaml, human decision at the GENERATE edge, critique C6):** AC9's list of shipped
+  paths accepted after t69 adds `tests/lib/workflow_yaml.sh` (the YAML parse that `tests/lint.sh` calls, t125 R2).
+  `install.sh` ships `tests/lib` as one directory, so the new file is a shipped path that `8d5b269` did not have.
+  The AC9 parity checks do not change.

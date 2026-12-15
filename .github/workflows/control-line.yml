@@ -23,7 +23,7 @@ jobs:
         run: bash tests/i17_dune.sh
       # t121: the farm runs tests/control-line.sh, tests/lint.sh, tests/i17_dune.sh and tests/enforcement.sh
       # itself (this job never sets fast mode), so each pack check runs once here.
-      - name: The farm's pack checks are present (t121: the farm skips a missing lint.sh or enforcement.sh)
+      - name: The farm's pack checks are present (t121, the farm skips a missing lint.sh or enforcement.sh)
         run: ls tests/control-line.sh tests/lint.sh tests/i17_dune.sh tests/enforcement.sh
       - name: /barbar farm
         run: bash tests/barbar.sh

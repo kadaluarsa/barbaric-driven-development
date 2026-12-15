@@ -14,7 +14,7 @@ a cap (10, or a `GOAL_CARRY_MAX` the human signs in the envelope) — see USAGE.
 
 ```
 GOAL_STAGE: 05b
-GOAL_SLICE: t121-ci-speed
+GOAL_SLICE: t125-workflow-yaml
 ```
 
 ## Format
@@ -29,7 +29,7 @@ Only lines starting at column 0 are read. The examples below are indented, so no
 - Every in-force D# from `envelope.md` must appear as a validator (its `check:` command, verbatim) or be waived (I13).
 - Clear this file on send-back (I9): `bash tests/goal.sh reset`.
 
-VALIDATOR: bash tests/ac/t121_ci_speed.sh
+VALIDATOR: bash tests/ac/t125_workflow_yaml.sh
 VALIDATOR: bash tests/mutants.sh
 VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400
 VALIDATOR: bash tests/lint.sh # standing

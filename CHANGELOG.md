@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.5.18 — 2026-12-15
+
+Every shipped workflow parses, and lint proves it. (05b t125-workflow-yaml)
+
+- **Fix:** the `control-line.yml` of 3.5.17 is not valid YAML: one step name has `: ` in a plain scalar (line 26). GitHub
+  refuses the file and runs none of its jobs (`eval`, the `regress` shards and `regress-join`). The step name now has
+  no `: `, and its `run:` line does not change. A product on 3.5.17 must upgrade.
+- **`tests/lint.sh`** parses each `.github/workflows/*.yml` and `*.yaml` through the new
+  **`tests/lib/workflow_yaml.sh ROOT`**, with Ruby (`Psych.parse_stream`) when `ruby -ryaml` works, else python3's
+  `yaml` (`compose_all`). It prints `YAML    <file>:<line>: <message>` for each file that does not parse, and lint is
+  red. It parses and does not load, so anchors and aliases are accepted. With no parser it prints one notice line and
+  lint stays clean.
+- Lint now parses a product's own workflows too: a product workflow that does not parse makes lint, the farm and
+  pre-push red. Duplicate keys and the workflow schema are not checked.
+
 ## 3.5.17 — 2026-12-15
 
 Faster CI with the same checks. (05b t121-ci-speed)

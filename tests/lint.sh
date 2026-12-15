@@ -113,4 +113,7 @@ for f in shards:
 sys.exit(bad)
 PY
 
+# t125: every GitHub workflow parses as YAML. GitHub runs none of the jobs of a workflow it cannot parse.
+bash "$ROOT/tests/lib/workflow_yaml.sh" "$ROOT" || fail=1
+
 [[ "$fail" -eq 0 ]] && echo "LINT clean" || { echo "LINT red"; exit 1; }

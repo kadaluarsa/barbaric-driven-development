@@ -230,6 +230,12 @@ Goal `run:` lines: `bash tests/ac/t128_gradle_runner_cold.sh` and `bash tests/mu
 On the tree before the fix, every AC fails (`T128 AC FAILED (5)`). On a scratch copy with R1–R4 applied, every AC
 passes.
 
+GENERATE also ran the 5 scripts of that scratch copy on real Gradle 8.5 and 9.1.0 on this machine, each with its own
+empty `GRADLE_USER_HOME` (the Definition of done's local cold run). Each one passed, with no `WARM` line and no
+`GRADLE LOG`: `affected.sh` 35 s (1 PASS), `verdict_cache.sh` 102 s (4 PASS), `law_harness.sh` 301 s (8 PASS),
+`gradle_runner.sh` 423 s (10 PASS), `gradle_tuning.sh` 484 s (6 PASS). So the init script resolves the fixtures'
+dependencies on both versions, and the log wrapper changes no verdict and no timing check.
+
 ## Out of Scope
 
 A change to what a stress script asserts; `tests/stress/ten_year.sh`; `tests/dsharp_strength.sh`, `tests/loop.sh`

@@ -115,6 +115,42 @@
 
 - t125-workflow-yaml: [bug-fix] requested 2026-12-15. The `control-line` workflow that 3.5.17 ships is not valid YAML, so GitHub runs none of its jobs. Evidence: PR #46, push of `0b25d5b`: run 49553025044 failed at once with "This run likely failed because of a workflow file issue"; `ruby -ryaml -e 'YAML.load_file(ARGV[0])' .github/workflows/control-line.yml` gives `mapping values are not allowed in this context at line 26 column 55`. Line 26 is the `eval` step that t121 added: `- name: The farm's pack checks are present (t121: the farm skips a missing lint.sh or enforcement.sh)`. In a YAML plain scalar, `: ` starts a mapping value. The same file at `f571a09` parses, and `.github/workflows/pack-self-check.yml` parses. `install.sh` ships `control-line.yml` to products (`install.sh:81`), so each product that installs 3.5.17 gets a workflow that GitHub refuses. No check found it: the t121 oracle reads the workflows as text, `tests/lint.sh` does not parse YAML, and the farm reads no workflow. Fix: (a) change that step name so that it has no `: ` (for example `(t121, the farm skips …)`); the `run:` line does not change. (b) `tests/lint.sh` parses each `.github/workflows/*.yml` and `*.yaml` under its root with a YAML parser and fails with the file, the line and the parser's message on an error. Parser: `ruby -ryaml` or Python `yaml`, the first that is present (this machine has Ruby and no PyYAML; check `ubuntu-latest` at GENERATE). When neither is present, lint prints one notice line and does not fail. Release 3.5.18. Done when: both workflows parse; lint fails on a workflow that has a plain scalar with `: ` and names the file and line (red twin); lint still passes with no parser and says so; the `control-line` run on PR #46 starts its jobs; `bash tests/enforcement.sh` and `bash tests/inv/D1_context_budget.sh --grow 400` stay green. The frozen oracle fails on the tree before the fix. Out of scope: actionlint or other workflow schema checks; a change to t121's oracle; prompt-hook changes (D1).
 
+- t126-brief-line-wrap: [feature] requested 2026-12-15. Some briefs are one line of more than 2000 characters, and an
+  agent that reads a brief with a file-read tool that cuts long lines does not see the end of the brief: `Done when`,
+  `Out of scope` and the send-back notes. Evidence (`awk 'length($0)>2000'`): `05b-briefs.md:108` t121-ci-speed is
+  6106 characters, `:112` t123 is 2032, `:116` t125 is 2023, and `05b-briefs-archive.md:765,769-772` (t113, t117-t120)
+  are 2095 to 3652. Each send-back adds its note to the same line, so the line grows each round (t121 tripled). The
+  format already has indented continuation lines (t70-t72 use them), and `tests/lib/briefs.py:38` and
+  `tests/lib/recall.py:56` read them. Fix: (a) `tests/lint.sh` fails on a line longer than 1800 characters in
+  `docs/cascade/05b-briefs.md`, and names the slug and the length. (b) Wrap the live long briefs into indented
+  continuation lines, with no change to their text; the archive stays as it is (I18). (c) The GENERATE output shape
+  and the send-back step in `docs/cascade/product-e2e-gre-pipeline.md` say that a send-back note goes on its own
+  continuation line. (d) Every reader that takes a brief body reads its continuation lines: check
+  `tests/lib/oracle.py:168`, `tests/lib/diverge.py:36` and `tests/lib/escalate.py`, and fix any that reads only the
+  first line. Done when: a fixture brief of 1801 characters on one line makes `lint.sh` fail with its slug; the same
+  text wrapped passes; `bash tests/briefs.sh find`, `archive` and lesson recall give the same result for a wrapped
+  brief and for the same brief on one line; a `[diverge 4]` tag and a `[bug-fix]` tag on a wrapped brief still work;
+  the t102 and t107 acceptance suites stay green. The frozen oracle fails on the tree before the slice. Out of scope:
+  wrapping the archive, other docs, prompt-hook changes (D1).
+
+- t127-suite-cost-line: [feature] requested 2026-12-15. Two lists grow with each accepted slice and set the CI time,
+  and no command shows their cost before CI reaches its limit. Evidence: `docs/cascade/regress.md` has 43 `REGRESS:`
+  lines and the `regress` job took 21.5 min in series before t121 split it into shards; `docs/cascade/10-audit.md` has
+  18 rows, and at 16 rows one audit run took about 1151 s (t121 brief). Only the human can remove a `REGRESS:` line
+  (AGENTS.md), so the list never gets shorter by itself. `docs/cascade/regress-durations.tsv` (t121) already records
+  seconds per line. Fix: (a) `tests/doctor.sh` prints one advisory line `SUITE COST  REGRESS <n> lines, ~<m> min
+  serial, ~<s> min per shard; AUDIT <r> rows, <d> distinct test commands`. The minutes come from
+  `regress-durations.tsv`, with 60 s for a line that it does not list, as `tests/regress.sh --shard` counts. The line
+  does not change the `DOCTOR k/n` total. (b) `tests/barbar.sh merge` prints the same line before its verdict, and the
+  verdict does not change. (c) When the serial estimate is more than the slowest CI job limit (`timeout-minutes` in
+  `.github/workflows/`), the line adds `over <job> limit: retire or merge lines (human)`. Nothing removes, merges or
+  retires a line, and no gate reads this line. Done when: a fixture with 3 `REGRESS:` lines, 2 of them in the
+  durations file, prints the expected counts and minutes; a line missing from the file counts as 60 s; the `DOCTOR
+  k/n` total and the merge verdict are the same with and without the line; the `over … limit` text shows only when the
+  estimate is over the limit; `bash tests/inv/D1_context_budget.sh --grow 400` stays green. The frozen oracle fails on
+  the tree before the slice. Out of scope: removing or merging tests, a gate on cost, refreshing the durations file,
+  prompt-hook changes (D1).
+
 - t128-gradle-runner-cold: [bug-fix] requested 2026-12-15. Since t121 split the `gradle-runner` job of
   `pack-self-check` into 5 matrix jobs, one of them fails on each push, and a different one each time. So
   `pack-self-check` on PR #46 stays red. Evidence: at `f571a09` (one serial job, 23.8 min) run 49489529134 passed. At

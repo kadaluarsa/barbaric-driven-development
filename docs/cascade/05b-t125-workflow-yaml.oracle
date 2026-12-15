@@ -1,5 +1,5 @@
 # t125-workflow-yaml frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
 # fails-before-fix: yes
-71319233c819fefa317c2528430f579c19ff23484dec1007819528f562757e4f  tests/ac/t125_workflow_yaml.sh
+74b6a71c639551e3e9855204275fd575704803aef11a9ee833721cca8a46e4e6  tests/ac/t125_workflow_yaml.sh
 run: bash tests/ac/t125_workflow_yaml.sh
 run: bash tests/mutants.sh

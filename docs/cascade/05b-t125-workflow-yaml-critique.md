@@ -21,3 +21,18 @@ Independent spec critic (fresh read-only subagent, 2026-12-15). Rows below are t
 | C8 | low | The Evidence limits overclaim. "A parse proves that GitHub can read the file as YAML" is not true: duplicate mapping keys pass `parse_stream` and `compose_all`, and GitHub refuses a workflow with a duplicate key. | `ruby -ryaml -e 'Psych.parse_stream("s:\n  name: one\n  name: two\n"); puts :ok'` prints ok; `docs/cascade/05b-t125-workflow-yaml.md:169` |
 | C9 | low | Products get `lint.sh` and `tests/lib`, so lint will now parse workflows that the product owns. A product that upgrades with a workflow that libyaml rejects gets a red farm and a blocked pre-push. R5.2 does not ask the CHANGELOG to say this. | `install.sh:97-98`; `docs/cascade/05b-t125-workflow-yaml.md:50-51`, `:120-121` |
 | C10 | low | The "after" diagram does not fully match the plan. It has no branch for the no-parser notice (R2.6, which passes lint). It also has no farm, CI or `install.sh` path, but the Summary and Benefits depend on those paths. R4 and R5 are not shown, which is acceptable. | `docs/cascade/05b-t125-workflow-yaml.md:64-71` vs `:19-20`, `:47-49`, `:78` |
+
+## Dispositions
+
+| C# | DISPOSITION |
+|---|---|
+| C1 | human The red `pack-self-check` job (`verdict_cache.sh`, green at `f571a09` in run 49489529134, red at `0b25d5b` since t121 gave it its own matrix job) is a different defect from this slice, with a cause still to find. Recommended: a new bug-fix brief after t125, so that PR #46 goes green; or widen t125? Spec `## Out of Scope` names it. |
+| C2 | fixed spec `## Definition of done`: after `LOOP n/n` EXECUTE pushes `feature/canvas`, waits for the `control-line` run, and the hop report names each job with its result; a red job whose cause is not in R1–R3 gets its own brief. |
+| C3 | fixed oracle AC2: a valid workflow with an anchor and an alias must give no output and exit 0 (a `YAML.load_file` helper now fails AC2, checked on a scratch copy). |
+| C4 | fixed spec R2.3 (Ruby only when `ruby -ryaml -e 'exit 0'` exits 0) and R2.4 (any other error: line `?`, the error's message); oracle AC3 runs each case again with a `ruby` on PATH that exits 1, and AC2 names an unreadable file with `?` (a helper with no probe now fails AC3). |
+| C5 | fixed oracle AC4: lint on a copy of the pack with no parser on PATH must be `LINT clean` and print the exact notice line (a lint that drops the helper's output now fails AC4). |
+| C6 | human Sign the T69 AC9 list change (`tests/lib/workflow_yaml.sh` as a shipped path accepted after t69), as for t102, t104, t110 and t118? Recommended: yes. Spec R4 and `## Decisions` name it. |
+| C7 | fixed spec R2.3 (python3 runs with no `-I`, `-E` or `-S`) and R2.4 (no `problem_mark`: line `?`; no `problem`: `str(e)`; any exception counts); oracle AC3 stub raises an error with no mark (a helper that reads `problem_mark` alone now fails AC3). |
+| C8 | fixed spec `## Evidence limits` (a parse proves YAML syntax only; duplicate keys and the workflow schema are not checked) and `## Out of Scope`. |
+| C9 | fixed spec R5.2 (the CHANGELOG says that lint now parses a product's own workflows); oracle AC5 needs that phrase. |
+| C10 | fixed spec `## Before vs after`: the after diagram has the no-parser notice, the farm, CI and pre-push, and `install.sh` shipping the helper. |

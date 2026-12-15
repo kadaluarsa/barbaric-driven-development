@@ -34,9 +34,11 @@ run lint, so a workflow that does not parse makes them red.
 
 ## Changes from the brief
 
-- The brief says "the first parser that is present". This spec makes the order exact: Ruby (`command -v ruby`), then
-  python3 when `import yaml` works. Both parse without building objects (Psych `parse_stream`, PyYAML
-  `compose_all`), so YAML anchors, aliases and `on:` read as a key do not cause a false error.
+- The brief says "the first parser that is present". This spec makes the order exact: Ruby when
+  `ruby -ryaml -e 'exit 0'` exits 0, then python3 when `import yaml` works. A Ruby that cannot load yaml (an rbenv
+  shim with no installed version, a build with no libyaml) counts as no Ruby. Both parse without building objects
+  (Psych `parse_stream`, PyYAML `compose_all`), so YAML anchors, aliases and `on:` read as a key do not cause a false
+  error (critique C3, C4).
 - The parse is in a new helper, `tests/lib/workflow_yaml.sh`, and `tests/lint.sh` calls it. The helper can be tested
   alone in about 1 s; a full lint takes about 20 s.
 - The helper ships with `tests/lib`. T69 AC9 compares shipped paths with `8d5b269`, so its list of paths accepted
@@ -49,6 +51,12 @@ run lint, so a workflow that does not parse makes them red.
   and most products get the check.
 - **Default taken:** the helper checks only `.github/workflows/*.yml` and `*.yaml` under the root. Other YAML files are
   not in scope.
+- **Human (critique C6):** R4 changes another slice's acceptance test (the T69 AC9 list of shipped paths). Each earlier
+  change to that list was a human decision (t102, t104, t110, t118). This spec asks for that signature at the GENERATE
+  edge; EXECUTE does not do R4 without it.
+- **Human (critique C1):** the `pack-self-check` job for `verdict_cache.sh` on PR #46 is red too (green at `f571a09`,
+  run 49489529134; red at `0b25d5b`, run 49553035537, since t121 gave it its own matrix job). It is a different
+  defect, so this slice does not fix it. The edge asks whether it gets its own brief.
 
 ## Before vs after
 
@@ -65,9 +73,12 @@ flowchart LR
 flowchart LR
   A[step name without a colon] --> B[control-line.yml]
   B --> C[GitHub runs every job]
-  B --> E[tests/lint.sh]
+  P[farm, CI eval job, pre-push] --> E[tests/lint.sh]
+  I[install.sh] --> |ships| G
+  B --> E
   E --> G[tests/lib/workflow_yaml.sh]
-  G --> H[LINT red on a workflow that does not parse]
+  G --> |Ruby or PyYAML| H[LINT red on a workflow that does not parse, with file and line]
+  G --> |no parser| N[one notice line, LINT stays clean]
 ```
 
 ## Benefits and trade-offs
@@ -92,13 +103,16 @@ flowchart LR
 
 1. Usage: `bash tests/lib/workflow_yaml.sh ROOT`. ROOT can be absolute or relative to the current directory.
 2. Files: each `ROOT/.github/workflows/*.yml` and `*.yaml` that is a file. With no such file, print nothing and exit 0.
-3. Parser: Ruby when `command -v ruby` finds it. Else python3 when `python3 -c 'import yaml'` exits 0. Use only bash
-   builtins and the parser, so that the helper works with a PATH that has only the parser.
+3. Parser: Ruby when `ruby -ryaml -e 'exit 0'` exits 0. Else python3 when `python3 -c 'import yaml'` exits 0. Run
+   python3 with no `-I`, `-E` or `-S`, so that `PYTHONPATH` reaches it. Use only bash builtins and the parser, so that
+   the helper works with a PATH that has only the parser. The helper runs with `/bin/bash` (3.2 on macOS).
 4. For each file that does not parse, print one line: `YAML    <path relative to ROOT>:<line>: <message>`.
    - Ruby: parse with `Psych.parse_stream`; on `Psych::SyntaxError` the line is `e.line` and the message starts with
-     `e.problem`.
-   - Python: parse with `list(yaml.compose_all(<open file>))`; on `yaml.YAMLError` the line is
-     `e.problem_mark.line + 1` and the message is `e.problem`.
+     `e.problem`. On any other `StandardError` (for example a file that cannot be read) the line is `?` and the
+     message is `e.message`.
+   - Python: parse with `list(yaml.compose_all(<open file>))`; on any exception the line is
+     `e.problem_mark.line + 1` when the error has a `problem_mark`, else `?`; the message is `e.problem` when the
+     error has one, else `str(e)`. PyYAML's `ReaderError` has no `problem_mark`.
 5. Exit 1 when one or more files do not parse. Else print nothing and exit 0.
 6. With no parser, print exactly
    `YAML    no parser (ruby, or python3 with yaml) — .github/workflows/*.yml not parsed` and exit 0.
@@ -110,15 +124,18 @@ flowchart LR
 
 ### R4. T69's shipped paths (`tests/ac/t69_gradle_tuning.sh`)
 
-1. Add `\./tests/lib/workflow_yaml\.sh` to AC9's list of paths accepted after t69. Record it in the `## Decisions`
-   section of `docs/cascade/05b-t69-gradle-tuning.md`.
+1. Only after the human signs it at the GENERATE edge (critique C6): add `\./tests/lib/workflow_yaml\.sh` to AC9's
+   list of paths accepted after t69, and record it as a human decision in the `## Decisions` section of
+   `docs/cascade/05b-t69-gradle-tuning.md`. Without that signature, EXECUTE stops and asks; it does not change T69.
 
 ### R5. Release 3.5.18
 
 1. Set `VERSION`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `.codex-plugin/plugin.json` to
    3.5.18.
 2. Add a `## 3.5.18` CHANGELOG entry that names `control-line.yml`, `tests/lib/workflow_yaml.sh` and `tests/lint.sh`.
-   It says that the `control-line.yml` of 3.5.17 is not valid YAML, and that a product on 3.5.17 must upgrade.
+   It says that the `control-line.yml` of 3.5.17 is not valid YAML, and that a product on 3.5.17 must upgrade. It
+   also says that lint now parses a product's own workflows, so a product workflow that does not parse makes lint,
+   the farm and pre-push red (critique C9).
 3. `README.md` names the current release and `t125 in 3.5.18`.
 
 ## In scope this execute
@@ -130,7 +147,9 @@ R1 to R5.
 - `bash tests/ac/t125_workflow_yaml.sh` passes; `bash tests/mutants.sh` kills every mutant it selects.
 - `bash tests/lint.sh`, `bash tests/enforcement.sh`, `bash tests/regress.sh` and
   `bash tests/inv/D1_context_budget.sh --grow 400` pass.
-- After the push, the `control-line` run on PR #46 starts its jobs.
+- After `LOOP n/n`, EXECUTE commits, pushes `feature/canvas` and waits for the `control-line` run on PR #46. That run
+  must start its jobs. The hop report names each job of the run with its result and time. A red job is named with its
+  first failing line. When its cause is not in R1–R3, it gets its own brief (critique C2).
 
 ## What the user can do when this slice is done
 
@@ -144,27 +163,36 @@ R1 to R5.
 - **AC2** the helper with Ruby: two good files give no output and exit 0; a bad `.yml` gives
   `YAML    .github/workflows/bad.yml:7: mapping values are not allowed…` and exit 1, and a good file next to it is not
   named; a bad `.yaml` is found; two bad files give two lines; no workflow directory gives nothing; the pack's own
-  workflows give nothing; a relative ROOT works.
-- **AC3** with PATH holding only a python3 that has no site-packages: a stub `yaml` module gives
-  `YAML    .github/workflows/bad.yml:5: stub parse error` and exit 1, and good files give nothing; with no `yaml`
-  module, the exact notice line and exit 0; with no workflows, nothing.
+  workflows give nothing; a relative ROOT works; a valid workflow with an anchor and an alias gives nothing; an
+  unreadable file gives `YAML    .github/workflows/u.yml:?: <message>` and exit 1 (not run as root).
+- **AC3** with PATH holding only a python3 that has no site-packages, once with no `ruby` and once with a `ruby` that
+  exits 1: a stub `yaml` module gives `YAML    .github/workflows/bad.yml:5: stub parse error` and exit 1; good files
+  give nothing; an error with no mark gives `YAML    .github/workflows/r.yml:?: stub reader error` and exit 1; an
+  unreadable file gives line `?` and exit 1 (not run as root); with no `yaml` module, the exact notice line and exit
+  0; with no workflows, nothing.
 - **AC4** `tests/lint.sh` on a copy of the pack with a bad workflow is `LINT red` and names
-  `.github/workflows/bad.yml:7`; it names neither pack workflow; `tests/lint.sh` calls `lib/workflow_yaml.sh`.
-- **AC5** release 3.5.18: VERSION, the three manifests, CHANGELOG and README.
+  `.github/workflows/bad.yml:7`; it names neither pack workflow; `tests/lint.sh` calls `lib/workflow_yaml.sh`. On a
+  copy with only the pack's workflows and a PATH with no `ruby` and a python3 with no site-packages, lint is
+  `LINT clean` and prints the exact notice line.
+- **AC5** release 3.5.18: VERSION, the three manifests, and README; the CHANGELOG entry names `control-line.yml`,
+  `workflow_yaml.sh`, `tests/lint.sh` and "a product's own workflows".
 
 Goal `run:` lines: `bash tests/ac/t125_workflow_yaml.sh` and `bash tests/mutants.sh`.
 
 On the tree before the fix, every AC fails (`T125 AC FAILED (5)`). On a scratch copy with R1–R3 and R5 applied, every
-AC passes in about 15 s.
+AC passes in about 30 s. On that copy, each weak build the critic named fails its AC: `YAML.load_file` (AC2), no Ruby
+probe (AC3), `problem_mark` read with no check (AC3), and a lint that hides the helper's output (AC4).
 
 ## Out of Scope
 
-actionlint or other workflow schema checks; YAML files outside `.github/workflows/`; a change to the t121 oracle;
-prompt-hook changes (D1).
+actionlint or other workflow schema checks; duplicate mapping keys; YAML files outside `.github/workflows/`; a change
+to the t121 oracle; the red `verdict_cache.sh` job of `pack-self-check` (critique C1); prompt-hook changes (D1).
 
 ## Evidence limits
 
 - AC3 uses a stub `yaml` module, not PyYAML: neither this machine nor `ubuntu-latest` has PyYAML. The stub has the
   PyYAML names that R2.4 uses (`compose_all`, `YAMLError`, `problem_mark.line`, `problem`).
-- A parse proves that GitHub can read the file as YAML. It does not prove that GitHub accepts the workflow schema
-  (keys, expressions). The first GitHub run after the push proves that.
+- A parse proves YAML syntax only. It does not find a duplicate mapping key (`parse_stream` and `compose_all` accept
+  one, and GitHub refuses it), and it does not check the workflow schema (keys, expressions). The first GitHub run
+  after the push is the evidence for those (critique C8).
+- The unreadable-file cases do not run as root, because root can read a mode-000 file.

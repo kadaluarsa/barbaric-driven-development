@@ -109,7 +109,10 @@ flowchart LR
 
 ### R2. `tests/lint.sh`
 
-1. Before the last line, add `bash "$ROOT/tests/briefs.sh" lines || fail=1`, with a comment that says why.
+1. Before the last line, add `python3 -B "$ROOT/tests/lib/briefs.py" "$ROOT" lines || fail=1`, with a comment that
+   says why. Lint calls the helper in `tests/lib/`, as it calls `tests/lib/workflow_yaml.sh`: a repo with `tests/lib/`
+   and no `tests/briefs.sh` (the fixture of `tests/enforcement.sh` T48) must still lint clean. On a scratch clone, a
+   call through `tests/briefs.sh` made T48 fail with `tests/briefs.sh: No such file or directory`.
 2. It runs in fast mode too: `CASCADE_FAST=1` (pre-push) only makes the shell-dialect file set smaller.
 
 ### R3. The live long briefs (`docs/cascade/05b-briefs.md`)

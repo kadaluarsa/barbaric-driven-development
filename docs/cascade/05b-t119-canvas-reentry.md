@@ -49,6 +49,11 @@ Design: `docs/cascade/canvas-spec.md`, `## Security and privacy` and `### Browse
   --print` prints JSON `{"url": …, "expires_in": …}`, as every other subcommand prints one JSON object
   (`canvas/cli.py:42`). `bdd canvas open` without `--print` prints `{"opened": true, "expires_in": …}` and no URL.
   The human can reject this at the GENERATE edge; the alternative is a plain URL line for `--print`.
+- **2026-12-15, human decision (Stage 10 punch round 3):** the frozen oracle `tests/ac/t119_canvas_reentry.sh` gets one
+  line, `export FAKE_CODEX_STATE="$TMP/codex.json"`. Before it, AC7's fake Codex host used the shared default
+  `/tmp/fake_codex_c1_state.json`, so two overlapping runs overwrote each other's turns and AC7 failed with
+  `live probe failed: no active turn` (2 of 6 concurrent runs; 0 of 11 sequential runs). No check changes. The
+  `.oracle` manifest no longer matches the test, as with t117 (05b-t118 C7).
 
 ## Before vs after
 

@@ -33,6 +33,7 @@ done
 chmod +x "$BIN/codex" "$BIN/fake-open" "$BIN/slow-open" "$BIN/open" "$BIN/xdg-open"
 export PATH="$BIN:$PATH" CANVAS_OPEN_CMD="$BIN/fake-open" T119_OPEN_LOG="$TMP/open.log" T119_FALLBACK_LOG="$TMP/fallback.log"
 export T119_SID_FILE="$TMP/launcher.sid"
+export FAKE_CODEX_STATE="$TMP/codex.json"   # Stage 10 punch 3 (human decision): AC7's fake host state is per run, not /tmp
 : > "$T119_OPEN_LOG"
 : > "$T119_FALLBACK_LOG"
 

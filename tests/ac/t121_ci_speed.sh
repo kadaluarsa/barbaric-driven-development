@@ -261,25 +261,32 @@ for v in 0/3 4/3 1/0 x/3 3 2/x; do
 done
 jn() { OUT="$(bash "$ROOT/tests/regress.sh" --root "$P4" --join "$1" 2>&1)"; RC=$?; }
 jcase() { rm -rf "$A4/$1"; cp -R "$J" "$A4/$1"; }
+jwhy() {  # jwhy <what> <reason>: the join failed and printed `JOIN  <reason>` (round 2: each check names itself)
+  [[ "$RC" -ne 0 ]] || { ok=0; echo "      --join passed $1"; return; }
+  grep -qF -- "JOIN  $2" <<<"$OUT" || { ok=0; echo "      --join with $1 did not print 'JOIN  $2': $(echo "$OUT" | head -3 | tr '\n' '|')"; }
+}
 jn "$J"
 [[ "$RC" -eq 0 && "$OUT" == *"REGRESS JOIN 6/6"* ]] || { ok=0; echo "      --join of the three receipts: rc $RC, want 0 and REGRESS JOIN 6/6: $(echo "$OUT" | tail -1)"; }
-jcase jm; rm -f "$A4/jm/shard-2-of-3.tsv"; jn "$A4/jm"
-[[ "$RC" -ne 0 ]] || { ok=0; echo "      --join passed with a receipt missing"; }
+jcase jm; rm -f "$A4/jm/shard-2-of-3.tsv"; jn "$A4/jm"; jwhy "a receipt missing" "no receipt for shard 2 of 3"
 jcase jl; subst "$A4/jl/shard-2-of-3.tsv" "PASS	bash t.sh c
-" "" || ok=0; jn "$A4/jl"
-[[ "$RC" -ne 0 ]] || { ok=0; echo "      --join passed a full set of receipts with one suite line in none of them"; }
-jcase jd; printf 'PASS\tbash t.sh a\n' >> "$A4/jd/shard-3-of-3.tsv"; jn "$A4/jd"
-[[ "$RC" -ne 0 ]] || { ok=0; echo "      --join passed with a line in two receipts"; }
+" "" || ok=0; jn "$A4/jl"; jwhy "one suite line in no receipt" "in no receipt: bash t.sh c"
+jcase jd; printf 'PASS\tbash t.sh a\n' >> "$A4/jd/shard-3-of-3.tsv"; jn "$A4/jd"; jwhy "a line in two receipts" "in more than one receipt: bash t.sh a"
 jcase jf; subst "$A4/jf/shard-1-of-3.tsv" "PASS	bash t.sh a" "FAIL	bash t.sh a" || ok=0; jn "$A4/jf"
 [[ "$RC" -ne 0 && "$OUT" == *"REGRESS JOIN 5/6"* ]] || { ok=0; echo "      --join with a FAIL line: rc $RC, want non-zero and REGRESS JOIN 5/6"; }
-jcase js; printf 'PASS\tbash t.sh zz\n' >> "$A4/js/shard-1-of-3.tsv"; jn "$A4/js"
-[[ "$RC" -ne 0 ]] || { ok=0; echo "      --join passed with a line that is not in the suite"; }
+jwhy "a FAIL line" "FAIL  bash t.sh a"
+jcase js; printf 'PASS\tbash t.sh zz\n' >> "$A4/js/shard-1-of-3.tsv"; jn "$A4/js"; jwhy "a line that is not in the suite" "not a suite line: bash t.sh zz"
+jcase jg; printf 'garbage\n' >> "$A4/jg/shard-1-of-3.tsv"; jn "$A4/jg"; jwhy "a line that is not PASS|FAIL|SKIP<TAB>command" "shard-1-of-3.tsv: not a receipt line"
 jcase jk; subst "$A4/jk/shard-1-of-3.tsv" "PASS	bash t.sh a" "SKIP	bash t.sh a" || ok=0; jn "$A4/jk"
-[[ "$RC" -ne 0 ]] || { ok=0; echo "      --join passed a SKIP for a line that is not '# gate-only'"; }
-jcase jx; cp "$J/shard-1-of-3.tsv" "$A4/jx/shard-1-of-2.tsv" 2>/dev/null; jn "$A4/jx"
-[[ "$RC" -ne 0 ]] || { ok=0; echo "      --join passed with receipts of two shard counts"; }
-mkdir -p "$A4/je"; jn "$A4/je"
-[[ "$RC" -ne 0 ]] || { ok=0; echo "      --join passed with no receipt"; }
+jwhy "a SKIP for a line that is not '# gate-only'" "shard-1-of-3.tsv: SKIP for a line that is not '# gate-only'"
+jcase jx; cp "$J/shard-1-of-3.tsv" "$A4/jx/shard-1-of-2.tsv" 2>/dev/null; jn "$A4/jx"; jwhy "receipts of two shard counts" "receipts of more than one shard count"
+# two complete sets of receipts, of 1 and of 2 shards, that hold every suite line exactly once between them
+mkdir -p "$A4/jy"; printf 'HEAD\t%s\nPASS\tbash t.sh a\nPASS\tbash t.sh b\nPASS\tbash t.sh c\n' "$SHA" > "$A4/jy/shard-1-of-1.tsv"
+printf 'HEAD\t%s\nPASS\tbash t.sh d\nPASS\tbash t.sh e\n' "$SHA" > "$A4/jy/shard-1-of-2.tsv"
+printf 'HEAD\t%s\nPASS\tbash t.sh f\n' "$SHA" > "$A4/jy/shard-2-of-2.tsv"
+jn "$A4/jy"; jwhy "two complete receipt sets of 1 and 2 shards with each line once" "receipts of more than one shard count"
+mkdir -p "$A4/je"; jn "$A4/je"; jwhy "no receipt" "no shard-<I>-of-<N>.tsv receipt"
+: > "$A4/ran.log"; OUT="$(bash "$ROOT/tests/regress.sh" --root "$P4" --shard 1/3 --join "$J" 2>&1)"; RC=$?
+[[ "$RC" -eq 64 && ! -s "$A4/ran.log" ]] || { ok=0; echo "      --shard with --join: rc $RC, want 64 and nothing run"; }
 # --gate --ci: a gate-only line is a SKIP in its shard's receipt and not in BDD_REGRESS_LINES; a red line is a FAIL
 P5="$A4/q"; ginit "$P5"; cp "$A4/t.sh" "$P5/t.sh"
 regmd "$P5" "bash t.sh g1" "bash t.sh xfail" "bash t.sh g2 # gate-only"; gcommit "$P5"; SHA5="$(git -C "$P5" rev-parse HEAD)"
@@ -297,9 +304,16 @@ receipt_is "$P5/.cascade/regress/shard-2-of-2.tsv" "HEAD	$SHA5" "FAIL	bash t.sh 
 cp "$P5/.cascade/regress/shard-2-of-2.tsv" "$J5/" 2>/dev/null
 OUT="$(bash "$ROOT/tests/regress.sh" --root "$P5" --gate --ci --join "$J5" 2>&1)"; RC=$?
 [[ "$RC" -ne 0 && "$OUT" == *"REGRESS JOIN 1/2"* ]] || { ok=0; echo "      --gate --ci --join with a FAIL: rc $RC, want non-zero and REGRESS JOIN 1/2"; }
+# with xfail's line made a PASS the --ci join passes; without the gate-only line's SKIP it fails (round 2)
+J6="$A4/j6"; rm -rf "$J6"; cp -R "$J5" "$J6"; subst "$J6/shard-2-of-2.tsv" "FAIL	bash t.sh xfail" "PASS	bash t.sh xfail" || ok=0
+OUT="$(bash "$ROOT/tests/regress.sh" --root "$P5" --gate --ci --join "$J6" 2>&1)"; RC=$?
+[[ "$RC" -eq 0 && "$OUT" == *"REGRESS JOIN 2/2"* ]] || { ok=0; echo "      --gate --ci --join of two PASS lines and a gate-only SKIP: rc $RC, want 0 and REGRESS JOIN 2/2"; }
+subst "$J6/shard-1-of-2.tsv" "SKIP	bash t.sh g2 # gate-only
+" "" || ok=0
+OUT="$(bash "$ROOT/tests/regress.sh" --root "$P5" --gate --ci --join "$J6" 2>&1)"; RC=$?
+jwhy "a '# gate-only' line in no receipt under --ci" "in no receipt: bash t.sh g2 # gate-only"
 # a receipt from another commit is refused
-echo changed > "$P4/README.md"; gcommit "$P4"; jn "$J"
-[[ "$RC" -ne 0 ]] || { ok=0; echo "      --join passed receipts written at another commit"; }
+echo changed > "$P4/README.md"; gcommit "$P4"; jn "$J"; jwhy "receipts written at another commit" "shard-1-of-3.tsv was not written at this commit"
 # the committed weights
 pyc "$ROOT" <<'PY' || ok=0
 import re, sys
@@ -317,7 +331,7 @@ for t in ("t111_canvas_session_bridge", "t99_gate_timeout", "t108_work_in_flight
 for b in bad: print("      " + b)
 sys.exit(1 if bad else 0)
 PY
-ac "AC4 --shard I/N splits longest-first and writes a receipt; --join needs every line exactly once, no FAIL, one shard count and this commit; bad --shard exits 64; every line sees BDD_REGRESS_LINES; weights committed" "$ok"
+ac "AC4 --shard I/N splits longest-first and writes a receipt; --join needs every line exactly once, no FAIL, one shard count and this commit, and names each failed check; bad --shard and --shard with --join exit 64; every line sees BDD_REGRESS_LINES; weights committed" "$ok"
 
 # ---------- AC5: the gate runs the regression suite only for a READY, human-signed stage 11 ----------
 ok=1

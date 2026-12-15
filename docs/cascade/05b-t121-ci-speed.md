@@ -151,20 +151,28 @@ flowchart LR
 
 ### R5. Regress shards and join (`tests/regress.sh`, `.github/workflows/control-line.yml`)
 
-1. `--shard I/N` (1 ≤ I ≤ N): run only the lines of shard I. Any other value exits 64 and runs nothing.
+1. `--shard I/N` (1 ≤ I ≤ N): run only the lines of shard I. Any other value exits 64 and runs nothing. `--shard`
+   together with `--join` exits 64 and runs nothing (round 2).
 2. The split is longest-first. Sort the lines by weight, high first; a tie keeps suite order. Give each line to the
    shard with the lowest total; a tie goes to the lowest shard number. A shard runs its lines in suite order.
 3. Weights come from `docs/cascade/regress-durations.tsv` under `--root`: one line for each command,
    `<seconds><TAB><command>`. Seconds is an integer or a decimal. Other lines are ignored. A command with no weight
    counts as 60 s. The file is optional.
-4. A shard writes `.cascade/regress/shard-<I>-of-<N>.tsv`. Line 1 is `HEAD<TAB><git rev-parse HEAD>` (`-` when the
-   root is not a git repository). Then one line for each line of the shard, in run order: `PASS`, `FAIL` or `SKIP`,
+4. A shard writes `.cascade/regress/shard-<I>-of-<N>.tsv`. Line 1 is `HEAD<TAB><git rev-parse HEAD>` for the root
+   (`-` when git finds no HEAD there; round 2: no separate test for a root that is not the top of its repository). Then one line for each line of the shard, in run order: `PASS`, `FAIL` or `SKIP`,
    a tab, then the command.
 5. `--join DIR` runs no line and removes no file. It reads every `shard-<I>-of-<N>.tsv` in DIR and exits 0 only when:
    all receipts have one N; receipts 1 to N are all there; each has the current HEAD; each suite line is in exactly
    one receipt; no receipt has a line that is not in the suite; no line is `FAIL`; a `SKIP` is only on a line that
    ends in `# gate-only`. It prints `REGRESS JOIN k/n`: n is the number of suite lines that are not `SKIP`, k is the
    number of `PASS` lines. It uses the same suite as the shards (`--gate`, `--ci` as given).
+   Before that line it prints one `JOIN  <reason>` line for each failed check (round 2), with these texts:
+   `no shard-<I>-of-<N>.tsv receipt in <DIR>`; `receipts of more than one shard count: <N>, <N>`;
+   `no receipt for shard <I…> of <N>`; `<receipt> was not written at this commit (<sha>)`;
+   `<receipt>: not a receipt line: <line>` (a line that is not `PASS|FAIL|SKIP<TAB><command>`); `FAIL  <command>`;
+   `<receipt>: SKIP for a line that is not '# gate-only' under --ci: <command>`; `in no receipt: <command>`;
+   `in more than one receipt: <command>`; `not a suite line: <command>`. Under `--ci`, a `# gate-only` line must
+   also be in exactly one receipt (as `SKIP`), although n does not count it.
 6. Each line that a regress run executes gets the environment variable `BDD_REGRESS_LINES`: every line that this run
    executes in all its shards, in suite order, one per line. In `--ci`, the `# gate-only` lines are not in it.
 7. The `regress` job: `strategy:` with `fail-fast: false` and `matrix: shard: [1, 2, 3, 4]`; `fetch-depth: 0`; the
@@ -260,10 +268,12 @@ Fixtures pinned with it: `tests/fixtures/t121/` (`gradle_step.txt`, `gradle_runn
   occurs only there); `cd …`, `export …` and other values run whole for each row; a second run runs everything again;
   verdicts, `AUDIT 8/11`, DIRTY, exit 1 and the `test red:` note do not change.
 - **AC4** regress: the split of six weighted lines into 3 shards, the receipts, the join (all; a missing receipt, a
-  full set with one suite line in no receipt, a duplicate, a FAIL, a stray line, a SKIP that is not gate-only, two
-  shard counts, no receipt, another commit), a bad
-  `--shard`, no `--shard` runs all, `BDD_REGRESS_LINES`, the `--gate --ci` receipts and join, and the committed
-  weights (at least 40, the four slowest lines at 60 s or more).
+  full set with one suite line in no receipt, a duplicate, a FAIL, a stray line, a malformed line, a SKIP that is not
+  gate-only, two shard counts, two complete sets of 1 and 2 shards with each line once, no receipt, another commit;
+  each failed join must print its R5.5 reason), a bad `--shard`, `--shard` with `--join`, no `--shard` runs all,
+  `BDD_REGRESS_LINES`, the `--gate --ci` receipts and join (a FAIL gives `REGRESS JOIN 1/2`; all PASS gives `2/2`; the
+  `# gate-only` line in no receipt fails), and the committed weights (at least 40, the four slowest lines at 60 s or
+  more).
 - **AC5** the gate: a signed READY fixture runs the suite (ALLOWED, `+ REGRESS 1/1.`); an unsigned READY and a
   fixture with no stage 11 skip it, print the `RG SKIPPED` line and show `(REGRESS skipped)`; a red line refuses.
 - **AC6** the workflows: the regress matrix and receipt upload, t78's own check, the join job named `regress`, t101's
@@ -275,6 +285,30 @@ Fixtures pinned with it: `tests/fixtures/t121/` (`gradle_step.txt`, `gradle_runn
 - **AC9** USAGE.md B31 and release 3.5.17.
 
 Goal `run:` lines: `bash tests/ac/t121_ci_speed.sh` and `bash tests/mutants.sh`.
+
+## Round 2 (send-back 2026-12-15, chosen in the dialog)
+
+EXECUTE round 1 reached `T121 AC all PASS` (9/9), lint clean and t78 green, and `MUTANTS 35/40` (the 40 lowest ids
+of 157). The five survivors are in the new join code, and none is equivalent:
+
+| Mutant | Deleted line | Why round 1 did not see it |
+|---|---|---|
+| `1b16376d` | the two-shard-counts check (`tests/lib/regress_lines.py:184`) | the round 1 case also repeats a line, so the duplicate check failed it |
+| `40ef0ad1` | `in no receipt` (`:213`) | `k < n` failed each round 1 case; under `--ci` a missing `# gate-only` line is not in n |
+| `1459e5ff` | `not a receipt line` (`:201`) | no case had a malformed receipt line |
+| `3f7a5ce9` | `--shard` with `--join` (`tests/regress.sh:41`) | no case gave both |
+| `2d302b29` | `head()`'s own-repository branch (`:160`) | no case had a root inside another repository |
+
+- **AC4 (stronger checks)** each failed join must print its R5.5 reason, so a check that another check hides still
+  fails the oracle. New cases: two complete receipt sets (1 and 2 shards) with each line once; a malformed line; a
+  `--ci` join of all PASS (`REGRESS JOIN 2/2`) and the same join without the `# gate-only` line; `--shard` with
+  `--join`.
+- **R5.4** `head()` loses the own-repository branch: git's HEAD for the root, else `-`. Shards and the join use the
+  same function, so they still agree.
+- R1–R4 and R6–R10 do not change. The other ACs do not change. EXECUTE round 2 starts from a clean tree, applies the
+  round 1 build again (kept in `git stash`), makes the R5.4 change and runs the loop again.
+- Checked at GENERATE round 2 on a scratch copy of the round 1 build with the R5.4 change: `T121 AC all PASS`, and
+  each of `1b16376d`, `40ef0ad1`, `1459e5ff` and `3f7a5ce9` fails AC4. `2d302b29` has no line to mutate.
 
 ## Out of Scope
 

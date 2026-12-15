@@ -136,3 +136,21 @@ The oracle never runs the gate on `$ROOT`. The gate runs `tests/regress.sh`, and
 - The critic reviewed the spec at `35e6283`. The answers below changed the spec and the oracle, and no second critic has reviewed the changes.
 - The job proves that the gate refuses today. It does not prove the gate's other rules. The farm covers those on fixtures.
 - Whether this job is a required check is not known. See C1.
+
+## Decisions
+
+- **2026-12-15, human decision (CI on PR #46):** the pack can reach CLEAN 10 and a human-signed READY 11, as a product
+  can. Before, the job passed only for a refusal with stage 10 not CLEAN. The canvas feature put a CLEAN
+  `docs/cascade/10-audit.md` (AUDIT 16/16) in the pack, so the job failed by design. Now the job passes only when the
+  gate's verdict agrees with the pack's state:
+  - `ALLOWED` with a full CLEAN score (`AUDIT k/k`, k ≥ 1) and `11 READY (human-signed)`.
+  - A refusal with `stage 11 READY (=0)` and a scored audit. A CLEAN stage 10 must have a full score.
+
+  Every other result fails the job: a crash, a non-zero exit alone, an audit with no score, CLEAN on a zero-row or
+  partial score, and `ALLOWED` with no signed READY.
+- The oracle changed. AC2 "a ready product" and AC3 "the gate allows" and "stage 10 is clean" now expect a pass. AC3
+  has a new pass case (stage 10 dirty, stage 11 not READY) and five new fail cases (zero-row and partial scores, and
+  `ALLOWED` with no signed READY). The new oracle fails 3 checks against the old workflow. The `.oracle` manifest is
+  now stale.
+- `timeout-minutes` is 60, the AC4 limit. The gate now runs the pack's audit (34 test runs, about 20 min locally) and
+  the regression suite (about 22 min on GitHub). This is an estimate, not a measurement on GitHub.

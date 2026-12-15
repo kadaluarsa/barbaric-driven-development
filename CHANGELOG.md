@@ -21,6 +21,10 @@ The canvas shows the spec diagram during a hop. (05b t120-canvas-spec-publish)
   both, and the footer shows busy, idle or paused. Any other spec-publish error records nothing and the next poll
   tries again (05b-t120 R3.2). `GET`, `PUT` and `POST` answer an unexpected error with JSON `500`; a non-string
   `author_role` is a `400`.
+- Pack CI (not shipped): `tests/ac/t96_install_repairs.sh` AC5 reads earlier skill copies from `git log HEAD`, not
+  `--all`, so a branch that is not merged cannot fail another pull request (05b-t96 Decisions). The pack's
+  `self-check` job passes when the gate's verdict matches the pack's state: the pack can reach CLEAN 10 and a
+  human-signed READY 11; its limit is 60 minutes (05b-t97 Decisions).
 
 ## 3.5.15 — 2026-12-14
 

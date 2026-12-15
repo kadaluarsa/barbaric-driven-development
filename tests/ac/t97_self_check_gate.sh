@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# t97 oracle: the pack's self-check job reaches a verdict, and it passes only for the gate's real refusal on the pack.
+# t97 oracle: the pack's self-check job reaches a verdict, and it passes only when the gate's verdict matches the pack's
+# state: a refusal while stage 11 is not READY, or ALLOWED with a full CLEAN score and a human-signed READY.
+# Changed 2026-12-15 (human decision, 05b-t97 Decisions): the pack can reach CLEAN 10 + READY 11 as a product can.
 # This file never runs the gate on $ROOT. The gate runs tests/regress.sh, and regress.md can hold this file after
 # carry-out, so that call would not end. AC2 runs the real gate on fixtures through BARBAR_ROOT.
 set -uo pipefail
@@ -112,19 +114,26 @@ if [[ "$(cat "$TMP/stub.log")" == "gate" ]] && ! grep -q 'BARBAR_ROOT' "$TMP/job
   real no-prr-product; rc=$?
   ac "AC2 the real gate on a product with no stage 11: the job passes" "$([[ "$rc" -eq 0 ]] && echo 1 || echo 0)" "rc=$rc: $(tail -2 "$TMP/real.out" | cut -c1-200)"
   real ready-product; rc=$?
-  ac "AC2 the real gate allows a ready product: the job fails" "$([[ "$rc" -ne 0 ]] && echo 1 || echo 0)" "rc=$rc"
+  ac "AC2 the real gate allows a ready product: the job passes" "$([[ "$rc" -eq 0 ]] && echo 1 || echo 0)" "rc=$rc: $(tail -2 "$TMP/real.out" | cut -c1-200)"
 else
   ac "AC2 the real gate runs" 0 "not run: the job does not call barbar.sh gate alone, on the pack"
 fi
 
 # ---- AC3 a non-zero exit alone is not a refusal
 nofail() { stubrun "$2" "$3"; ac "AC3 the job fails: $1" "$([[ "$JOB_RC" -ne 0 ]] && echo 1 || echo 0)" "the job passed with rc=$JOB_RC"; }
-nofail "the gate allows"                       "BARBAR merge ALLOWED: 10 AUDIT 2/2 CLEAN + 11 READY (human-signed)" 0
+passes() { stubrun "$2" "$3"; ac "AC3 the job passes: $1" "$([[ "$JOB_RC" -eq 0 ]] && echo 1 || echo 0)" "rc=$JOB_RC: $JOB_OUT"; }
+passes "the gate allows: full CLEAN, signed READY"  "BARBAR merge ALLOWED: 10 AUDIT 2/2 CLEAN + 11 READY (human-signed) + DSHARP 1/1 GREEN" 0
+passes "stage 10 is clean, stage 11 not READY"      "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=1, AUDIT 2/2) AND stage 11 READY (=0) human-signed inside <EDIT> (=0)" 2
+passes "stage 10 is dirty, stage 11 not READY"      "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=0, AUDIT 14/16) AND stage 11 READY (=0) human-signed inside <EDIT> (=0)" 2
+nofail "the gate allows on a zero-row audit"   "BARBAR merge ALLOWED: 10 AUDIT 0/0 CLEAN + 11 READY (human-signed)" 0
+nofail "the gate allows on a partial score"    "BARBAR merge ALLOWED: 10 AUDIT 1/2 CLEAN + 11 READY (human-signed)" 0
+nofail "the gate allows with no signed READY"  "BARBAR merge ALLOWED" 0
+nofail "stage 10 clean on a zero-row audit"    "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=1, AUDIT 0/0) AND stage 11 READY (=0) human-signed inside <EDIT> (=0)" 2
+nofail "stage 10 clean on a partial score"     "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=1, AUDIT 1/2) AND stage 11 READY (=0) human-signed inside <EDIT> (=0)" 2
 nofail "the gate crashes with no text"         "" 1
 nofail "the gate script is not found"          "bash: tests/barbar.sh: No such file or directory" 127
 nofail "the farm refuses, not the gate"        "BARBAR merge REFUSED: farm is not n/n. Fix the farm; do not write product code to fix it." 2
-nofail "stage 10 is clean"                     "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=1, AUDIT 2/2) AND stage 11 READY (=0) human-signed inside <EDIT> (=0)" 2
-nofail "stage 11 is ready"                     "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=0, AUDIT 0/0) AND stage 11 READY (=1) human-signed inside <EDIT> (=1)" 2
+nofail "stage 11 is ready"                   "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=0, AUDIT 0/0) AND stage 11 READY (=1) human-signed inside <EDIT> (=1)" 2
 nofail "tests/audit.sh crashed: no score"      "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=0, ) AND stage 11 READY (=0) human-signed inside <EDIT> (=0)" 2
 nofail "refusal text with exit 0"              "$REAL" 0
 

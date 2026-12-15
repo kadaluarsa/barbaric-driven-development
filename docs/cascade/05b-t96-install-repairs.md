@@ -174,3 +174,13 @@ T96 in `tests/enforcement.sh` runs the oracle with `T96_FAST=1`, which runs AC1â
 - The critic's full oracle run took about 98 minutes of wall time on one laptop at low CPU use.
 - Versions 3.1 to 3.4 have no tags, so the upgrade from those versions was not run. The history holds two copies of the skill, and item 18 covers both.
 - The critic reviewed the spec at `3669b57`. The answers below changed the spec and the oracle, and no second critic has reviewed the changes.
+
+## Decisions
+
+- **2026-12-15, human decision (CI on PR #46):** AC5 reads the copies of `.agents/skills/bdd-work/SKILL.md` from
+  `git log HEAD`, not from `git log --all`. With `--all`, the CI checkout (`fetch-depth: 0`) also read a copy from a
+  branch that is not merged (`feat/bdd-scoped-autonomy`, blob `55a52fe1f6`). That copy is not an earlier copy of this
+  pack, so `install.sh` correctly kept it as a user edit, and AC5 failed on every other pull request. With `HEAD`, AC5
+  checks each copy that is an ancestor of the commit under test. One line of the frozen oracle changed; no check was
+  removed. With all branches fetched, the old line fails 2 checks and the new line passes AC1â€“AC9. The `.oracle`
+  manifest is now stale, as for t117 and t119.

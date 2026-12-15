@@ -1,6 +1,6 @@
 name: pack-self-check
-# Pack-repo only. install.sh does not copy this file: a product that reaches
-# CLEAN 10 + READY 11 must be ALLOWED to merge, so this assertion is wrong there.
+# Pack-repo only. install.sh does not copy this file. Since 2026-12-15 (human decision, 05b-t97 Decisions) the pack
+# can reach CLEAN 10 + READY 11 as a product can: this job checks that the gate's verdict matches the pack's state.
 on:
   pull_request:
   push:
@@ -10,21 +10,28 @@ permissions:
 jobs:
   self-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20   # t97: gate only; the eval job runs the farm. The gate runs tests/regress.sh, about 8 min locally.
+    timeout-minutes: 60   # t97: gate only; the eval job runs the farm. The gate runs tests/audit.sh (about 20 min locally) and tests/regress.sh (about 22 min on GitHub).
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # tests/regress.sh --gate refuses a shallow clone
-      - name: merge gate must REFUSE on the pack repo itself
+      - name: merge gate verdict must match the pack's signed state
         run: |
           set +e; out="$(bash tests/barbar.sh gate 2>&1)"; rc=$?; set -e
           echo "$out"
-          if [[ "$rc" -eq 0 ]]; then echo "gate ALLOWED on the pack repo — that is a bug"; exit 1; fi
-          # t97: a non-zero exit alone is not a refusal. A crash, or a crashed tests/audit.sh (no score), must fail here.
-          if ! grep -qE 'stage 10 CLEAN by tests/audit\.sh \(=0, AUDIT [0-9]+/[0-9]+\)' <<<"$out" \
-            || ! grep -qE 'stage 11 READY \(=0\)' <<<"$out"; then
-            echo "gate did not refuse for the pack's reason (stage 10 not CLEAN, stage 11 not READY)"; exit 1
+          # t97 (changed 2026-12-15, human decision): ALLOWED passes only with a full CLEAN score (k/k, k >= 1) and a
+          # human-signed READY. A refusal passes only when stage 11 is not READY and the audit has a score; a CLEAN
+          # stage 10 then needs a full score. A crash, a non-zero exit alone, or a crashed tests/audit.sh fails here.
+          line="$(grep -m1 -E '^BARBAR merge (ALLOWED|REFUSED)' <<<"$out" || true)"
+          allow_re='^BARBAR merge ALLOWED: 10 AUDIT ([0-9]+)/([0-9]+) CLEAN \+ 11 READY \(human-signed\)'
+          audit_re='stage 10 CLEAN by tests/audit\.sh \(=([01]), AUDIT ([0-9]+)/([0-9]+)\)'
+          if [[ "$rc" -eq 0 ]]; then
+            if [[ "$line" =~ $allow_re ]] && (( BASH_REMATCH[2] >= 1 && BASH_REMATCH[1] == BASH_REMATCH[2] )); then exit 0; fi
+            echo "gate ALLOWED on the pack without a full CLEAN audit and a human-signed READY — that is a bug"; exit 1
           fi
+          if [[ "$line" =~ $audit_re && "$line" == *"stage 11 READY (=0)"* ]] \
+            && (( BASH_REMATCH[1] == 0 || (BASH_REMATCH[3] >= 1 && BASH_REMATCH[2] == BASH_REMATCH[3]) )); then exit 0; fi
+          echo "gate did not refuse for the pack's reason (stage 11 not READY, audit scored)"; exit 1
   gradle-runner:
     # t62 AC7: the loop runner's claims on real Gradle — pattern selection, verdicts equal to each line run
     # alone, configurations per pass, untouched up-to-date state, configuration-cache reuse. Pack-only, like

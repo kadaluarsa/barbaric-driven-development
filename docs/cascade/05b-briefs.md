@@ -172,3 +172,24 @@
   pass with the new pins; `bash tests/lint.sh` parses the workflows; D1 stays green; the frozen oracle fails on the
   tree before the slice; CI is green on the push. Out of scope: a change to what t101 or the stress scripts assert, a
   retry of a check, the `eval` job, prompt-hook changes (D1).
+
+- t130-autopilot-sendback: [feature] requested 2026-12-17. Autopilot moves forward only. `tests/lib/autopilot.py`
+  `decide()` refuses `EXECUTE X -> GENERATE X`, so a weak oracle found on EXECUTE 05b (`bash tests/mutants.sh` with
+  open survivors, which `tests/lib/mutants.py` calls "a send-back to GENERATE") stops the run for a human. Fix: add a
+  second kind of send-back, the autopilot send-back, apart from the human send-back. (a) `decide()` allows
+  `EXECUTE 05b X -> GENERATE 05b X` under a signed list only when the computed trigger holds: every goal line except
+  `bash tests/mutants.sh` passes, and `tests/mutants.sh` names open survivors. No other signal is a trigger: a build
+  failure or a red AC stays in EXECUTE under the watchdog, and a spec or scope question stays a human decision.
+  (b) At most 2 autopilot send-backs per slice, counted from the hop-state git history; the third trigger is
+  `AUTOPILOT HALT` with the survivor ids. (c) The send-back writes `autopilot SENDBACK_AUTO "<stage> <slice> — <survivor
+  ids>"` to `decisions.log`, and its commit subject starts `cascade: autopilot send back`. The human send-back keeps
+  `human SENDBACK` and `cascade: send back`. `tests/patterns.sh` counts the two kinds apart. (d) The undo is a revert
+  commit of the hop's product changes; an unattended run never rewrites history. (e) The re-GENERATE hop gets the
+  survivors as input and strengthens the oracle only (`oracle.sh --write`), then the critique gate runs again.
+  (f) `accepted()` and `status()` keep working: a send-back of either kind is not an accept. Done when: a fixture
+  with a surviving mutant under a signed list takes the autopilot send-back, logs `SENDBACK_AUTO`, and resumes at
+  `next EXECUTE`; the third trigger halts; a red AC or a build failure does not trigger it; without a signed list the
+  edge stays the human's; a human send-back still logs `human SENDBACK`; `patterns.sh` reports the two kinds apart;
+  t87, t109 and t104 acceptance suites stay green; D1 stays green; the frozen oracle fails on the tree before the
+  slice. Out of scope: other triggers (critique, switch review, audit rows), a send-back on stage 10, a change to
+  the limit without a human-signed envelope value, prompt-hook changes (D1).

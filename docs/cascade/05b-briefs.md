@@ -130,6 +130,10 @@
   brief and for the same brief on one line; a `[diverge 4]` tag and a `[bug-fix]` tag on a wrapped brief still work;
   the t102 and t107 acceptance suites stay green. The frozen oracle fails on the tree before the slice. Out of scope:
   wrapping the archive, other docs, prompt-hook changes (D1).
+  Send-back 2026-12-16 (EXECUTE LOOP 4/6): `tests/mutants.sh` found three survivors in `tests/lib/briefs.py`
+  (797a9868 `and`-`or` at :181, 519fafe3 and 10e9d7e6 usage deletes at :170 and :193); the oracle does not check
+  usage. AC1 must check that no command, an unknown command and `lines` with an extra argument print a usage that
+  names `lines` and exit 64.
 
 - t127-suite-cost-line: [feature] requested 2026-12-15. Two lists grow with each accepted slice and set the CI time,
   and no command shows their cost before CI reaches its limit. Evidence: `docs/cascade/regress.md` has 43 `REGRESS:`

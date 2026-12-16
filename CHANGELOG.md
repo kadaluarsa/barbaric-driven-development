@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.5.22 — 2026-12-16
+
+CI downloads try again after a fault, and t101's test dependencies are in the Gradle cache before the regression
+suite. (05b t129-ci-network-retry)
+
+- **Gradle downloads.** The three `curl` lines (`control-line.yml` regress, `pack-self-check.yml` self-check and
+  gradle-runner) add `--retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 120`; the sha256
+  check does not change. At most about 13 min for one download. A 504 from services.gradle.org failed a `gradle-runner` job at `f8b842c`.
+- **t101's dependencies.** Each `regress` shard restores its own `actions/cache` of `~/.gradle/caches/modules-2`, then
+  runs `tests/stress/warm_t101.sh "$BDD_T101_GRADLE"`: t101's JUnit dependencies, up to 4 attempts (t128's
+  `stress_warm`), then an offline Gradle run that must list both jars; `WARM OK`, `WARM SKIP` (t101 is not a
+  `REGRESS:` line) or `WARM FAIL`. A `WARM FAIL` fails the shard at that step, before the suite. t101 failed in
+  `regress (3)` at `315bba2` and passed when it ran again.
+- **Line logs.** A shard that fails or times out uploads `.cascade/regress/*.log` and Gradle's daemon logs
+  (`~/.gradle/daemon/*/daemon-*.out.log`) as `regress-logs-<shard>`.
+- **Pins (human decision).** `tests/fixtures/t121/gradle_step.txt`, `tests/fixtures/t121/gradle_runner_block.txt`
+  and the `GRADLE` list of `tests/ac/t97_self_check_gate.sh` pin the new `curl` line; the rest of each step is the same.
+- Products: `control-line.yml` changes as above; `install.sh` does not ship `tests/stress/`, so a product's `regress`
+  job skips the cache and warm-up steps. Only downloads are tried again, never a check.
+
 ## 3.5.21 — 2026-12-16
 
 One advisory line shows what the regression suite and the audit cost, before CI reaches its limit.

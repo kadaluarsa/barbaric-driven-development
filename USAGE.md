@@ -968,3 +968,15 @@ untouched).
   (`[NAME=value …] bash|sh|python3 <script> [args]`) runs each call once in an audit run and reuses only its PASS; a
   failed call runs again in the next row that names it. A value with `cd`, `export`, `.` or other shell words runs
   whole for each row, as before.
+- **Downloads try again, and t101's dependencies are cached (t129).** Each Gradle download in the workflows runs
+  `curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 120` and still checks the
+  pinned sha256, so a short fault at services.gradle.org (a 504, a cut connection) is tried again. Before the suite,
+  each `regress` shard restores its own `actions/cache` of `~/.gradle/caches/modules-2` and runs
+  `tests/stress/warm_t101.sh`. It gets the test dependencies of t101's fixture (JUnit from Maven Central) in up to 4
+  attempts and prints `WARM retry k/4` with Gradle's `Could not` line after a failed attempt. Then an offline Gradle
+  run must list both jars: `WARM OK`, or `WARM FAIL` with Gradle's last lines. A `WARM FAIL` fails the shard at that
+  step, before the suite runs, so the cause shows in one place. When t101 is not a `REGRESS:` line, it prints
+  `WARM SKIP`. When a shard fails or times out, the job uploads each line's log (`.cascade/regress/*.log`) and Gradle's
+  daemon logs (`~/.gradle/daemon/*/daemon-*.out.log`, which keep Gradle's errors after t101 removes its fixture) as
+  the artifact `regress-logs-<shard>`. Only downloads are tried again, never a check. A product does not get
+  `tests/stress/`, so its `regress` job skips the cache and warm-up steps.

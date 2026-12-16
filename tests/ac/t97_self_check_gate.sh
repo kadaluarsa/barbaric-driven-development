@@ -68,7 +68,7 @@ while i < len(body):
 # this pinned Gradle 9.1.0 fetch, before the gate: t101's regression line needs it once stage 11 is READY.
 GRADLE = [
     'set -euo pipefail',
-    'curl -fsSL -o "$RUNNER_TEMP/gradle-9.1.0.zip" "https://services.gradle.org/distributions/gradle-9.1.0-bin.zip"',
+    'curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 120 -o "$RUNNER_TEMP/gradle-9.1.0.zip" "https://services.gradle.org/distributions/gradle-9.1.0-bin.zip"',
     'echo "a17ddd85a26b6a7f5ddb71ff8b05fc5104c0202c6e64782429790c933686c806  $RUNNER_TEMP/gradle-9.1.0.zip" | sha256sum -c -',
     'unzip -q "$RUNNER_TEMP/gradle-9.1.0.zip" -d "$RUNNER_TEMP"',
     'echo "BDD_T101_GRADLE=$RUNNER_TEMP/gradle-9.1.0/bin/gradle" >> "$GITHUB_ENV"',

@@ -147,65 +147,8 @@
   lesson recall (D1).
 
 
-- t126-brief-line-wrap: [feature] requested 2026-12-15. Some briefs are one line of more than 2000 characters, and an
-  agent that reads a brief with a file-read tool that cuts long lines does not see the end of the brief: `Done when`,
-  `Out of scope` and the send-back notes. Evidence (`awk 'length($0)>2000'`): `05b-briefs.md:108` t121-ci-speed is
-  6106 characters, `:112` t123 is 2032, `:116` t125 is 2023, and `05b-briefs-archive.md:765,769-772` (t113, t117-t120)
-  are 2095 to 3652. Each send-back adds its note to the same line, so the line grows each round (t121 tripled). The
-  format already has indented continuation lines (t70-t72 use them), and `tests/lib/briefs.py:38` and
-  `tests/lib/recall.py:56` read them. Fix: (a) `tests/lint.sh` fails on a line longer than 1800 characters in
-  `docs/cascade/05b-briefs.md`, and names the slug and the length. (b) Wrap the live long briefs into indented
-  continuation lines, with no change to their text; the archive stays as it is (I18). (c) The GENERATE output shape
-  and the send-back step in `docs/cascade/product-e2e-gre-pipeline.md` say that a send-back note goes on its own
-  continuation line. (d) Every reader that takes a brief body reads its continuation lines: check
-  `tests/lib/oracle.py:168`, `tests/lib/diverge.py:36` and `tests/lib/escalate.py`, and fix any that reads only the
-  first line. Done when: a fixture brief of 1801 characters on one line makes `lint.sh` fail with its slug; the same
-  text wrapped passes; `bash tests/briefs.sh find`, `archive` and lesson recall give the same result for a wrapped
-  brief and for the same brief on one line; a `[diverge 4]` tag and a `[bug-fix]` tag on a wrapped brief still work;
-  the t102 and t107 acceptance suites stay green. The frozen oracle fails on the tree before the slice. Out of scope:
-  wrapping the archive, other docs, prompt-hook changes (D1).
-  Send-back 2026-12-16 (EXECUTE LOOP 4/6): `tests/mutants.sh` found three survivors in `tests/lib/briefs.py`
-  (797a9868 `and`-`or` at :181, 519fafe3 and 10e9d7e6 usage deletes at :170 and :193); the oracle does not check
-  usage. AC1 must check that no command, an unknown command and `lines` with an extra argument print a usage that
-  names `lines` and exit 64.
 
-- t127-suite-cost-line: [feature] requested 2026-12-15. Two lists grow with each accepted slice and set the CI time,
-  and no command shows their cost before CI reaches its limit. Evidence: `docs/cascade/regress.md` has 43 `REGRESS:`
-  lines and the `regress` job took 21.5 min in series before t121 split it into shards; `docs/cascade/10-audit.md` has
-  18 rows, and at 16 rows one audit run took about 1151 s (t121 brief). Only the human can remove a `REGRESS:` line
-  (AGENTS.md), so the list never gets shorter by itself. `docs/cascade/regress-durations.tsv` (t121) already records
-  seconds per line. Fix: (a) `tests/doctor.sh` prints one advisory line `SUITE COST  REGRESS <n> lines, ~<m> min
-  serial, ~<s> min per shard; AUDIT <r> rows, <d> distinct test commands`. The minutes come from
-  `regress-durations.tsv`, with 60 s for a line that it does not list, as `tests/regress.sh --shard` counts. The line
-  does not change the `DOCTOR k/n` total. (b) `tests/barbar.sh merge` prints the same line before its verdict, and the
-  verdict does not change. (c) When the serial estimate is more than the slowest CI job limit (`timeout-minutes` in
-  `.github/workflows/`), the line adds `over <job> limit: retire or merge lines (human)`. Nothing removes, merges or
-  retires a line, and no gate reads this line. Done when: a fixture with 3 `REGRESS:` lines, 2 of them in the
-  durations file, prints the expected counts and minutes; a line missing from the file counts as 60 s; the `DOCTOR
-  k/n` total and the merge verdict are the same with and without the line; the `over … limit` text shows only when the
-  estimate is over the limit; `bash tests/inv/D1_context_budget.sh --grow 400` stays green. The frozen oracle fails on
-  the tree before the slice. Out of scope: removing or merging tests, a gate on cost, refreshing the durations file,
-  prompt-hook changes (D1).
 
-- t128-gradle-runner-cold: [bug-fix] requested 2026-12-15. Since t121 split the `gradle-runner` job of
-  `pack-self-check` into 5 matrix jobs, one of them fails on each push, and a different one each time. So
-  `pack-self-check` on PR #46 stays red. Evidence: at `f571a09` (one serial job, 23.8 min) run 49489529134 passed. At
-  `0b25d5b` (run 49553035537) `tests/stress/verdict_cache.sh` failed in 5.4 min with "the fixture is not 4 GREEN of 6
-  with the cache off: DSHARP 0/6", and `affected.sh` passed. At `5c17c07` (run 49576430477) `tests/stress/affected.sh`
-  failed in 0.6 min with "the full run failed" and "the affected run failed", and `verdict_cache.sh` passed in 2.1 min.
-  Each fixture is a small Gradle build that gets `junit-jupiter:5.10.2` from `mavenCentral()`
-  (`tests/stress/affected.sh:40-43`, `tests/stress/verdict_cache.sh:41-44`). Both scripts send Gradle's output to
-  /dev/null (`affected.sh:82`, `verdict_cache.sh:81`), so the job log does not show why Gradle failed. Before t121 the
-  scripts ran one after another in one job, so each later script had a warm `~/.gradle`; now each job starts cold. The
-  cause is not known yet. Fix: (a) when a fixture's Gradle run fails, the stress script prints the last 40 lines of
-  that Gradle output into the job log; (b) find the cause: reproduce with an empty `GRADLE_USER_HOME` locally and read
-  the failing job's new log lines; (c) fix the cause in `.github/workflows/pack-self-check.yml` or in the stress
-  scripts (for example a dependency warm-up step, a retry for a network error, or a shared Gradle cache). No check is
-  removed and no assertion is weakened. Done when: a red twin shows that a failing fixture run prints Gradle's last
-  lines; locally each of the 5 `gradle-runner` scripts passes with an empty `GRADLE_USER_HOME`; on PR #46 two pushes
-  in a row give a green `pack-self-check` with every `gradle-runner` job green; `bash tests/inv/D1_context_budget.sh
-  --grow 400` stays green. The frozen oracle fails on the tree before the slice. Out of scope: the `control-line`
-  workflow, a change to what the stress scripts assert, prompt-hook changes (D1).
 - t129-ci-network-retry: [bug-fix] requested 2026-12-16. Two CI failures on 2026-12-16 came from a download on a fresh
   GitHub runner, not from the code, and each passed when the job ran again. (1) `pack-self-check` run 49771266783 at
   `f8b842c`: the `gradle-runner` job `CONF_MS=1000 bash tests/stress/gradle_runner.sh` stopped at `curl: (22) The

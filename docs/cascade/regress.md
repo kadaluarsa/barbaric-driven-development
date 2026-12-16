@@ -147,3 +147,6 @@ REGRESS: bash tests/ac/t128_gradle_runner_cold.sh
 
 ### t126-brief-line-wrap
 REGRESS: bash tests/ac/t126_brief_line_wrap.sh
+
+### t127-suite-cost-line
+REGRESS: bash tests/ac/t127_suite_cost_line.sh

@@ -160,3 +160,7 @@ The oracle never runs the gate on `$ROOT`. The gate runs `tests/regress.sh`, and
   line needs real Gradle. The test changed: its stub runs only the gate step, and a new AC5 check allows exactly
   this one other step, before the gate, with exactly the pinned text. An extra step, another checksum, an extra
   line, the step after the gate, or a second gate step fails it (t121 AC6 red twins).
+- **2026-12-16, human decision (05b t129-ci-network-retry, asked at its GENERATE hop):** the pinned Gradle 9.1.0
+  fetch's `curl` line adds `--retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 300`, so a
+  short fault at services.gradle.org is tried again. The `GRADLE` list of `tests/ac/t97_self_check_gate.sh` pins the
+  new line. The sha256 line and the rest of the step do not change, and the test still refuses any other step.

@@ -1,0 +1,5 @@
+# t129-ci-network-retry frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+# fails-before-fix: yes
+d8fb0204d235500d5808bea7c44dc73d9153b88625eeeca91bad3bd3d14742d5  tests/ac/t129_ci_network_retry.sh
+run: bash tests/ac/t129_ci_network_retry.sh
+run: bash tests/mutants.sh

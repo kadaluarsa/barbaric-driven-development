@@ -5,7 +5,8 @@
 # EXECUTE builds against it and does not edit it.
 #   AC1  tests/briefs.sh lines (tests/lib/briefs.py <root> lines): each line of docs/cascade/05b-briefs.md longer than
 #        1800 characters gives one line with <path>:<line>, the brief's slug and the length, and exit 1; a line of 1800
-#        or less, the same text wrapped, or no file: no output and exit 0; characters are counted, not bytes
+#        or less, the same text wrapped, or no file: no output and exit 0; characters are counted, not bytes; no
+#        command, an unknown command or `lines` with an extra argument: a usage that names `lines`, exit 64
 #   AC2  tests/lint.sh runs it, also in fast mode (CASCADE_FAST=1, as pre-push): a copy of this tree is clean; with an
 #        1801-character brief line it is red and names the slug and the length; with the same brief wrapped it is clean
 #   AC3  this tree: every line of docs/cascade/05b-briefs.md is 1800 characters or less, `tests/briefs.sh lines` exits
@@ -98,10 +99,17 @@ grep -qF "(not a brief)" <<<"$l3" && ! grep -qE "fx-one|fx-two" <<<"$l3" \
 # (h) no file
 rm -f "$F/$LIVE"; lines "$F"
 [[ "$RC" -eq 0 && -z "$OUT" ]] || { ok=0; echo "      no briefs file: rc $RC [$OUT]; want exit 0 and no output"; }
+# (j) usage (send-back 2026-12-16): no command, an unknown command, and `lines` with an extra argument print a usage
+#     that names `lines` and exit 64; none of them runs the check
+for args in "" "bogus" "lines extra"; do
+  o="$(python3 -B "$B" "$F" $args 2>&1)"; r=$?
+  [[ "$r" -eq 64 ]] && grep -q 'usage:.*lines' <<<"$o" && ! grep -q 'BRIEF' <<<"$o" \
+    || { ok=0; echo "      briefs.py <root> ${args:-(no command)}: rc $r [$o]; want exit 64 and a usage that names lines"; }
+done
 # (i) the shell entry point
 o="$(bash "$ROOT/tests/briefs.sh" lines 2>&1)"; r=$?
 [[ "$r" -eq 0 || "$r" -eq 1 ]] && ! grep -qi usage <<<"$o" || { ok=0; echo "      'bash tests/briefs.sh lines' is not a command: rc $r [$o]"; }
-ac "AC1 tests/briefs.sh lines names each line of 05b-briefs.md longer than 1800 characters (path:line, slug, length) and exits 1; 1800 or less, wrapped, or no file: silent, exit 0; characters, not bytes" "$ok"
+ac "AC1 tests/briefs.sh lines names each line of 05b-briefs.md longer than 1800 characters (path:line, slug, length) and exits 1; 1800 or less, wrapped, or no file: silent, exit 0; characters, not bytes; a wrong command line prints usage, exit 64" "$ok"
 
 # ---------- AC2: tests/lint.sh runs the check ----------
 ok=1

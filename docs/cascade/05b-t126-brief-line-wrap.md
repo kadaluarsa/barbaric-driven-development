@@ -105,6 +105,8 @@ flowchart LR
    `<slug>` is the brief that holds the line (its head line or a continuation line, from `blocks()`), or
    `(not a brief)`.
 2. It exits 1 when it printed a line, else 0 with no output. With no briefs file it exits 0 with no output.
+   Any other command line (no command, an unknown command, `lines` with an extra argument) prints a usage that
+   names `lines` to stderr and exits 64, and does not run the check.
 3. `tests/briefs.sh` and the usage text name the new command.
 
 ### R2. `tests/lint.sh`
@@ -176,7 +178,8 @@ R1 to R5.
   `docs/cascade/05b-briefs.md:5:`, `fx-long` and `1801`, and exit 1; 1800 characters, the same 1801 text wrapped, and
   no file give no output and exit 0; 1800 two-byte characters pass and 1801 fail (characters, not bytes); an
   1801-character continuation line names its own brief and line; two long briefs and a long non-brief line give three
-  lines, and the non-brief line says `(not a brief)`; `bash tests/briefs.sh lines` is a command.
+  lines, and the non-brief line says `(not a brief)`; no command, `bogus` and `lines extra` each print a usage that
+  names `lines` and exit 64, with no `BRIEF` line; `bash tests/briefs.sh lines` is a command.
 - **AC2** `tests/lint.sh` on a copy of this tree: clean; with an 1801-character brief line added: red, naming `fx-lint`
   and `1801`, and red in fast mode (`CASCADE_FAST=1`) too; with the same brief wrapped: clean.
 - **AC3** this tree: no line of `docs/cascade/05b-briefs.md` over 1800 characters; `bash tests/briefs.sh lines` exits
@@ -200,6 +203,15 @@ readers already read continuation lines — it guards that. On a scratch clone w
 `tests/ac/t102_doc_disclosure.sh` passes. AC3's red twins, each on that clone: a word changed in the wrapped t123, a
 word changed in another brief, and a wrap at 1000 characters — each makes AC3 fail. After the wrap is committed, AC3
 passes, and it still passes after a later in-place edit of t123.
+
+## Send-back 2026-12-16
+
+EXECUTE reached `LOOP 4/6`. `tests/mutants.sh` (and the t109 line in `tests/regress.sh`, which runs it) found three
+survivors in `tests/lib/briefs.py`: 797a9868 (`and` to `or` at `:181`: `lines extra` and an unknown command ran the
+check and exited 0) and 519fafe3, 10e9d7e6 (the usage lines at `:170` and `:193` deleted). The oracle did not check
+the usage paths. The human chose a send-back over signing them equivalent (`.cascade/decisions.log`, SENDBACK). This
+round adds R1.2's last sentence and AC1 (j). The build does not change. On a scratch clone with the same build, the
+oracle gives `T126 AC all PASS`, and the 797a9868 mutant, made by hand, fails AC1.
 
 ## Out of Scope
 

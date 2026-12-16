@@ -3,20 +3,21 @@
 # t101's test dependencies are in the Gradle cache before the regression suite runs. Written at GENERATE; EXECUTE
 # builds against it and does not edit it.
 #   AC1  every curl in .github/workflows/ has --retry N and --retry-all-errors; each of the 3 Gradle downloads has
-#        `--retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 300` and is followed by its
+#        `--retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 120` and is followed by its
 #        sha256 check; the three pinned copies (tests/fixtures/t121/gradle_step.txt,
 #        tests/fixtures/t121/gradle_runner_block.txt, the GRADLE list of tests/ac/t97_self_check_gate.sh) hold the
 #        new line and match the workflows' steps
-#   AC2  control-line.yml's own download line (real curl) gets the file after two 504s (3 requests); with its
-#        sha256 line, a wrong file fails the step
-#   AC3  tests/stress/warm_t101.sh <gradle>: its own settings.gradle and t101's dependency lines; tries again (WARM
-#        retry k/4), WARM OK, exit 0; four failures: WARM FAIL with Gradle's last lines, exit 1; a wrong command line:
-#        usage, exit 64; no temp files left; with a real Gradle (8.5 to <9.2) junit-jupiter 5.10.2 is in the Gradle
-#        cache after it
+#   AC2  control-line.yml's own download line (real curl) gets the file after two 504s (3 requests) and after a cut
+#        connection (2 requests: only --retry-all-errors tries that again); with its sha256 line, a wrong file fails
+#   AC3  tests/stress/warm_t101.sh <gradle>, in a scratch copy of the tree: its own settings.gradle and t101's plugin
+#        and dependency lines; WARM retry k/4; then an offline Gradle run must list both jars: WARM OK, exit 0; four
+#        failures or a missing jar: WARM FAIL with Gradle's last lines, exit 1; t101 not a REGRESS line (or no t101
+#        file): WARM SKIP, exit 0, no Gradle call; a wrong command line: usage, exit 64; no temp files left; with a
+#        real Gradle (8.5 to <9.2) WARM OK and junit-jupiter 5.10.2 in the Gradle cache
 #   AC4  control-line.yml's regress job: the cache, the pinned Gradle step, the warm step, the suite, the receipt, and
-#        the line logs on a failure, in that order; a WARM FAIL fails the step (no continue-on-error in the file, as
-#        tests/i17_dune.sh T3 wants); the new steps run only where the warm script is (install.sh does not ship
-#        tests/stress/, so a product skips them); the workflows parse
+#        the line logs (and Gradle's daemon logs) on a failure or a timeout, in that order; a WARM FAIL fails the step
+#        (no continue-on-error in the file, as tests/i17_dune.sh T3 wants); the new steps run only where the warm
+#        script is (install.sh does not ship tests/stress/, so a product skips them); the workflows parse
 #   AC5  docs (USAGE.md §B31, the t97 and t121 specs' Decisions) and release 3.5.22
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR CASCADE_FAST CASCADE_ENFORCEMENT_NESTED
@@ -27,7 +28,7 @@ trap '[[ -n "$SRV" ]] && kill "$SRV" 2>/dev/null; rm -rf "$TMP"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 BDD_LOG_SRC=test
 FAILS=0
 ac() { if [[ "$2" -eq 1 ]]; then echo "PASS  $1"; else FAILS=$((FAILS + 1)); echo "FAIL  $1"; fi; }
-FLAGS='--retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 300'
+FLAGS='--retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 120'
 W="$ROOT/tests/stress/warm_t101.sh"
 
 # ---------- AC1: every download retries; the pins hold the new line and match the workflows ----------
@@ -93,7 +94,7 @@ PY
 rc=$?; cat "$TMP/o1"
 ac "AC1 every curl in the workflows retries, each Gradle download keeps its sha256 check, and the three pins hold the retrying line and match the workflows" $(( rc == 0 ))
 
-# ---------- AC2: the workflow's own lines: the real curl gets the file after two 504s; a wrong file fails the sha256 ----------
+# ---------- AC2: the workflow's own lines with the real curl: retries after 504s and a cut connection; a wrong file fails ----------
 ok=1
 mkdir -p "$TMP/srv" "$TMP/bin"
 printf 'not a real zip\n' > "$TMP/srv/body"
@@ -105,7 +106,10 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         n = len(os.listdir(f"{d}/hits")) if os.path.isdir(f"{d}/hits") else 0
         os.makedirs(f"{d}/hits", exist_ok=True); open(f"{d}/hits/{n}", "w").write(self.path)
-        if n < int(open(f"{d}/fails").read()):
+        fails, mode = open(f"{d}/fails").read().split()
+        if n < int(fails):
+            if mode == "drop":
+                self.close_connection = True; return      # no answer: curl (52) "Empty reply from server"
             self.send_response(504); self.end_headers(); self.wfile.write(b"gateway timeout"); return
         body = open(f"{d}/body", "rb").read()
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
@@ -120,34 +124,51 @@ PORT="$(cat "$TMP/srv/port" 2>/dev/null)"
 # the Gradle 9.1.0 download line of control-line.yml and the line after it (its sha256 check)
 two="$(awk '/^[[:space:]]+curl .*gradle-9\.1\.0-bin\.zip/ { print; getline; print; exit }' "$ROOT/.github/workflows/control-line.yml" | sed -E 's/^[[:space:]]+//')"
 url='https://services.gradle.org/distributions/gradle-9.1.0-bin.zip'
-step() {   # step <504s before the file> <lines>: run the lines as the workflow does, against the local server
-  rm -rf "$TMP/srv/hits" "$TMP/rt"; mkdir -p "$TMP/rt"; echo "$1" > "$TMP/srv/fails"
+step() {   # step <faults before the file> <504|drop> <lines>: run the lines as the workflow does, against the local server
+  rm -rf "$TMP/srv/hits" "$TMP/rt"; mkdir -p "$TMP/rt"; echo "$1 $2" > "$TMP/srv/fails"
   out="$(env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u all_proxy NO_PROXY=127.0.0.1 \
-    no_proxy=127.0.0.1 PATH="$TMP/bin:$PATH" RUNNER_TEMP="$TMP/rt" bash -c "set -euo pipefail; ${2//"$url"/http://127.0.0.1:$PORT/gradle-9.1.0-bin.zip}" 2>&1)"
+    no_proxy=127.0.0.1 PATH="$TMP/bin:$PATH" RUNNER_TEMP="$TMP/rt" bash -c "set -euo pipefail; ${3//"$url"/http://127.0.0.1:$PORT/gradle-9.1.0-bin.zip}" 2>&1)"
   r=$?; hits="$(ls "$TMP/srv/hits" 2>/dev/null | wc -l | tr -d ' ')"
 }
 if [[ -z "$PORT" || "$(head -1 <<<"$two")" != *"$url"* || "$(sed -n 2p <<<"$two")" != *"sha256sum -c -"* ]]; then
   ok=0; echo "      no local server (port '$PORT'), or no Gradle 9.1.0 download line with its sha256 line in control-line.yml"
 else
-  step 2 "$(head -1 <<<"$two")"
+  step 2 504 "$(head -1 <<<"$two")"
   [[ "$r" -eq 0 && "$hits" -eq 3 ]] && cmp -s "$TMP/srv/body" "$TMP/rt/gradle-9.1.0.zip" \
     || { ok=0; echo "      the download line: rc $r, $hits request(s); want the file after two 504s, in 3 requests [$out]"; }
-  step 0 "$two"
+  # a cut connection is not one of curl's transient errors: only --retry-all-errors tries it again
+  step 1 drop "$(head -1 <<<"$two")"
+  [[ "$r" -eq 0 && "$hits" -eq 2 ]] && cmp -s "$TMP/srv/body" "$TMP/rt/gradle-9.1.0.zip" \
+    || { ok=0; echo "      the download line: rc $r, $hits request(s); want the file after a cut connection, in 2 requests [$out]"; }
+  step 0 504 "$two"
   [[ "$r" -ne 0 && "$hits" -eq 1 ]] && grep -q 'FAILED' <<<"$out" \
     || { ok=0; echo "      the download and sha256 lines with a wrong file: rc $r, $hits request(s); want the sha256 check to fail [$out]"; }
 fi
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""
-ac "AC2 control-line.yml's own download line (real curl) gets the file after two 504s, in 3 requests; with its sha256 line, a wrong file fails the step" "$ok"
+ac "AC2 control-line.yml's own download line (real curl) gets the file after two 504s (3 requests) and after a cut connection (2 requests); with its sha256 line, a wrong file fails the step" "$ok"
 
-# ---------- AC3: tests/stress/warm_t101.sh ----------
+# ---------- AC3: tests/stress/warm_t101.sh, run in a copy of the tree ----------
 ok=1
-# stub <dir> <failures before success, or 'always'>: a gradle that fails with Gradle's resolve error, then passes
+# tree <dir> <regress.md text> [no-t101]: the warm script, common.sh and t101's test in a scratch tree
+tree() {
+  mkdir -p "$1/tests/stress" "$1/tests/ac" "$1/docs/cascade"
+  cp "$W" "$ROOT/tests/stress/common.sh" "$1/tests/stress/" 2>/dev/null
+  [[ "${3:-}" == no-t101 ]] || cp "$ROOT/tests/ac/t101_goal_verdict_cache.sh" "$1/tests/ac/"
+  printf '%s\n' "$2" > "$1/docs/cascade/regress.md"
+}
+LINE='REGRESS: bash tests/ac/t101_goal_verdict_cache.sh'
+# stub <dir> <bddWarm failures before success, or 'always'> [nolist]: a gradle that fails with Gradle's resolve error,
+# then passes; its t101Files call lists both jars (with nolist: only the launcher)
 stub() {
   mkdir -p "$1"; : > "$1/calls"
   cat > "$1/gradle" <<SH
 #!/usr/bin/env bash
 echo "\$*" >> "$1/calls"; cp build.gradle "$1/seen.gradle" 2>/dev/null; cp settings.gradle "$1/seen.settings" 2>/dev/null
-n=\$(wc -l < "$1/calls" | tr -d ' ')
+if [[ " \$* " == *" t101Files "* ]]; then
+  [[ "${3:-}" == nolist ]] || echo "T101FILE junit-jupiter-5.10.2.jar"
+  echo "T101FILE junit-platform-launcher-1.10.2.jar"; exit 0
+fi
+n=\$(grep -c bddWarm "$1/calls")
 if [[ "$2" == always || "\$n" -le "$2" ]]; then
   echo "FAILURE: Build failed with an exception."
   echo "> Could not resolve all files for configuration ':testCompileClasspath'."
@@ -162,48 +183,68 @@ SH
 if [[ ! -f "$W" ]]; then
   ok=0; echo "      no tests/stress/warm_t101.sh"
 else
+  T="$TMP/tree"; tree "$T" "$LINE"; TW="$T/tests/stress/warm_t101.sh"
   mkdir -p "$TMP/wt"
   stub "$TMP/s2" 2
-  o="$(TMPDIR="$TMP/wt" STRESS_WARM_WAIT="0 0 0" bash "$W" "$TMP/s2/gradle" 2>&1)"; r=$?
-  c="$(grep -c . "$TMP/s2/calls")"
-  [[ "$r" -eq 0 && "$c" -eq 3 ]] && grep -q 'WARM retry 1/4' <<<"$o" && grep -q 'WARM retry 2/4' <<<"$o" \
-    && ! grep -q 'WARM retry 3/4' <<<"$o" && grep -q '^WARM OK' <<<"$o" && ! grep -q 'WARM FAIL' <<<"$o" \
-    || { ok=0; echo "      a Gradle that fails twice, then passes: rc $r, $c call(s); want WARM retry 1/4 and 2/4, WARM OK, rc 0, 3 calls [$o]"; }
+  o="$(TMPDIR="$TMP/wt" STRESS_WARM_WAIT="0 0 0" bash "$TW" "$TMP/s2/gradle" 2>&1)"; r=$?
+  w="$(grep -c bddWarm "$TMP/s2/calls")"; f="$(grep -c t101Files "$TMP/s2/calls")"
+  [[ "$r" -eq 0 && "$w" -eq 3 && "$f" -eq 1 ]] && grep -q 'WARM retry 1/4' <<<"$o" && grep -q 'WARM retry 2/4' <<<"$o" \
+    && ! grep -q 'WARM retry 3/4' <<<"$o" && grep -q '^WARM OK' <<<"$o" && ! grep -qE 'WARM (FAIL|SKIP)' <<<"$o" \
+    || { ok=0; echo "      a Gradle that fails twice, then passes: rc $r, $w bddWarm and $f t101Files call(s); want WARM retry 1/4 and 2/4, WARM OK, rc 0, 3 and 1 [$o]"; }
   grep -q 'Could not resolve org.junit.jupiter:junit-jupiter:5.10.2' <<<"$o" \
     || { ok=0; echo "      a retry line does not name Gradle's 'Could not' line"; }
-  grep -qv -- 'bddWarm' "$TMP/s2/calls" && { ok=0; echo "      a Gradle call without bddWarm: $(cat "$TMP/s2/calls")"; }
-  grep -q -- '--init-script' "$TMP/s2/calls" || { ok=0; echo "      the Gradle call has no --init-script (stress_warm's bddWarm)"; }
-  # t101's dependency lines, the same in the warm project
+  grep -vE 'bddWarm|t101Files' "$TMP/s2/calls" | grep -q . && { ok=0; echo "      a Gradle call that is neither bddWarm nor t101Files: $(cat "$TMP/s2/calls")"; }
+  grep bddWarm "$TMP/s2/calls" | grep -vq -- '--init-script' && { ok=0; echo "      a bddWarm call has no --init-script (stress_warm)"; }
+  grep t101Files "$TMP/s2/calls" | grep -vq -- '--offline' && { ok=0; echo "      the t101Files call is not --offline (it must prove the cache, not download)"; }
+  grep -n . "$TMP/s2/calls" | grep t101Files | grep -vq "^4:" && { ok=0; echo "      the t101Files call is not the one after the last bddWarm"; }
+  # its own settings.gradle: else Gradle looks for one in a parent folder and can build another project
+  grep -qE "^rootProject\.name *= *'[^']+'" "$TMP/s2/seen.settings" 2>/dev/null \
+    || { ok=0; echo "      the warm project has no settings.gradle with its rootProject.name"; }
+  # t101's plugin, repository and dependency lines, the same in the warm project
   python3 -B - "$ROOT/tests/ac/t101_goal_verdict_cache.sh" "$TMP/s2/seen.gradle" > "$TMP/o3" 2>&1 <<'PY' || ok=0
 import re, sys
 def deps(text):
     return sorted({re.sub(r"\s+", " ", l.strip()) for l in text.split("\n")
-                   if re.search(r"mavenCentral\(\)|^\s*testImplementation |^\s*testRuntimeOnly ", l)})
+                   if re.search(r"mavenCentral\(\)|^\s*apply plugin: |^\s*testImplementation |^\s*testRuntimeOnly ", l)})
 t101 = open(sys.argv[1], encoding="utf-8").read()
 m = re.search(r"cat > \"\$D/build\.gradle\" <<'EOF'\n(.*?)\nEOF\n", t101, re.S)
 try: seen = open(sys.argv[2], encoding="utf-8").read()
 except OSError: seen = ""
 want, got = deps(m.group(1)) if m else [], deps(seen)
 if not want or want != got:
-    print(f"      the warm project's dependency lines {got} are not t101's {want}"); sys.exit(1)
+    print(f"      the warm project's plugin and dependency lines {got} are not t101's {want}"); sys.exit(1)
 PY
   cat "$TMP/o3"
-  # its own settings.gradle: else Gradle looks for one in a parent folder and can build another project
-  grep -qE "^rootProject\.name *= *'[^']+'" "$TMP/s2/seen.settings" 2>/dev/null \
-    || { ok=0; echo "      the warm project has no settings.gradle with its rootProject.name"; }
   stub "$TMP/sa" always
-  o="$(TMPDIR="$TMP/wt" STRESS_WARM_WAIT="0 0 0" bash "$W" "$TMP/sa/gradle" 2>&1)"; r=$?
-  c="$(grep -c . "$TMP/sa/calls")"
-  [[ "$r" -eq 1 && "$c" -eq 4 ]] && grep -q 'WARM FAIL' <<<"$o" && grep -q 'WARM retry 3/4' <<<"$o" \
+  o="$(TMPDIR="$TMP/wt" STRESS_WARM_WAIT="0 0 0" bash "$TW" "$TMP/sa/gradle" 2>&1)"; r=$?
+  w="$(grep -c bddWarm "$TMP/sa/calls")"; f="$(grep -c t101Files "$TMP/sa/calls")"
+  [[ "$r" -eq 1 && "$w" -eq 4 && "$f" -eq 0 ]] && grep -q 'WARM FAIL' <<<"$o" && grep -q 'WARM retry 3/4' <<<"$o" \
     && grep -q '^  .*Received status code 502' <<<"$o" && ! grep -q '^WARM OK' <<<"$o" \
-    || { ok=0; echo "      a Gradle that always fails: rc $r, $c call(s); want WARM FAIL with Gradle's last lines, rc 1, 4 calls [$o]"; }
+    || { ok=0; echo "      a Gradle that always fails: rc $r, $w bddWarm and $f t101Files call(s); want WARM FAIL with Gradle's last lines, rc 1, 4 and 0 [$o]"; }
+  stub "$TMP/sn" 0 nolist
+  o="$(TMPDIR="$TMP/wt" STRESS_WARM_WAIT="0 0 0" bash "$TW" "$TMP/sn/gradle" 2>&1)"; r=$?
+  [[ "$r" -eq 1 ]] && grep -q 'WARM FAIL' <<<"$o" && grep -q 'junit-jupiter-5.10.2.jar' <<<"$o" && ! grep -q '^WARM OK' <<<"$o" \
+    || { ok=0; echo "      an offline run that does not list junit-jupiter-5.10.2.jar: rc $r; want WARM FAIL naming it, rc 1 [$o]"; }
   for args in "" "$TMP/none/gradle" "$TMP/s2/gradle extra"; do
-    o="$(bash "$W" $args 2>&1)"; r=$?
+    o="$(bash "$TW" $args 2>&1)"; r=$?
     [[ "$r" -eq 64 ]] && grep -q 'usage:' <<<"$o" || { ok=0; echo "      warm_t101.sh ${args:-(no gradle)}: rc $r [$o]; want usage, exit 64"; }
   done
+  # t101 not in the suite: WARM SKIP, no Gradle call
+  n=0
+  for case in "no-line|# REGRESS: bash tests/ac/t101_goal_verdict_cache.sh" "indented| $LINE" "other-file|${LINE}x" \
+              "no-t101-file|$LINE"; do
+    n=$((n + 1)); K="$TMP/skip$n"; tree "$K" "REGRESS: bash tests/lint.sh"$'\n'"${case#*|}" "$([[ "${case%%|*}" == no-t101-file ]] && echo no-t101)"
+    stub "$TMP/k$n" 0
+    o="$(TMPDIR="$TMP/wt" bash "$K/tests/stress/warm_t101.sh" "$TMP/k$n/gradle" 2>&1)"; r=$?
+    [[ "$r" -eq 0 && ! -s "$TMP/k$n/calls" ]] && grep -q '^WARM SKIP' <<<"$o" \
+      || { ok=0; echo "      ${case%%|*}: rc $r, $(grep -c . "$TMP/k$n/calls") Gradle call(s); want WARM SKIP, rc 0, no call [$o]"; }
+  done
+  tree "$TMP/withargs" "$LINE --fast"; stub "$TMP/ka" 0
+  o="$(TMPDIR="$TMP/wt" STRESS_WARM_WAIT="0 0 0" bash "$TMP/withargs/tests/stress/warm_t101.sh" "$TMP/ka/gradle" 2>&1)"; r=$?
+  [[ "$r" -eq 0 ]] && grep -q '^WARM OK' <<<"$o" || { ok=0; echo "      a REGRESS line with arguments after t101's test: rc $r; want WARM OK [$o]"; }
   left="$(find "$TMP/wt" -mindepth 1 -maxdepth 1 2>/dev/null)"
   [[ -z "$left" ]] || { ok=0; echo "      warm_t101.sh left temp files: $left"; }
-  # a real Gradle, as t101 finds one: the dependencies land in the Gradle cache (no network when they are there)
+  # a real Gradle, as t101 finds one: WARM OK after the offline run lists both jars
   G="${BDD_T101_GRADLE:-}"
   if [[ -z "$G" ]]; then
     for g in "$HOME"/.gradle/wrapper/dists/gradle-*-bin/*/gradle-*/bin/gradle; do
@@ -213,7 +254,7 @@ PY
     done
   fi
   if [[ -n "$G" && -x "$G" ]] && command -v java >/dev/null; then
-    o="$(bash "$W" "$G" 2>&1)"; r=$?
+    o="$(STRESS_WARM_WAIT="0 0 0" bash "$TW" "$G" 2>&1)"; r=$?
     gh="${GRADLE_USER_HOME:-$HOME/.gradle}"
     [[ "$r" -eq 0 ]] && grep -q '^WARM OK' <<<"$o" && [[ -d "$gh/caches/modules-2/files-2.1/org.junit.jupiter/junit-jupiter/5.10.2" ]] \
       || { ok=0; echo "      warm_t101.sh with $G: rc $r; want WARM OK and junit-jupiter 5.10.2 in $gh/caches/modules-2 [$(tail -5 <<<"$o")]"; }
@@ -221,7 +262,7 @@ PY
     echo "      (no Gradle 8.5 to <9.2 or no JDK here: the real-Gradle part is not run)"
   fi
 fi
-ac "AC3 tests/stress/warm_t101.sh: t101's dependency lines; WARM retry k/4 then WARM OK; WARM FAIL with Gradle's last lines after 4; usage on a wrong command line; no temp files left; a real Gradle fills the cache" "$ok"
+ac "AC3 tests/stress/warm_t101.sh: its own settings.gradle and t101's plugin and dependency lines; WARM retry k/4, then an offline run lists both jars: WARM OK; WARM FAIL after 4 failures or a missing jar; WARM SKIP when t101 is not a REGRESS line; usage on a wrong command line; no temp files left; a real Gradle gives WARM OK" "$ok"
 
 # ---------- AC4: the regress job's steps; a product skips the new ones ----------
 python3 -B - "$ROOT" > "$TMP/o4" 2>&1 <<'PY'
@@ -277,8 +318,10 @@ if "continue-on-error" in text:
     bad.append("control-line.yml has continue-on-error (tests/i17_dune.sh T3: no step may soft-fail)")
 if lg is not None:
     s = S[lg]
-    for pat, what in ((r"^\s+if: \$\{\{ failure\(\) \}\}\s*$", "if: ${{ failure() }}"), (r"^\s+uses: actions/upload-artifact@v4\s*$", "upload-artifact@v4"),
-                      (r"^\s+path: \.cascade/regress/\*\.log\s*$", "path: .cascade/regress/*.log"),
+    for pat, what in ((r"^\s+if: \$\{\{ failure\(\) \|\| cancelled\(\) \}\}\s*$", "if: ${{ failure() || cancelled() }}"),
+                      (r"^\s+uses: actions/upload-artifact@v4\s*$", "upload-artifact@v4"),
+                      (r"^\s+path: \|\n\s+\.cascade/regress/\*\.log\n\s+~/\.gradle/daemon/\*/daemon-\*\.out\.log\s*$",
+                       "path: | with .cascade/regress/*.log and ~/.gradle/daemon/*/daemon-*.out.log"),
                       (r"^\s+include-hidden-files: true\s*$", "include-hidden-files: true"), (r"^\s+if-no-files-found: ignore\s*$", "if-no-files-found: ignore")):
         if not has(s, pat): bad.append(f"the line-log step lacks {what}")
 for b in bad: print("      " + b)
@@ -293,7 +336,7 @@ P="$TMP/prod"; mkdir -p "$P" && ( cd "$P" && git init -q )
 [[ -e "$P/tests/stress" ]] && { ok=0; echo "      install.sh ships tests/stress/ to a product (its regress job must skip the warm step)"; }
 cmp -s "$ROOT/.github/workflows/control-line.yml" "$P/.github/workflows/control-line.yml" \
   || { ok=0; echo "      the product's control-line.yml is not the pack's (the guarded steps are the ones a product skips)"; }
-ac "AC4 the regress job: cache, pinned Gradle, warm (a WARM FAIL fails the step), suite, receipt, line logs on failure; the new steps run only where tests/stress/warm_t101.sh is, and a product does not get it" "$ok"
+ac "AC4 the regress job: cache, pinned Gradle, warm (a WARM FAIL fails the step), suite, receipt, line and daemon logs on a failure or timeout; the new steps run only where tests/stress/warm_t101.sh is, and a product does not get it" "$ok"
 
 # ---------- AC5: docs and release 3.5.22 ----------
 python3 -B - "$ROOT" > "$TMP/o5" 2>&1 <<'PY'
@@ -305,7 +348,8 @@ def read(p):
 usage = read("USAGE.md")
 m = re.search(r"(?ms)^### B31\..*?(?=^### |\Z)", usage)
 b31 = " ".join(m.group(0).split()) if m else ""
-for needle in ("--retry-all-errors", "tests/stress/warm_t101.sh", "WARM FAIL", "regress-logs-", "actions/cache"):
+for needle in ("--retry-all-errors", "tests/stress/warm_t101.sh", "WARM FAIL", "WARM SKIP", "regress-logs-", "actions/cache",
+               "~/.gradle/daemon/*/daemon-*.out.log", "--max-time 120"):
     if needle not in b31: bad.append(f"USAGE.md §B31 does not name {needle!r}")
 for rel in ("docs/cascade/05b-t97-self-check-gate.md", "docs/cascade/05b-t121-ci-speed.md"):
     d = re.search(r"(?ms)^## Decisions\n(.*?)(?=^## |\Z)", read(rel))
@@ -323,6 +367,7 @@ c = re.search(r"(?ms)^## 3\.5\.22 .*?(?=^## |\Z)", read("CHANGELOG.md"))
 if not c: bad.append("CHANGELOG.md has no ## 3.5.22 section")
 else:
     for needle in ("--retry-all-errors", "tests/stress/warm_t101.sh", "actions/cache", "regress-logs-", "gradle_step.txt",
+                   "~/.gradle/daemon/*/daemon-*.out.log", "WARM SKIP",
                    "gradle_runner_block.txt", "t97_self_check_gate.sh"):
         if needle not in c.group(0): bad.append(f"the 3.5.22 entry does not name {needle!r}")
 readme = read("README.md")

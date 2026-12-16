@@ -64,7 +64,7 @@ stage 11 is READY and signed, the gate needs `REGRESS n/n`, so `self-check` cann
   A product that wants fewer billed minutes can edit its copy; `bdd check .` then reports the drift, as for any edit.
 - **2026-12-16, human decision (05b t129-ci-network-retry, asked at its GENERATE hop):** the pinned Gradle steps
   (`tests/fixtures/t121/gradle_step.txt`, `tests/fixtures/t121/gradle_runner_block.txt`) pin the `curl` line with
-  `--retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 300`. The checksums and the rest of
+  `--retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 120`. The checksums and the rest of
   each step do not change. The `regress` job also gets a cache step, a warm-up step and a line-log upload (t129);
   the shard split, the receipts and the join do not change.
 

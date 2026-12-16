@@ -192,3 +192,10 @@ shown, `NO MATCH` shown, order by id, a cap of 4, no scope filter (AC1–AC6); r
 AC6); a cap in characters, stop at the first lesson that does not fit (AC3); a hook cap in characters, a hook cap of
 401 bytes, the exit code not checked in the hook, no byte cap in the hook (AC6); no strip in `install.sh`, a shallow
 nightly regress job, a `BUDGET_PAD` that does nothing (AC7).
+
+## Decisions
+
+- **2026-12-15 (05b t121-ci-speed):** The nested run of another slice's test now starts with `bdd_nested_skip <name>`
+  (`tests/lib/nested.sh`). It skips that run only when the regression run executes `bash tests/ac/<name>.sh` as its
+  own line (`BDD_REGRESS_LINES`); then that line proves the same thing in the same run. Outside a regression run, and
+  under `/loop`, nothing changes. No assertion is removed. The `.oracle` manifest is now stale.

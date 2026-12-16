@@ -1,0 +1,2 @@
+bash "$ROOT/tests/ac/t104_pattern_report.sh" >"$TMP/t104.out" 2>&1 || { ok=0; grep -E '^FAIL' "$TMP/t104.out" | sed 's/^/      /'; }
+bdd_nested_skip t104_pattern_report || bash "$ROOT/tests/ac/t104_pattern_report.sh" >"$TMP/t104.out" 2>&1 || { ok=0; grep -E '^FAIL' "$TMP/t104.out" | sed 's/^/      /'; }

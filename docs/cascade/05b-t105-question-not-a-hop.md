@@ -152,3 +152,10 @@ Each AC runs the real hooks on a copy of this tree with its own git repository.
 | AC6 | Red twin: a hook that reads the reply text (`?` at the end) lets a hop that wrote a file pass; the real hook does not | 2, 3 |
 | AC7 | The record is in the git dir, the tree is unchanged, the prompt context is byte-identical to the same hook with the record call removed, each hook takes under 5 s | 1, 5, 9 |
 | AC8 | t107, t106 and t63 tests pass (t63 with the probe of item 4a); `USAGE.md` B26; release 3.5.9 or later | 4a, 13, 14 |
+
+## Decisions
+
+- **2026-12-15 (05b t121-ci-speed):** The nested run of another slice's test now starts with `bdd_nested_skip <name>`
+  (`tests/lib/nested.sh`). It skips that run only when the regression run executes `bash tests/ac/<name>.sh` as its
+  own line (`BDD_REGRESS_LINES`); then that line proves the same thing in the same run. Outside a regression run, and
+  under `/loop`, nothing changes. No assertion is removed. The `.oracle` manifest is now stale.

@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BDD Canvas Review</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header id="canvas-header" class="canvas-header">
+    <div class="brand">
+      <h1 class="brand-title">BDD Canvas Review</h1>
+      <span id="context-meta" class="context-meta">Loading context…</span>
+    </div>
+    <div class="toolbar" role="toolbar" aria-label="Canvas controls">
+      <div class="tabs" role="tablist" aria-label="Diagram view">
+        <button id="tab-before" type="button" role="tab" aria-selected="false">Before</button>
+        <button id="tab-after" type="button" role="tab" aria-selected="true" class="active">After</button>
+      </div>
+      <div class="zoom-controls">
+        <button id="btn-zoom-in" type="button" aria-label="Zoom in">Zoom +</button>
+        <button id="btn-zoom-out" type="button" aria-label="Zoom out">Zoom −</button>
+        <button id="btn-fit" type="button" aria-label="Reset view">Fit</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="auth-banner" class="offline-banner" role="alert" hidden></div>
+  <div id="offline-banner" class="offline-banner" role="alert" hidden>
+    Connection interrupted — unsent drafts are preserved. Reconnecting…
+  </div>
+
+  <main class="workspace">
+    <section id="canvas-stage" class="canvas-stage" aria-label="Architecture diagram">
+      <svg id="graph-svg" class="graph-svg" viewBox="0 0 900 520" role="img" aria-label="Architecture graph"></svg>
+    </section>
+
+    <aside id="inspector" class="inspector" aria-label="Component inspector">
+      <section class="panel">
+        <h2>Component</h2>
+        <div id="inspector-body" class="panel-body">Select a node to inspect details and ask anchored questions.</div>
+      </section>
+      <section class="panel">
+        <h2>Source References</h2>
+        <div id="inspector-sources" class="panel-body"></div>
+      </section>
+      <section class="panel">
+        <h2>Domain Laws</h2>
+        <div id="inspector-laws" class="panel-body"></div>
+      </section>
+      <section class="panel">
+        <h2>Anchored Threads</h2>
+        <div id="inspector-threads" class="panel-body"></div>
+        <div id="stream-preview" class="stream-preview" aria-live="polite"></div>
+        <form id="composer-form" class="composer-form">
+          <label for="composer-kind" class="sr-only">Feedback kind</label>
+          <select id="composer-kind" name="kind">
+            <option value="question">Question</option>
+            <option value="concern">Concern</option>
+          </select>
+          <label for="composer-input" class="sr-only">Ask about the selected node</label>
+          <textarea id="composer-input" rows="3" placeholder="Ask an anchored question about the selected node…"></textarea>
+          <div class="composer-actions">
+            <button id="composer-send" type="submit">Send</button>
+            <span id="composer-status" class="composer-status" role="status" aria-live="polite"></span>
+          </div>
+        </form>
+      </section>
+      <section class="panel">
+        <h2>BDD Evidence &amp; Freshness</h2>
+        <div id="inspector-evidence" class="panel-body"></div>
+      </section>
+      <section id="editor-panel" class="panel">
+        <h2>Propose Graph Edits</h2>
+        <div id="reconciliation-banner" class="reconciliation-banner"></div>
+        <div class="editor-history">
+          <button id="btn-undo" type="button" disabled>Undo</button>
+          <button id="btn-redo" type="button" disabled>Redo</button>
+          <span id="editor-status" class="composer-status" role="status" aria-live="polite"></span>
+        </div>
+        <div class="editor-group">
+          <label for="edit-node-title" class="sr-only">Node title</label>
+          <input id="edit-node-title" type="text" placeholder="Component title">
+          <label for="edit-node-kind" class="sr-only">Node kind</label>
+          <input id="edit-node-kind" type="text" value="service" placeholder="Kind (service, store, queue)">
+          <label for="edit-node-desc" class="sr-only">Node description</label>
+          <textarea id="edit-node-desc" rows="2" placeholder="Component description"></textarea>
+          <div class="editor-actions">
+            <button id="btn-add-node" type="button">Add Node</button>
+            <button id="btn-save-node" type="button">Save Node</button>
+            <button id="btn-delete-node" type="button">Delete Node</button>
+          </div>
+        </div>
+        <div class="editor-group">
+          <label for="edit-edge-from" class="sr-only">Edge source</label>
+          <select id="edit-edge-from" aria-label="Edge from"></select>
+          <label for="edit-edge-to" class="sr-only">Edge target</label>
+          <select id="edit-edge-to" aria-label="Edge to"></select>
+          <label for="edit-edge-label" class="sr-only">Edge label</label>
+          <input id="edit-edge-label" type="text" placeholder="Edge label">
+          <label for="edit-edge-delivery" class="sr-only">Edge delivery</label>
+          <select id="edit-edge-delivery" aria-label="Edge delivery">
+            <option value="direct">direct</option>
+            <option value="async">async</option>
+            <option value="unspecified">unspecified</option>
+          </select>
+          <div class="editor-actions">
+            <button id="btn-add-edge" type="button">Add Edge</button>
+          </div>
+          <label for="edit-edge-select" class="sr-only">Select existing edge</label>
+          <select id="edit-edge-select" aria-label="Existing edges"></select>
+          <div class="editor-actions">
+            <button id="btn-save-edge" type="button">Save Edge</button>
+            <button id="btn-delete-edge" type="button">Delete Edge</button>
+          </div>
+        </div>
+      </section>
+      <section id="export-panel" class="panel">
+        <h2>Export &amp; Capture</h2>
+        <div class="editor-actions">
+          <button id="btn-export-json" type="button">Export JSON</button>
+          <button id="btn-export-md" type="button">Export Markdown</button>
+          <button id="btn-export-svg" type="button">Export SVG</button>
+        </div>
+        <div id="export-status" class="composer-status" role="status" aria-live="polite"></div>
+      </section>
+      <section class="panel review-guidance">
+        <h2>Review Flow</h2>
+        <div id="review-action" class="panel-body">Review feedback only — sign hop transitions and approvals in your terminal BDD flow.</div>
+      </section>
+    </aside>
+  </main>
+
+  <section id="review-drawer" class="review-drawer" aria-label="Review findings and alerts">
+    <div class="drawer-col">
+      <h3>Orphaned Threads</h3>
+      <div id="drawer-orphans" class="drawer-body"></div>
+    </div>
+    <div class="drawer-col">
+      <h3>Spec Critique Findings</h3>
+      <div id="drawer-findings" class="drawer-body"></div>
+    </div>
+    <div class="drawer-col">
+      <h3>Alerts &amp; Approvals</h3>
+      <div id="drawer-alerts" class="drawer-body"></div>
+    </div>
+  </section>
+
+  <footer id="canvas-footer" class="canvas-footer">
+    <span id="agent-status" class="agent-status">Connecting…</span>
+    <span class="footer-note">Loopback 127.0.0.1 only • Read-only BDD context</span>
+  </footer>
+
+  <script src="/evidence.js" defer></script>
+  <script src="/editor.js" defer></script>
+  <script src="/export.js" defer></script>
+  <script src="/review.js" defer></script>
+</body>
+</html>

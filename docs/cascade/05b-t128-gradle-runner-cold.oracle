@@ -1,0 +1,5 @@
+# t128-gradle-runner-cold frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+# fails-before-fix: yes
+9840465befaee08252e9d59178523878d68ca8b084d971d5036b9916eefd59cf  tests/ac/t128_gradle_runner_cold.sh
+run: bash tests/ac/t128_gradle_runner_cold.sh
+run: bash tests/mutants.sh

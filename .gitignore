@@ -16,3 +16,4 @@ evals/fixtures/*/.cascade/
 .worktrees/
 .cascade/*.out
 .cascade/builders
+.cascade/canvas/

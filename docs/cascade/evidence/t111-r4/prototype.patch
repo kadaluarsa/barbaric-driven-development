@@ -1,0 +1,22 @@
+diff --git a/canvas/cli.py b/canvas/cli.py
+index 4753226..1fe5571 100644
+--- a/canvas/cli.py
++++ b/canvas/cli.py
+@@ -61,6 +61,9 @@ def require_evidence(repo: Path, host: str) -> None:
+     if changed:
+         detail = ", ".join(f"{k} {evidence.get(k)!r} -> {current[k]!r}" for k in changed)
+         raise CliError(f"stale_probe: live evidence no longer matches ({detail}); run the live probe again")
++    if read_only_phase(repo) and not evidence.get("read_only"):
++        raise CliError("stale_probe: live evidence comes from a phase that allows writes (phase scope not shown); "
++                       "run the live probe again in this phase")
+ 
+ 
+ def owner_call(repo: Path, payload: dict, timeout: float | None = 30.0) -> dict:
+@@ -91,6 +94,7 @@ def cmd_probe(args, repo: Path) -> dict:
+     result.live_verified = result.hooks_verified = result.auth_ok = True
+     result.details = details
+     record = {**result.as_dict(), "repo": str(repo), "executable": adapter.executable_path(),
++              "read_only": read_only_phase(repo),
+               "probed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+     path = probe_file(repo, args.host)
+     path.parent.mkdir(parents=True, exist_ok=True)

@@ -24,6 +24,7 @@ TIMING=0
 fail=0
 t() { if [[ "$2" -eq 1 ]]; then echo "PASS  $1  $3"; else echo "FAIL  $1  $3"; fail=1; fi; }
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+source "$ROOT/tests/stress/common.sh"; stress_glog_init   # t128: GRADLE LOG on a FAIL
 [[ $# -gt 0 ]] || set -- gradle
 
 jtest() {  # jtest <dir> <module> <class> <body of the one test>
@@ -101,7 +102,9 @@ EOF
     for ((i = 0; i < extra; i++)); do law "D$((100 + i))" "timing law $i" :core:test "p.X${i}Test"; done
     echo "</EDIT>"; echo; echo "## Locked decisions"; echo; echo "<EDIT>"; echo "- DSHARP_GRADLE_HARNESS: on — locked 2026-10-20 — reason: stress fixture"; echo "</EDIT>"
   } > "$d/docs/cascade/envelope.md"
+  stress_log_gradlew "$d"        # t128: a copy of each gradlew run to $STRESS_GLOG
   ( cd "$d" && git init -q && printf '.gradle/\nbuild/\n*/build/\n.cascade/\ninvocations.log\n' > .gitignore && git add -A && git commit -qm init )
+  stress_warm "$d" || return 1   # t128: resolve the test dependencies before any build of the fixture
 }
 score() {  # score <dir> [env words…]  -> DSHARP lines on stdout; invocations in <dir>/inv.<n>
   local d="$1"; shift

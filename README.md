@@ -55,10 +55,16 @@ Then open any repo and type what you want built. That's the install.
 | Signed, measured lessons | [Lessons](USAGE.md#b24-lessons-sign-one-then-see-whether-it-worked-t106) | `tests/ac/t106_lessons.sh` |
 | Lesson recall and the context budget (law D1) | [Recall](USAGE.md#b25-lesson-recall-and-the-context-budget-t107) | `tests/ac/t107_lesson_recall.sh` |
 | A question is not a hop | [Stop hook](USAGE.md#b26-a-question-is-not-a-hop-t105) | `tests/ac/t105_question_not_a_hop.sh` |
+| Optional connected canvas review, evidence, editing & capture | [Canvas review](USAGE.md#b30-optional-connected-canvas-review-evidence-editing--capture-t111t116), [canvas spec](docs/cascade/canvas-spec.md) | `tests/ac/t111_canvas_session_bridge.sh`, `tests/ac/t112_canvas_review.sh`, `tests/ac/t113_canvas_hardening.sh`, `tests/ac/t114_canvas_evidence.sh`, `tests/ac/t115_canvas_editor.sh`, `tests/ac/t116_canvas_capture.sh`, `tests/ac/t117_canvas_state_ignore.sh`, `tests/ac/t118_canvas_entry_points.sh`, `tests/ac/t119_canvas_reentry.sh`, `tests/ac/t120_canvas_spec_publish.sh`, `tests/ac/t120_stage10_punch.sh` |
+
+**Canvas entry points.** Standalone: `bdd canvas <subcommand>`. Plugin: `/canvas <subcommand>` in Claude Code. Pack
+checkout: `python3 -m canvas <subcommand>`. Upgrading from 3.5.13 or earlier? Run `bash <pack>/install-global.sh` once —
+the old `bdd` script cannot update itself; after that, `bdd upgrade` keeps it current
+([Canvas review](USAGE.md#b30-optional-connected-canvas-review-evidence-editing--capture-t111t116)).
 
 Each T# is mapped to its implementation and acceptance test in [`CONTROL-LINE.md`](CONTROL-LINE.md); later slices name
-their acceptance test directly. Current release: **3.5.9**. Releases: t96 in 3.5.1, t99 in 3.5.2, t101 in 3.5.3, t102 in 3.5.4,
-t103 in 3.5.5, t104 in 3.5.6, t106 in 3.5.7, t107 in 3.5.8 and t105 in 3.5.9, all in [`CHANGELOG.md`](CHANGELOG.md).
+their acceptance test directly. Current release: **3.5.22**. Releases: t96 in 3.5.1, t99 in 3.5.2, t101 in 3.5.3, t102 in 3.5.4,
+t103 in 3.5.5, t104 in 3.5.6, t106 in 3.5.7, t107 in 3.5.8, t105 in 3.5.9, t108 in 3.5.10, t109 in 3.5.11, t110 in 3.5.12, t111–t117 in 3.5.13, t118 in 3.5.14, t119 in 3.5.15, t120 in 3.5.16, t121 in 3.5.17, t125 in 3.5.18, t128 in 3.5.19, t126 in 3.5.20, t127 in 3.5.21 and t129 in 3.5.22, all in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Measured, not asserted
 

@@ -1,0 +1,5 @@
+# t113-canvas-hardening frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+49e7b3787d992df8bbba33bcde7ae9a9567546cbb1d5068940af371064f7f1b3  tests/ac/t113_canvas_hardening.sh
+da07d4ddfbf697e6ae86833f10416af63bd47e74b756a9373be6996999868873  tests/fixtures/t113/check_ui_hardening.mjs
+run: bash tests/ac/t113_canvas_hardening.sh
+run: bash tests/mutants.sh

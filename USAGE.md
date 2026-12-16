@@ -75,7 +75,7 @@ citation; its full tool stream contained only read commands and its disposable g
 authentication, OpenCode timed out with a dirty disposable tree, and Gemini CLI and Zed were
 unavailable. The other clients have an available skill format, with read-only behavior unverified.
 
-Run `/doctor` (or `bdd doctor`) after a clone, an upgrade or a bad merge: it walks the enforcement layers in I18 order and prints `DOCTOR k/n`, so a dead layer shows up now rather than the next time a guard silently fails to fire. `bdd check` verifies the shipped *files*; doctor asks whether the pipeline still *works* — the difference that matters most is `core.hooksPath`, which is git config and does not travel with a clone.
+Run `/doctor` (or `bdd doctor`) after a clone, an upgrade or a bad merge: it walks the enforcement layers in I18 order and prints `DOCTOR k/n`, so a dead layer shows up now rather than the next time a guard silently fails to fire. `bdd check` verifies the shipped *files*; doctor asks whether the pipeline still *works* — the difference that matters most is `core.hooksPath`, which is git config and does not travel with a clone. Before its score, doctor prints one advisory line, `SUITE COST  REGRESS <n> lines, ~<m> min serial, ~<s> min per shard (<N> shards); AUDIT <r> rows, <d> distinct test commands` (t127), and `tests/barbar.sh merge` prints it before its verdict: the minutes come from `docs/cascade/regress-durations.tsv` (60 s for a line it does not list), and `over <workflow>/<job> limit (<L> min): retire or merge lines (human)` shows when the CI job that runs the suite would pass its `timeout-minutes`. No gate reads it; only you retire or merge a `REGRESS:` line.
 
 Need the pipeline out of the way while you debug something unrelated? `bdd disable` stands down Layer 1 (git hooks) and Layer 2 (agent hooks) and records exactly what it replaced under `.cascade/disabled/`; `bdd enable` puts both back byte-for-byte. **It never touches Layer 0.** CI still runs the farm and the merge gate still refuses, so work done while disabled cannot merge — a disable that reached Layer 0 would be a merge bypass with a friendly name. Every status surface (`bdd status`, `/doctor`, `bdd check`, the session seam) leads with `BDD DISABLED` so a forgotten stand-down cannot pass for a green pipeline, and `.cascade/disabled/` is gitignored so it stays local to you.
 
@@ -685,7 +685,7 @@ then halts. **Stage 11 (READY) and merge can never be signed onto a list**: `aut
 
 **Autopilot protocol** (`/barbar auto`): `python3 tests/lib/autopilot.py --status .` → `off` (stop: only a human signs the list) · `off-list <HOP> <stage> <slice>` (an open hop not on the list: its edges are the human's; since 3.1.0, t87) · `stale accepted: …; remaining: …` (the list's first entry was already accepted: propose emptying or re-signing the line, start nothing; t87) · `done` (write `AUTOPILOT HALT: list complete`, stop, and after the accept propose emptying the line) · `next <HOP> <stage> <slice>` → do that hop, then advance the envelope to exactly that edge (the hooks verify: the spec doc `docs/cascade/<stage>-<slice>.md` — that exact name, since 2.1.0 — before EXECUTE, `loop.sh` n/n before the next slice), repeat. **HALT** — last line `AUTOPILOT HALT: <reason>` — when a law is RED/THEATER/UNPROVEN and only a human can change it, an edge is blocked, or a slice contradicts a law. Never work around a block.
 
-**When the human asks for a feature and no hop is running:** write a one-paragraph brief per slice into `docs/cascade/05b-briefs.md`; propose the edge in the envelope (`AUTOPILOT: 05b <slug>`, or `CURRENT_HOP: GENERATE` for one hop); the dialog is their signature; commit; proceed. If it's a question, just answer.
+**When the human asks for a feature and no hop is running:** write a one-paragraph brief per slice into `docs/cascade/05b-briefs.md` (a head line `- <slug>:` and indented continuation lines, no line over 1800 characters); propose the edge in the envelope (`AUTOPILOT: 05b <slug>`, or `CURRENT_HOP: GENERATE` for one hop); the dialog is their signature; commit; proceed. If it's a question, just answer.
 
 **When no BDD is installed in the repo** (plugin active): offer `bash $BDD_PLUGIN_ROOT/install.sh .`; their approval of that command is consent; commit `cascade: install`; then the flow above.
 
@@ -741,7 +741,8 @@ Since 3.5.4 a hop reads ranges of the pipeline doc and `CONTROL-LINE.md`, not bo
   refuses, and changes nothing, when either file has uncommitted changes or a slug is in both. `tests/goal.sh reset`
   runs it at every EXECUTE start; a refusal prints `goal: briefs archive skipped — …` and the reset goes on. New briefs
   still go into `05b-briefs.md`. `bash tests/briefs.sh find <slug>` prints where a brief is; the recall index,
-  `[diverge]` and the `[bug-fix]` oracle gate read the live file, then the archive.
+  `[diverge]` and the `[bug-fix]` oracle gate read the live file, then the archive. `bash tests/briefs.sh lines` (t126)
+  names each line of the live file longer than 1800 characters and exits 1; `tests/lint.sh` runs it.
 
 ### B22. Where a log line came from (t103)
 
@@ -852,3 +853,130 @@ hook asks for no edge line and logs `stop_guard PASS` instead of `NOEDGE`.
 - **Fallback.** No record for the session (a host that runs only the Stop hook), a git failure, or a fingerprint that
   takes more than 3 s: the hook judges as before t105. The prompt context does not change.
 - **Not counted.** Files git ignores outside `.cascade/`, and writes inside a nested git repository.
+
+### B27. Work in flight (t108)
+
+The Stop hook never asks for an edge line that the edge's own check would refuse.
+
+- **Work in flight.** On an EXECUTE loop stage (05b, 06–09), while a live process holds `<git dir>/cascade-loop.lock`
+  (the lock `tests/loop.sh` takes; a dead or unreachable pid, or no pid after one minute, is no lock), a stop with no
+  edge line passes and logs `stop_guard PASS … work in flight`. Only on Claude Code, where a finished background job
+  starts the agent again; on Codex and plugin hosts the old verdict holds.
+- **Unfinished step.** With no work in flight, the hook names the step still owed instead of the edge: a red spec gate
+  on GENERATE 05b (finish the critique and the oracle), no loop receipt for this tree (run `bash tests/loop.sh`), or a
+  red switch gate (do the Switch review). The nudge keeps the edge line for after the step and never says "Print it
+  now". Its log verdict is `UNFINISHED`, counted by `tests/patterns.sh` under its own key.
+- **No verdict is weaker.** Green gates, stage 10 (its audit is too slow for a stop), EXECUTE 01–04 and 11, and every
+  other GENERATE stage get the old nudge and `NOEDGE`. The edge checks themselves do not change.
+
+### B28. Oracle strength: mutants of this hop's change (t109)
+
+The frozen oracle (t89) is the exam; `bash tests/mutants.sh` measures how strong it is, with the same verdicts for
+every model.
+
+- **What runs.** On EXECUTE 05b, a script (never an agent) makes mutants from the lines this hop added since the
+  commit that opened it: a flipped comparison or boolean, a swapped `and`/`or` (`&&`/`||`), a dropped `not` (`!`), a
+  deleted statement. Not mutated: `*.md`, `docs/`, the frozen oracle, docstrings, heredoc bodies, quotes and comments.
+  The frozen manifest's `run:` lines judge each mutant; a failing or timed-out line kills it. It prints one `MUTANT`
+  line per mutant and `MUTANTS k/n killed`.
+- **In place.** Each mutant is one line written into the real working tree, so ignored build inputs and caches stay.
+  The original is kept in `<git dir>/cascade-mutants-backup/` and written back after each run, on exit, on a signal,
+  and at the next start if a run was killed. A lock (`<git dir>/cascade-mutants.lock`) stops a second run. Each write
+  sets the file's mtime to the later of now and the old mtime + 2 s, so a build that compares mtimes never reuses the
+  previous result. The judge gets the caller's environment without `GIT_DIR`/`GIT_WORK_TREE`. Do not edit files while
+  it runs.
+- **The binding.** Once a repository ships `tests/mutants.sh`, the GENERATE 05b gate needs the exact manifest line
+  `run: bash tests/mutants.sh`, so the loop runs it and a survivor keeps `LOOP n/n` (and the accept edge) away.
+- **A survivor.** Two answers: a stronger oracle (send the slice back to GENERATE; a test added on EXECUTE does not
+  count), or a row `| <id> | equivalent <reason> |` in `docs/cascade/05b-<slug>-mutants.md` that the human signs.
+  These rows are human-owned like LESSON lines: pre-commit and the agent hook refuse an unsigned change, and a row
+  counts only when committed.
+- **Signed settings.** Inside `<EDIT>` in `docs/cascade/envelope.md`, at HEAD and in the working tree alike:
+  `- MUTANTS: off` (opt out; separate from `- ORACLE: off`), `- MUTANTS_MAX: <n>` (default 40: the lowest ids are
+  judged and the count says `(the n lowest ids of N)`), `- MUTANTS_TIMEOUT: <s>` (default 600 per run line).
+  Environment variables of these names are ignored.
+- **Cost.** About (mutants + 1) × the oracle's time, on every loop pass.
+### B29. Lesson escalation (t110)
+
+A signed lesson (B24) is a line of prompt text, and an agent can ignore it. When its event keeps happening after the
+lesson's day, a prompt line is not enough: the event needs a check (a hook rule or a test) that refuses it.
+`bash tests/patterns.sh` says so, with the same answer for every model.
+
+- **The mark.** A lesson is `ESCALATE` when it has 3 or more hops (of its scope) after its `since:` day and either 2
+  or more events after that day, or, from 10 hops after, 1 or more events at a rate not below the rate before (with
+  one or more hops before). The mark beside the rates (NOT WORKING, WORKING, NEW, SETTLED) does not change it.
+- **The line.** `ESCALATE L<n>  <actor> <verdict>  after: <a> in <ha> hops  …` comes after the `LESSON` lines, in id
+  order. No other line changes, and `--recall` (B25) does not change.
+- **The draft.** `tests/patterns.sh --propose` adds one `BRIEF  - lesson-l<n>-check: [feature] …` line per ESCALATE
+  lesson, then `BRIEFS: k`. It goes to stdout only. Paste the text after `BRIEF  ` into
+  `docs/cascade/05b-briefs.md` to ask for that check, or drop it. Nothing is signed or built, and the lesson stays
+  until you remove it.
+- **The code.** The rule and the text are in `tests/lib/escalate.py`, so `bash tests/mutants.sh` (B28) can test them.
+
+### B30. Optional connected canvas review, evidence, editing & capture (t111–t116)
+
+The interactive architecture canvas is an optional, loopback-only (`127.0.0.1`) review surface layered beside the
+existing BDD flow. Turning it off or deleting `canvas/` never changes any BDD hook, gate, or law (`D1` prompt budget is
+untouched).
+
+- **Entry point.** Each subcommand emits JSON on stdout and exits nonzero on error (`serve --foreground` emits a startup JSON object and a final `{"status": "stopped"}` JSON object on `SIGTERM`). Start it the way you installed BDD (t118):
+  - **Standalone:** `bdd canvas <subcommand>` after `bash <pack>/install-global.sh`. `bdd` finds the pack in `$BDD_PACK`, then `~/.config/bdd/pack`, then the bdd plugin's install path in `~/.claude/plugins/installed_plugins.json`; `bdd pack` prints the one it uses.
+  - **Plugin:** `/canvas <subcommand>` (or `/bdd:canvas <subcommand>`) in Claude Code. Only you can start it — the agent cannot — and it refuses `approve`.
+  - **Pack checkout:** `python3 -m canvas <subcommand>` from the root of the pack checkout. A user repository has no `canvas/`, so it does not work there.
+- **Upgrading from 3.5.13 or earlier.** Run `bash <pack>/install-global.sh` once: the old `bdd` script cannot update itself. After that, `bdd upgrade` pulls the pack and reinstalls the script from it, and an unknown subcommand exits 2 with the same hint.
+- **Doctor.** In a repository without `canvas/`, `tests/doctor.sh` says `optional companion absent from this repository — available at <pack>` when the plugin root, `bdd pack` or the plugin record has the companion. The line never counts toward `DOCTOR k/n`.
+- **Verify a native host once.** `bdd canvas probe --host codex --live` or `bdd canvas probe --host claude-code --live` verifies host version, hooks, auth, and phase scope, writing `.cascade/canvas/probe-<host>.json`.
+- **Connected review (bridge + server).** `bdd canvas start --host <codex|claude-code> --serve --open` launches the detached `BridgeOwner` (`.cascade/canvas/owner.sock`, mode `0600`) and the loopback HTTP/SSE server (`.cascade/canvas/server.json`, mode `0600`). Reconnect to an existing bridge session with `bdd canvas connect --host <host> --session <id> --serve`. Stop with `bdd canvas serve-stop` and `bdd canvas stop`.
+- **Disconnected review (server only).** `bdd canvas serve --open` starts the loopback review UI without a live host bridge (`--foreground` stays attached and cleans up `server.json`/`server.pid` on `SIGTERM`).
+- **Open the browser view (t119).** `serve` and `start --serve` print `"open": "bdd canvas open"` and no secret. Run `bdd canvas open` (plugin: `/canvas open`) at any time to open a signed-in view: it asks the running server for a new one-time URL (`POST /api/launch`, bearer token only; a request with an `Origin` header gets `403`) and starts `CANVAS_OPEN_CMD`, else `open` (macOS) or `xdg-open`. The URL works once and for 120 s (`CANVAS_LAUNCH_TTL_S` can only make that shorter), and each new URL cancels the one before it. Without a browser launcher, or over SSH with a port forward, `bdd canvas open --print` prints `{"url": …, "expires_in": 120}` instead (through `/canvas open --print` the URL also enters the agent transcript). With no server running, `open` says `no canvas server is running` and names `bdd canvas serve`.
+- **Signed out, or a new URL in an open tab.** A page with no valid session says `Not signed in to this canvas. Run bdd canvas open in the repository terminal.` (plus the `/canvas open` hint for plugin users), shows `—` for each header field, and does not retry on its own. Paste the new `#launch=` URL into the open tab: it signs in again without a reload. `--open` also opens the view at start when the current slice already has a graph; otherwise it opens at the first agent publish.
+- **The spec diagram during a hop (t120).** Start the canvas once with `bdd canvas serve --open` and leave it running. When a GENERATE or EXECUTE hop opens, the server reads the hop's spec (`docs/cascade/<stage>-<slice>.md`, polled at most once a second) and converts the first two Mermaid blocks of its `## Before vs after` section into the `before` and `after` views of a `spec_derived` graph; the browser opens on it at the first publish. Ask questions on it in the browser; sign every edge in the terminal as before. The banner says `Spec-derived diagram from the Before vs after section — not reviewed; human BDD signing still required` (`bdd_acceptance` stays `false`). A spec-derived graph never replaces a graph an agent or a human made (`agent_published`, `human_proposed`, `reconciled`, `unresolved_disagreement`); an agent `publish` or a browser edit replaces it. When the section changes after such a graph, the drawer says `spec changed after this graph`. The server publishes once for each distinct section text; an unchanged section makes no revision. Run the same conversion from the terminal with `bdd canvas publish --from-spec` (through the running server's `POST /api/spec-publish`, else in process): it prints `{"published": true, …, "status": "spec_derived"}` or `{"published": false, "reason": "unchanged"}`, and exits non-zero when it keeps another graph, when no hop is open, or when the section is missing or does not convert. The Mermaid subset: a `flowchart`/`graph` `TD` or `LR` header; nodes `ID`, `ID[text]`, `ID["text"]`, `ID(text)`, `ID{text}`, `ID{"text"}`; edges `-->`, `-->|text|`, `-- text -->` (direct) and `-.->` (async). Any other line is reported once as a `Checkpoint error: unsupported Mermaid at <path>:<line>` in the drawer, and nothing is published.
+- **Thread messages.** Answers render inline code, `**bold**`, `*italic*`, fenced code blocks and line breaks, built as DOM nodes; raw HTML, links, lists and headings stay plain text.
+- **Canonical artifacts & CLI helpers.** Canonical graphs and feedback threads live under `docs/cascade/canvas/<stage>-<slice>/{graph,feedback}.json` with atomic writes and live SHA-256 `document_hash` concurrency checks. Use `bdd canvas context`, `publish [--reconcile --edit-summary "..."]`, `feedback [--stage S --slice L --state ...]`, `acknowledge`, `reply`, and `ask` for scripted or offline handoffs.
+- **Interactive browser graph editing & reconciliation.** The browser editor (`editor.js`) supports adding, moving (pointer drag or keyboard arrow keys), renaming, connecting (`direct`/`async`/`unspecified`), editing/deleting nodes and edges, and undo/redo persisted as new canonical revisions via `PUT /api/graph`. Human edits record `reconciliation.status: "human_proposed"` (`bdd_acceptance: false`), never auto-rewrite spec Mermaid blocks, preserve orphaned threads on anchor deletion, and invalidate prior whole-tree receipts until refreshed. Agents explicitly reconcile proposals via `bdd canvas publish --reconcile` (`reconciled`); publishing without `--reconcile` over a pending proposal surfaces `unresolved_disagreement`.
+- **BDD evidence collection & freshness.** Run `bdd canvas evidence --collect scorecard [--slice <slug>] [--timeout <seconds>]` from the terminal to explicitly execute allowlisted `tests/scorecard.sh` (`shell=False`), persist bounded receipts under ignored `.cascade/canvas/evidence/`, and preserve original exit codes (`0` pass, `1` fail/timeout/error, `2` incomplete). Inspect read-only evidence via `bdd canvas evidence [--stage S --slice L]` or `GET /api/evidence` (strictly read-only — never executes scripts and mirrors machine-written `.cascade/loop-history` rows rather than agent prose).
+- **Version-bound PNG capture & safe export/import.** Run `bdd canvas capture [--view before|after] [--revision N] [--hash H] [--timeout 15] [--no-wait] [--text-only]` to request a full-diagram PNG bound to the live graph revision and `document_hash` from a connected browser (`202 pending`, `<=4,096` px edge, strict PNG chunk validation forbidding text metadata chunks, `409` on mid-render mutation, `503 unavailable` when no browser is connected with zero fallback browser/agent launch). Record explicit visual-review findings after opening the PNG via `bdd canvas capture --inspect <capture_id> --host-image-tool <tool> --notes "<findings>"` (text-only hosts record `visual_inspection.status: "unavailable"`, and `bdd_acceptance` stays `false`). Export scrubbed review artifacts via `bdd canvas export --format <json|md|svg|png> [--output <path>] [--include-stderr]` or read-only `GET /api/export?format=<json|md|svg>` (stripping bearer tokens, session cookies, launch secrets, local absolute paths, active HTML/scripts, and default stderr), and round-trip JSON bundles safely via `bdd canvas import --file <bundle.json> --context <context.json>` (requiring `--context` optimistic concurrency, refusing active servers, neutralizing queued delivery statuses, and preserving node/edge IDs, `source_refs`, `acknowledgments`, and thread anchors/history).
+- **Operator controls & recovery.** Use `bdd canvas status`, `pause`, `resume`, `reconcile`, `approve --request <id> --decision <accept|decline>`, and `cancel --message <id>`.
+- **Security & governance boundary.** Loopback `127.0.0.1` only; strict `Host`/`Origin` + restrictive CSP + one-time `#launch=` cookie bootstrap; source inspection blocks `.env*`, `.git/`, `.ssh/`, `secrets/`, `credentials/`, keys, symlinks escaping the repo, and binary files; canvas actions never sign hop edges, laws, or approvals — those stay in the existing human-signed BDD flow (`docs/cascade/canvas-spec.md`).
+- **Local state stays out of git (t117).** The canvas writes `.cascade/canvas/.gitignore` (`*`) when it first creates its state directory, so `server.json`, `bridge.db`, logs, probe and evidence records and captures stay out of `git status` and `git add -A` in every repository; canonical graphs and threads under `docs/cascade/canvas/` stay visible for you to commit.
+
+
+### B31. Faster CI: regress shards, one audit run per test, no regress before READY (t121)
+
+- **The `regress` job runs in 4 shards.** Each shard runs `bash tests/regress.sh --gate --ci --shard I/4`. The split
+  is longest-first by `docs/cascade/regress-durations.tsv` (`<seconds><TAB><command>`; a line that it does not list
+  counts as 60 s). A shard writes the receipt `.cascade/regress/shard-I-of-4.tsv`: `HEAD<TAB><commit>`, then
+  `PASS`, `FAIL` or `SKIP`, a tab and the line. Run one shard on your machine with `bash tests/regress.sh --shard 2/4`.
+- **The `regress-join` job checks the receipts.** It runs `bash tests/regress.sh --gate --ci --join DIR` and prints
+  `REGRESS JOIN k/n`. It passes only when every suite line is in exactly one receipt, all receipts have one shard
+  count and the current commit, no line is `FAIL`, and a `SKIP` is only on a `# gate-only` line. A shard that did not
+  run, or a line that no shard ran, fails the join.
+- **Check names.** The shard checks are `regress (1)` to `regress (4)`. The join job reports as `regress`, the check
+  name that the single job had, so branch protection that requires `regress` still works. Require `regress`; the
+  shard checks are optional. On a private repository GitHub bills each shard as its own job (each rounds up to a full
+  minute and repeats the checkout and the Gradle download). To pay less, edit your copy of `control-line.yml`;
+  `bdd check .` then reports the drift, as for any edit.
+- **Nested reruns.** Each line that `regress.sh` runs sees `BDD_REGRESS_LINES`: every line that this run executes, in
+  suite order (under `--ci`, not the `# gate-only` lines). A test that reruns another slice's test calls
+  `bdd_nested_skip <name>` (`tests/lib/nested.sh`) and skips that rerun when `bash tests/ac/<name>.sh` is itself a
+  line of the run.
+- **The merge gate skips the suite before READY.** While stage 11 is not READY and human-signed, `tests/barbar.sh gate`
+  does not run `regress.sh`, prints `RG SKIPPED  stage 11 is not READY and human-signed — the merge gate runs the
+  regression suite once it is`, and the refusal ends with `(REGRESS skipped)`. With READY signed it runs the suite as
+  before. The shards run it on every pull request.
+- **`tests/audit.sh` runs each test once in a run.** A `test:` value made only of ` && `-joined script calls
+  (`[NAME=value …] bash|sh|python3 <script> [args]`) runs each call once in an audit run and reuses only its PASS; a
+  failed call runs again in the next row that names it. A value with `cd`, `export`, `.` or other shell words runs
+  whole for each row, as before.
+- **Downloads try again, and t101's dependencies are cached (t129).** Each Gradle download in the workflows runs
+  `curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 120` and still checks the
+  pinned sha256, so a short fault at services.gradle.org (a 504, a cut connection) is tried again. Before the suite,
+  each `regress` shard restores its own `actions/cache` of `~/.gradle/caches/modules-2` and runs
+  `tests/stress/warm_t101.sh`. It gets the test dependencies of t101's fixture (JUnit from Maven Central) in up to 4
+  attempts and prints `WARM retry k/4` with Gradle's `Could not` line after a failed attempt. Then an offline Gradle
+  run must list both jars: `WARM OK`, or `WARM FAIL` with Gradle's last lines. A `WARM FAIL` fails the shard at that
+  step, before the suite runs, so the cause shows in one place. When t101 is not a `REGRESS:` line, it prints
+  `WARM SKIP`. When a shard fails or times out, the job uploads each line's log (`.cascade/regress/*.log`) and Gradle's
+  daemon logs (`~/.gradle/daemon/*/daemon-*.out.log`, which keep Gradle's errors after t101 removes its fixture) as
+  the artifact `regress-logs-<shard>`. Only downloads are tried again, never a check. A product does not get
+  `tests/stress/`, so its `regress` job skips the cache and warm-up steps.

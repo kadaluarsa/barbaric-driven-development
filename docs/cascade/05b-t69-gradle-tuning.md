@@ -409,3 +409,18 @@ numbers.
 - reads: AGENTS.md, hop-state.md, envelope.md, 05b-briefs.md (t62–t72), gradle_runner.py, gradle_runner.init.gradle,
   law_harness.py, law_harness.init.gradle, dsharp_strength.sh, loop.sh, affected.py, affected.sh, barbar.sh,
   nightly.yml, pack-self-check.yml, tests/stress/gradle_runner.sh, the t62/t64/t65/t66 specs, USAGE.md, CHANGELOG.md
+
+## Decisions
+
+- **2026-12-15 (05b t121-ci-speed):** AC9's list of shipped paths accepted after t69 adds `tests/lib/nested.sh`
+  (`bdd_nested_skip`, t121 R8). `install.sh` ships `tests/lib` as one directory, so the new file is a shipped path
+  that `8d5b269` did not have. This is the same kind of change as t109 (`mutants`) and t110 (`escalate`). The AC9
+  parity checks do not change. The `.oracle` manifest is now stale.
+- **2026-12-15 (05b t125-workflow-yaml, human decision at the GENERATE edge, critique C6):** AC9's list of shipped
+  paths accepted after t69 adds `tests/lib/workflow_yaml.sh` (the YAML parse that `tests/lint.sh` calls, t125 R2).
+  `install.sh` ships `tests/lib` as one directory, so the new file is a shipped path that `8d5b269` did not have.
+  The AC9 parity checks do not change.
+- **2026-12-16 (05b t127-suite-cost-line, human decision at the GENERATE hop, asked in the session):** AC9's list of
+  shipped paths accepted after t69 adds `tests/lib/suite_cost.py` (the advisory SUITE COST line that
+  `tests/doctor.sh` and `tests/barbar.sh merge` print, t127 R1). `install.sh` ships `tests/lib` as one directory,
+  so the new file is a shipped path that `8d5b269` did not have. The AC9 parity checks do not change.

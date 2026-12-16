@@ -20,6 +20,7 @@ t() { if [[ "$2" -eq 1 ]]; then echo "PASS  $1  $3"; else echo "FAIL  $1  $3"; f
 now() { python3 -c 'import time; print(f"{time.time():.3f}")'; }
 secs() { python3 -c "print(f'{float($2) - float($1):.2f}')"; }
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+source "$ROOT/tests/stress/common.sh"; stress_glog_init   # t128: GRADLE LOG on a FAIL
 G="${1:-gradle}"
 
 module_for() {
@@ -69,7 +70,9 @@ EOF
     echo "</EDIT>"; } > "$d/docs/cascade/envelope.md"
   cp -R "$ROOT/tests/lib" "$d/tests/lib"
   cp "$ROOT/tests/affected.sh" "$d/tests/"
+  stress_log_gradlew "$d"        # t128: a copy of each gradlew run to $STRESS_GLOG
   ( cd "$d" && git init -q && git add -A && git commit -qm edge ) || return 1
+  stress_warm "$d" || return 1   # t128: resolve the test dependencies before any build of the fixture
   return 0
 }
 

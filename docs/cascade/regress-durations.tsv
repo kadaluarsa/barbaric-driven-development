@@ -1,0 +1,45 @@
+# t121: seconds per regression line, from the regress job of PR #46 (GitHub run 49489524499, job 152352461855,
+# ubuntu-latest, 2026-12-15). tests/regress.sh --shard splits longest-first by these; a line not listed counts
+# as 60 s. Only <seconds><TAB><command> rows are read. Refresh from a later regress run when shards drift apart.
+13	bash tests/ac/t77_goal_hygiene.sh
+55	bash tests/ac/t78_carry_out.sh
+15	bash tests/ac/t79_zero_test_guard.sh
+0	bash tests/ac/t80_carry_matching.sh
+106	bash tests/ac/t81_autopilot_edge_envelope.sh
+1	bash tests/ac/t82_task_routing.sh
+1	bash tests/ac/codex_compatibility.sh
+27	bash tests/ac/t84_progress_watchdog.sh
+15	bash tests/ac/t85_recall_index.sh
+4	bash tests/ac/t83_work_routing_portability.sh
+4	bash tests/ac/t87_autopilot_list_retire.sh
+6	bash tests/ac/t89_frozen_oracle.sh
+8	bash tests/ac/t90_provenance_switch_audit.sh
+10	bash tests/ac/t91_scorecard_routing.sh
+14	bash tests/ac/t93_adaptive_effort_routing.sh
+2	python3 -B tests/ac/t93_effort_input_edges.py
+32	bash tests/ac/t67_envelope_shards.sh
+29	T96_FAST=1 bash tests/ac/t96_install_repairs.sh
+1	bash tests/ac/t97_self_check_gate.sh
+157	bash tests/ac/t99_gate_timeout.sh
+85	bash tests/ac/t101_goal_verdict_cache.sh
+2	bash tests/ac/t102_doc_disclosure.sh
+3	bash tests/ac/t103_log_source.sh
+1	bash tests/ac/t104_pattern_report.sh
+3	bash tests/ac/t106_lessons.sh
+81	bash tests/ac/t107_lesson_recall.sh
+101	bash tests/ac/t105_question_not_a_hop.sh
+117	bash tests/ac/t108_work_in_flight.sh
+64	bash tests/ac/t109_oracle_strength.sh
+0	bash tests/mutants.sh
+1	bash tests/ac/t110_lesson_escalation.sh
+211	bash tests/ac/t111_canvas_session_bridge.sh
+39	bash tests/ac/t112_canvas_review.sh
+3	bash tests/ac/t113_canvas_hardening.sh
+5	bash tests/ac/t114_canvas_evidence.sh
+2	bash tests/ac/t115_canvas_editor.sh
+6	bash tests/ac/t116_canvas_capture.sh
+1	bash tests/ac/t116_stage10_punch.sh
+5	bash tests/ac/t117_canvas_state_ignore.sh
+7	bash tests/ac/t118_canvas_entry_points.sh
+16	bash tests/ac/t119_canvas_reentry.sh
+27	bash tests/ac/t120_canvas_spec_publish.sh

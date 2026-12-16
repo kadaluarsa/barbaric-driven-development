@@ -15,18 +15,16 @@ jobs:
           fetch-depth: 0
       - name: Shipped files match the manifest (t96)
         run: bash tests/drift.sh
-      - name: Pack eval (I15+I16+I17+I18)
-        run: bash tests/control-line.sh
-      - name: Lint (bash 3.2 syntax, shellcheck, python compile)
-        run: bash tests/lint.sh
       - name: Spec critic (t57; n/a unless a GENERATE 05b hop is open)
         run: bash tests/critique.sh
       - name: Divergence (t58; n/a unless a [diverge] brief is on GENERATE 05b)
         run: bash tests/diverge.sh
       - name: I17 Dune bar T1–T7
         run: bash tests/i17_dune.sh
-      - name: I18 Enforcement T8–T96
-        run: bash tests/enforcement.sh
+      # t121: the farm runs tests/control-line.sh, tests/lint.sh, tests/i17_dune.sh and tests/enforcement.sh
+      # itself (this job never sets fast mode), so each pack check runs once here.
+      - name: The farm's pack checks are present (t121, the farm skips a missing lint.sh or enforcement.sh)
+        run: ls tests/control-line.sh tests/lint.sh tests/i17_dune.sh tests/enforcement.sh
       - name: /barbar farm
         run: bash tests/barbar.sh
   # t78: accepted slices' tests (docs/cascade/regress.md) on every PR, with the merge gate's rules. Lines ending in
@@ -35,18 +33,74 @@ jobs:
   regress:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # t121: four shards, longest-first by docs/cascade/regress-durations.tsv; regress-join checks the receipts.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # t129: one Gradle cache per shard for t101's test dependencies. Pack-only: a product has no tests/stress/.
+      - uses: actions/cache@v4
+        if: ${{ hashFiles('tests/stress/warm_t101.sh') != '' }}
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ${{ runner.os }}-regress-gradle-${{ matrix.shard }}-${{ hashFiles('tests/stress/warm_t101.sh') }}
+          restore-keys: ${{ runner.os }}-regress-gradle-${{ matrix.shard }}-
       # t101's REGRESS line needs real Gradle (8.5 to <9.2) and a JDK; same pinned download as pack-self-check.
       - name: real Gradle 9.1.0 for t101
         run: |
           set -euo pipefail
-          curl -fsSL -o "$RUNNER_TEMP/gradle-9.1.0.zip" "https://services.gradle.org/distributions/gradle-9.1.0-bin.zip"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 120 -o "$RUNNER_TEMP/gradle-9.1.0.zip" "https://services.gradle.org/distributions/gradle-9.1.0-bin.zip"
           echo "a17ddd85a26b6a7f5ddb71ff8b05fc5104c0202c6e64782429790c933686c806  $RUNNER_TEMP/gradle-9.1.0.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/gradle-9.1.0.zip" -d "$RUNNER_TEMP"
           echo "BDD_T101_GRADLE=$RUNNER_TEMP/gradle-9.1.0/bin/gradle" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-      - name: Regression suite (t78)
-        run: bash tests/regress.sh --gate --ci
+      # t129: t101's test dependencies into the cache, tried again on a fault. A WARM FAIL stops the shard here, with
+      # Gradle's last lines, before the suite runs.
+      - name: t101's test dependencies (t129)
+        if: ${{ hashFiles('tests/stress/warm_t101.sh') != '' }}
+        run: bash tests/stress/warm_t101.sh "$BDD_T101_GRADLE"
+      - name: Regression suite (t78), shard ${{ matrix.shard }} of 4 (t121)
+        run: bash tests/regress.sh --gate --ci --shard ${{ matrix.shard }}/4
+      - name: receipt for regress-join
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: regress-shard-${{ matrix.shard }}
+          path: .cascade/regress/shard-*.tsv
+          include-hidden-files: true
+          if-no-files-found: error
+      # t129: when a shard fails or times out, every line's log (.cascade/regress/<n>.log) and Gradle's daemon logs
+      # (t101's fixture is gone by then; its Gradle errors stay in ~/.gradle/daemon), so the next fault shows its cause.
+      - name: line logs (t129)
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: regress-logs-${{ matrix.shard }}
+          path: |
+            .cascade/regress/*.log
+            ~/.gradle/daemon/*/daemon-*.out.log
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+  # t121: every line of the suite ran in exactly one shard, at this commit, and passed.
+  regress-join:
+    name: regress
+    needs: regress
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: regress-shard-*
+          merge-multiple: true
+          path: .cascade/regress-receipts
+      - name: every regression line ran exactly once and passed (t121)
+        run: bash tests/regress.sh --gate --ci --join .cascade/regress-receipts

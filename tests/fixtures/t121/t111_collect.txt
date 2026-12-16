@@ -1,0 +1,19 @@
+# AC1, collected last (t121): its two background probes wait out their 120 s limit while AC2 to AC6 run
+ok=$ok1
+# 1n. A turn end that never reaches the owner after the approval answer fails the approval gate
+wait "$LOST_PID"
+python3 - "$(cat "$TMP/lost.out")" <<'PY' || { ok=0; echo "  lost turn end after the approval answer not named: $(cat "$TMP/lost.out")"; }
+import json, sys
+d = json.loads(sys.argv[1]); gates = d["details"]["gates"]
+assert d["error"].startswith("live probe failed: approval"), d["error"]
+assert gates["approval"].startswith("fail") and gates["round_trip"] == "pass", gates
+PY
+wait "$NOAPP_PID"
+python3 - "$(cat "$TMP/noapp.out")" <<'PY' || { ok=0; echo "  approval turn without a request not named: $(cat "$TMP/noapp.out")"; }
+import json, sys
+d = json.loads(sys.argv[1]); gates = d["details"]["gates"]
+assert d["error"].startswith("live probe failed: approval"), d["error"]
+assert gates["approval"].startswith("fail"), gates
+PY
+[[ ! -e "$R1N/.cascade/canvas/probe-codex.json" ]] || { ok=0; echo "  failed probe left live evidence"; }
+t AC1 "$ok" "discovery alone never enables start; live evidence bound to version; one owner outlives the CLI and stops cleanly; native single writer and foreign sessions refused; no bypass flags"

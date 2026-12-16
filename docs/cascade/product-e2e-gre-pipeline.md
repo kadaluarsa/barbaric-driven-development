@@ -77,6 +77,7 @@ COMMAND BINDING:
 - Experiment off the slice: /branch, not edits on the hop branch
 - Come back later: /resume then PRESERVE
 - Human says send-back or /goal clear: stop /loop, /goal clear, /rewind if the tree is dirty
+- Send-back note (t126): the agent writes it under the slice's brief in `docs/cascade/05b-briefs.md` as its own indented continuation line (`  Send-back <date>: …`), never on the brief's first line (`tests/lint.sh` refuses a line over 1800 characters)
 - `/loop` (GRE, this hop): only after `approved, execute` of 05b / 06–09 / 10 punch. Set `/goal` to named AC tests AND every in-force D# the slice can touch. Each pass is `bash tests/loop.sh`; it prints `LOOP k/n` with per-validator pass/fail — the agent never types that line (I18). An in-force D# omitted from `/goal` is FAIL, not skip. Stop at hop edge. Never N+1. Never GENERATE.
 - `/barbar` (her eval farm, enhanced): run `bash tests/barbar.sh`. Print `BARBAR k/n`. Retry until n/n or FAIL. In a product repo, also run every in-force D# required check. `/barbar` must not GENERATE, EXECUTE, stitch, or start N+1. `/barbar merge` is `bash tests/barbar.sh merge` — legal only if stage 10 is CLEAN AND stage 11 is READY AND BARBAR is n/n AND in-force D# are green. Otherwise refuse. The script runs the farm and every in-force D# validator itself (I18).
 - /cost /usage before any /model or /effort upgrade
@@ -465,6 +466,7 @@ Decisions you must lock before execute. Number them.
 Then stop. State the D# in force (or NO LAW IN FORCE). Last line STITCH NEEDED.
 
 Your stitch on generate: answer the asks, cut scope, lock decisions. Reply with `approved, execute stage N` or `send back:` plus notes.
+The agent writes a send-back note under the slice's brief as its own indented continuation line (t126).
 
 ---
 

@@ -1,5 +1,252 @@
 # Changelog
 
+## 3.5.22 — 2026-12-16
+
+CI downloads try again after a fault, and t101's test dependencies are in the Gradle cache before the regression
+suite. (05b t129-ci-network-retry)
+
+- **Gradle downloads.** The three `curl` lines (`control-line.yml` regress, `pack-self-check.yml` self-check and
+  gradle-runner) add `--retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 120`; the sha256
+  check does not change. At most about 13 min for one download. A 504 from services.gradle.org failed a `gradle-runner` job at `f8b842c`.
+- **t101's dependencies.** Each `regress` shard restores its own `actions/cache` of `~/.gradle/caches/modules-2`, then
+  runs `tests/stress/warm_t101.sh "$BDD_T101_GRADLE"`: t101's JUnit dependencies, up to 4 attempts (t128's
+  `stress_warm`), then an offline Gradle run that must list both jars; `WARM OK`, `WARM SKIP` (t101 is not a
+  `REGRESS:` line) or `WARM FAIL`. A `WARM FAIL` fails the shard at that step, before the suite. t101 failed in
+  `regress (3)` at `315bba2` and passed when it ran again.
+- **Line logs.** A shard that fails or times out uploads `.cascade/regress/*.log` and Gradle's daemon logs
+  (`~/.gradle/daemon/*/daemon-*.out.log`) as `regress-logs-<shard>`.
+- **Pins (human decision).** `tests/fixtures/t121/gradle_step.txt`, `tests/fixtures/t121/gradle_runner_block.txt`
+  and the `GRADLE` list of `tests/ac/t97_self_check_gate.sh` pin the new `curl` line; the rest of each step is the same.
+- Products: `control-line.yml` changes as above; `install.sh` does not ship `tests/stress/`, so a product's `regress`
+  job skips the cache and warm-up steps. Only downloads are tried again, never a check.
+
+## 3.5.21 — 2026-12-16
+
+One advisory line shows what the regression suite and the audit cost, before CI reaches its limit.
+(05b t127-suite-cost-line)
+
+- **`tests/doctor.sh`** (before `DOCTOR k/n`) and **`tests/barbar.sh merge`** (before its verdict) print
+  `SUITE COST  REGRESS <n> lines, ~<m> min serial, ~<s> min per shard (<N> shards); AUDIT <r> rows, <d> distinct test
+  commands`. The minutes come from `docs/cascade/regress-durations.tsv`, 60 s for a line it does not list, split into
+  shards as `tests/regress.sh --shard` splits them; `<N>` is the shard count of the CI job that runs the suite.
+- `over <workflow>/<job> limit (<L> min): retire or merge lines (human)` shows when that job's estimate (per shard
+  when it passes `--shard`, else serial) is more than its `timeout-minutes`.
+- Advisory only: the line does not change `DOCTOR k/n` or the merge verdict, and nothing removes, merges or retires a
+  `REGRESS:` line. New helper: `tests/lib/suite_cost.py <root>`. The estimate is as good as the durations file.
+
+## 3.5.20 — 2026-12-16
+
+No brief line is longer than 1800 characters, and lint proves it. (05b t126-brief-line-wrap)
+
+- **`tests/briefs.sh lines`** (new) names each line of `docs/cascade/05b-briefs.md` longer than 1800 characters
+  (`BRIEF   <path>:<line>: <slug> is <n> characters on one line …`) and exits 1. **`tests/lint.sh`** runs it, so a
+  long brief line makes lint, the farm and pre-push red. A file-read tool that cuts long lines hid the end of such a
+  brief: its `Done when`, `Out of scope` and send-back notes.
+- The live long briefs (t123, t124) are wrapped into indented continuation lines, with the same words. The archive
+  does not change.
+- The send-back step (`docs/cascade/product-e2e-gre-pipeline.md`, `/barbar`) writes the note under the brief as its own
+  indented continuation line, never on the brief's first line.
+- A product whose `docs/cascade/05b-briefs.md` has a line over 1800 characters gets a red lint after this upgrade:
+  wrap the line into indented continuation lines (two spaces in front); every brief reader reads them.
+
+## 3.5.19 — 2026-12-16
+
+A cold `gradle-runner` job shows why it fails, and a short download fault does not fail it. (05b
+t128-gradle-runner-cold)
+
+- **The pack's own CI only** (`pack-self-check`, job `gradle-runner`). `install.sh` does not ship `tests/stress/`, so a
+  product gets no change.
+- **`tests/stress/common.sh`** (new), sourced by the five `gradle-runner` scripts:
+  - `stress_glog_init`: when the script fails, it prints `GRADLE LOG (last 60 of <n> lines)` and the last 60 lines
+    of every Gradle run. Before, the output went to `/dev/null` or to the temp files of `tests/dsharp_strength.sh` and
+    `tests/loop.sh`, and a red job did not say why.
+  - `stress_log_gradlew`: each fixture's `gradlew` copies the stdout and stderr of each run to that log; the caller
+    gets the same streams and exit status.
+  - `stress_warm`: before any check, each fixture resolves its test dependencies (`bddWarm`) in up to 4 attempts,
+    with waits of 30, 90 and 180 s (`STRESS_WARM_WAIT`). Each retry prints `WARM retry k/4 <fixture>: <the last
+    Could not line>`; after 4 failures it prints `WARM FAIL` with Gradle's last 40 lines, and the script skips its
+    later warm-ups. A check is never retried.
+- **`actions/cache@v4`** in the `gradle-runner` job keeps `~/.gradle/caches/modules-2` and `~/.gradle/wrapper/dists`,
+  one cache per matrix job, so a fresh runner downloads only what changed.
+- `gradle_runner.sh` and `gradle_tuning.sh` record a FAIL when a fixture cannot resolve its dependencies; before, they
+  went on with a fixture that did not build. No check or verdict changed.
+
+## 3.5.18 — 2026-12-15
+
+Every shipped workflow parses, and lint proves it. (05b t125-workflow-yaml)
+
+- **Fix:** the `control-line.yml` of 3.5.17 is not valid YAML: one step name has `: ` in a plain scalar (line 26). GitHub
+  refuses the file and runs none of its jobs (`eval`, the `regress` shards and `regress-join`). The step name now has
+  no `: `, and its `run:` line does not change. A product on 3.5.17 must upgrade.
+- **`tests/lint.sh`** parses each `.github/workflows/*.yml` and `*.yaml` through the new
+  **`tests/lib/workflow_yaml.sh ROOT`**, with Ruby (`Psych.parse_stream`) when `ruby -ryaml` works, else python3's
+  `yaml` (`compose_all`). It prints `YAML    <file>:<line>: <message>` for each file that does not parse, and lint is
+  red. It parses and does not load, so anchors and aliases are accepted. With no parser it prints one notice line and
+  lint stays clean.
+- Lint now parses a product's own workflows too: a product workflow that does not parse makes lint, the farm and
+  pre-push red. Duplicate keys and the workflow schema are not checked.
+
+## 3.5.17 — 2026-12-15
+
+Faster CI with the same checks. (05b t121-ci-speed)
+
+- **`tests/regress.sh --shard I/N`** runs one shard of the regression suite, split longest-first by
+  `docs/cascade/regress-durations.tsv`, and writes the receipt `.cascade/regress/shard-I-of-N.tsv`.
+  **`tests/regress.sh --join DIR`** runs nothing and passes only when the receipts hold every suite line exactly once,
+  from one shard count and the current commit, with no `FAIL`. `control-line.yml` runs the `regress` job as 4 shards
+  and a **`regress-join`** job that reports as `regress` (USAGE.md B31). Each line sees `BDD_REGRESS_LINES`.
+- The merge gate does not run the regression suite while stage 11 is not READY and human-signed: it prints
+  **`RG SKIPPED`** and the refusal ends with `(REGRESS skipped)`. With READY signed it runs the suite as before.
+- `tests/audit.sh` runs each script call of a `test:` value once in an audit run and reuses only its PASS; a value
+  with `cd`, `export` or other shell words runs whole for each row.
+- **`bdd_nested_skip <name>`** (`tests/lib/nested.sh`): a test that reruns another slice's test skips that rerun when
+  the regression run executes it as its own line (t105, t106, t107, t108).
+- The `eval` job no longer runs `control-line.sh`, `lint.sh` and `enforcement.sh` before the farm, which runs them; a
+  step fails when one of the farm's four scripts is missing. T32 runs `tests/audit.sh` on a one-row fixture.
+- Pack CI (not shipped): the `self-check` job fetches the pinned Gradle 9.1.0 for t101 (05b-t97 Decisions);
+  `gradle-runner` is one job for each Gradle script; t111 and t99 wait for their slow probes after the other checks.
+
+## 3.5.16 — 2026-12-14
+
+The canvas shows the spec diagram during a hop. (05b t120-canvas-spec-publish)
+
+- While `bdd canvas serve` runs, the server watches the current GENERATE or EXECUTE hop's spec and publishes the first
+  two Mermaid blocks of its **`## Before vs after`** section as a **`spec_derived`** graph (`before` and `after` views),
+  once for each distinct section text. The browser opens on it at the first publish. The banner says it is not reviewed
+  and `bdd_acceptance` stays `false`.
+- A spec-derived graph never replaces an agent or human graph; an agent publish or a browser edit replaces it. A later
+  section change over such a graph shows `spec changed after this graph` in the drawer (`spec_changed` event,
+  `/api/delivery` `spec_changed_after_graph`).
+- **`bdd canvas publish --from-spec`** runs the same conversion from the terminal, through the running server's
+  **`POST /api/spec-publish`** (bearer token only; `403` with an `Origin` header) or in process without a server.
+- Supported Mermaid: `flowchart`/`graph` `TD`/`LR`; nodes `ID`, `ID[…]`, `ID["…"]`, `ID(…)`, `ID{…}`, `ID{"…"}`; edges
+  `-->`, `-->|…|`, `-- … -->`, `-.->`. Any other line is one checkpoint error that names `<path>:<line>`.
+- Stage 10 punch (`tests/ac/t120_stage10_punch.sh`): an empty Mermaid block or a spec that is not UTF-8 is one
+  checkpoint error with its line (never a traceback or a dropped connection); a hop-state or branch change sends
+  `context_updated` and an agent-state change sends `agent_state` (05b-t112) on `GET /api/events`; the page reloads on
+  both, and the footer shows busy, idle or paused. Any other spec-publish error records nothing and the next poll
+  tries again (05b-t120 R3.2). `GET`, `PUT` and `POST` answer an unexpected error with JSON `500`; a non-string
+  `author_role` is a `400`.
+- Pack CI (not shipped): `tests/ac/t96_install_repairs.sh` AC5 reads earlier skill copies from `git log HEAD`, not
+  `--all`, so a branch that is not merged cannot fail another pull request (05b-t96 Decisions). The pack's
+  `self-check` job passes when the gate's verdict matches the pack's state: the pack can reach CLEAN 10 and a
+  human-signed READY 11; its limit is 60 minutes (05b-t97 Decisions).
+
+## 3.5.15 — 2026-12-14
+
+A user can get back into the canvas browser view at any time. (05b t119-canvas-reentry)
+
+- **`bdd canvas open`** (plugin: `/canvas open`) opens a signed-in view. It asks the running server for a new one-time
+  URL through **`POST /api/launch`**: the CLI's bearer token only, `403` for any request with an `Origin` header, `401`
+  without the token, `400` for a body other than `{}`. A URL works once and for 120 s (`CANVAS_LAUNCH_TTL_S` can only
+  shorten it), a new URL cancels the one before it, and `GET /api/export` removes every secret the server made.
+  `--print` prints `{"url", "expires_in"}` for a machine without a browser launcher. With no server it says
+  `no canvas server is running` and names `bdd canvas serve`. A launcher that still runs after 3 s counts as opened.
+- **`serve` and `start --serve`** print `"open": "bdd canvas open"` and still no secret.
+- **`--open`** also opens at start when the current slice already has a graph, with a new secret; a corrupt graph or
+  no current slice opens nothing and the server still starts.
+- **Signed-out page.** `#auth-banner` says `Not signed in to this canvas. Run bdd canvas open in the repository
+  terminal.` with a `/canvas open` hint for plugin users; the header shows `—`, never `undefined`; no stream and no
+  retry while signed out (also after a server restart).
+- **`hashchange`** sign-in: a new `#launch=` URL in an open tab removes the fragment, signs in, reloads the snapshot
+  and reopens the event stream, without binding the controls twice.
+- **Markdown** subset in thread messages: inline code, `**bold**`, `*italic*`, fenced code and line breaks, built from
+  DOM nodes only; raw HTML, links, lists and headings stay text.
+
+## 3.5.14 — 2026-12-13
+
+A user who upgrades BDD can start the canvas, from the terminal or from the plugin. (05b t118-canvas-entry-points)
+
+- **`bdd upgrade` reinstalls the script.** After a successful `git pull --ff-only`, it runs `install-global.sh` from
+  the updated pack, so new subcommands arrive with the pack. A failed pull reinstalls nothing. A pack that is not a git
+  checkout stops with `claude plugin update bdd@bdd`. Upgrading from 3.5.13 or earlier: run
+  `bash <pack>/install-global.sh` once, because the old script cannot update itself.
+- **Pack search order.** `bdd` uses `$BDD_PACK`, then `~/.config/bdd/pack`, then the `bdd@bdd` install path in
+  `~/.claude/plugins/installed_plugins.json`. A config inside the plugin cache follows plugin updates. `bdd canvas`
+  puts the pack's `canvas/` ahead of the current directory.
+- **Unknown subcommand: exit 2** with the hint `run: bash <pack>/install-global.sh` (it printed the help and exited 0).
+  `bdd sign` now has its arm (it was documented, but the script had none). `bdd -h`/`--help` print the whole usage.
+- **`/canvas <subcommand>`** — the plugin's entry point (also shipped as `.claude/commands/canvas.md`). It finds the
+  companion through the plugin root, `bdd pack`, the plugin record or a pack checkout. Only the human can start it
+  (`disable-model-invocation: true`), and it refuses `approve`.
+- **`doctor`** says `optional companion absent from this repository — available at <pack>` when the companion is
+  installed elsewhere. The line never counts toward `DOCTOR k/n`.
+- **t117 release check (human decision 2026-12-13).** `tests/ac/t117_canvas_state_ignore.sh` AC12 accepts 3.5.13 or
+  later, so each new release no longer fails it.
+- **`install.sh` ships `/canvas` (human decision 2026-12-13).** It copies `.claude/commands/`, so user repositories now
+  get `/canvas` beside `/barbar`, `/loop` and `/audit`; the t69 AC9 install allowlist names
+  `.claude/commands/canvas.md`.
+
+## 3.5.13 — 2026-12-13
+
+The optional canvas companion ships, and its local state stays out of git. (05b t111–t116, t117-canvas-state-ignore)
+
+- **Canvas companion (t111–t116).** An optional loopback browser view beside the terminal: a session bridge to one
+  native Claude Code or Codex session (`canvas start|connect`, live `canvas probe`), anchored review questions with
+  streamed answers, BDD evidence with freshness (`canvas evidence`), human graph editing as proposals, and versioned
+  PNG capture with scrubbed export and import. `install.sh` does not ship it; `bdd canvas` runs it from the pack.
+  It never signs an edge, a law or an approval. USAGE B30.
+- **State stays out of git (t117).** The canvas writes `.cascade/canvas/.gitignore` (`*`) the first time it creates
+  its state directory, so `server.json` (bearer token, launch secret), `bridge.db` (question text), logs, probe and
+  evidence records and captures never show in `git status` or `git add -A`, whatever the repository's own ignore
+  rules. An existing `.gitignore` there is not changed. `install.sh` does not change.
+- **t110 release check (human decision 2026-12-13).** `tests/ac/t110_lesson_escalation.sh` AC5 reads the
+  `## 3.5.12` section, where t110's `escalate` and T69 entries are, instead of the section of the current version.
+
+## 3.5.12 — 2026-11-24
+
+A lesson whose event keeps happening is marked, and a check for it is drafted. (05b t110-lesson-escalation)
+
+- **`ESCALATE`.** `tests/patterns.sh` prints `ESCALATE L<n> …` for a lesson with 3 or more hops after its day and 2
+  or more events after it, or, from 10 hops after, 1 or more at a rate not below the before-rate. No `LESSON`,
+  `LESSONS:`, `PATTERNS:` or `--recall` line changes.
+- **Draft brief.** `--propose` adds one `BRIEF  - lesson-l<n>-check: …` line per ESCALATE lesson and `BRIEFS: k`, on
+  stdout only; the human pastes it into `docs/cascade/05b-briefs.md` or drops it.
+- **`tests/lib/escalate.py`** holds the rule and the text, so `tests/mutants.sh` measures them; `--recall` does not
+  load it.
+- **T69 AC9** shipped-path allowlist adds `tests/lib/escalate.py` (`escalate` in its `tests/lib/*.py` alternation,
+  human decision 2026-11-24).
+- USAGE.md B29.
+
+## 3.5.11 — 2026-11-18
+
+The strength of the frozen oracle is a number that a script computes. (05b t109-oracle-strength)
+
+- **`tests/mutants.sh`.** On EXECUTE 05b, script-made mutants of the lines this hop added (flipped comparison or
+  boolean, swapped `and`/`or`, dropped `not`, deleted statement), each judged by the frozen manifest's `run:` lines.
+  `MUTANTS k/n killed`; exit 1 while a survivor is open. Same tree, same mutants, ids and bytes.
+- **In place.** One mutated line at a time in the real working tree, with a backup in the git dir (restored after each
+  run, on exit, on a signal, at the next start) and a lock: ignored build inputs and caches stay.
+- **Binding.** The GENERATE 05b oracle gate needs the exact line `run: bash tests/mutants.sh` once the tree ships the
+  script; the loop receipt then carries it to the accept edge.
+- **Human-signed answers.** A survivor is answered by a stronger oracle (send-back) or a `| <id> | equivalent <reason> |`
+  row in `docs/cascade/05b-<slug>-mutants.md`; these rows are human-owned (`tests/lib/laws.py`, pre-commit,
+  hop_guard), human decision 2026-11-18.
+- **Signed settings.** `- MUTANTS: off`, `- MUTANTS_MAX` (40), `- MUTANTS_TIMEOUT` (600) inside the signed edit block of the
+  envelope; the environment is ignored.
+- **Sent back once** (human, 2026-11-20): the slice's own mutants scored 27/40 on the first build; the oracle now
+  also checks hop_guard's guard on the rows, recovery, the lock, SIGTERM, GIT_DIR, the judge's environment, an
+  mtime-cached build and files with no extension, and the second build's own mutants are 40/40 killed.
+- **T69 AC9** shipped-path allowlist adds `tests/lib/mutants.py` and `tests/mutants.sh` (human decision 2026-11-20).
+- USAGE.md B28.
+
+## 3.5.10 — 2026-11-18
+
+The Stop hook never demands an edge that its next check would refuse. (05b t108-work-in-flight)
+
+- **Work in flight.** On an EXECUTE loop stage (05b, 06–09) in Claude Code, while a live process holds
+  `<git dir>/cascade-loop.lock`, a stop with no edge line passes and logs `stop_guard PASS … work in flight`. Not on
+  GENERATE, 01–04, 10, 11, or on Codex and plugin hosts (nothing wakes the agent there).
+- **Unfinished step.** A red spec gate (GENERATE 05b), no loop receipt for this tree, or a red switch gate (EXECUTE
+  loop stage): the nudge names the step first and never says "Print it now"; the log verdict is `UNFINISHED`, which
+  `tests/patterns.sh` counts under its own key, not as `NOEDGE`.
+- **No verdict weaker.** Green gates, stage 10, EXECUTE 01–04 and 11, and other GENERATE stages keep the old nudge and
+  `NOEDGE`; `NOSPECGATE`, `NOEVID`, `NOHALTBLOCK`, the switch check, autopilot and t105's answer rule are unchanged.
+- **t105 AC3, AC4, AC6** accept either log verdict for a reply that wrote (human decision 2026-11-16).
+- **CI.** `tests/stress/gradle_runner.sh` and `gradle_tuning.sh` run with `BDD_LOOP_CACHE=off`; the regress job gets
+  pinned Gradle 9.1.0 for t101 (human decision 2026-11-17).
+- USAGE.md B27.
+
 ## 3.5.9 — 2026-11-16
 
 A question is not a hop: the Stop hook tells an answer from hop work by the tree, not by the reply's words.

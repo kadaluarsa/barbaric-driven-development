@@ -1,0 +1,5 @@
+# t114-canvas-evidence frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+119a66df184d2f72451eb496b99566b010fe88e13a9dca5cd3d51177733d0f7c  tests/ac/t114_canvas_evidence.sh
+eb3656595469ee5d54620aacba2e675164cb5fe28e2f6f15cf84046b3636b393  tests/fixtures/t114/check_evidence_ui.mjs
+run: bash tests/ac/t114_canvas_evidence.sh
+run: bash tests/mutants.sh

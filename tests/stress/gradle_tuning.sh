@@ -28,6 +28,7 @@ TIMING=0; [[ "${1:-}" == --timing ]] && { TIMING=1; shift; }
 fail=0
 t() { if [[ "$2" -eq 1 ]]; then echo "PASS  $1  $3"; else echo "FAIL  $1  $3"; fail=1; fi; }
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+source "$ROOT/tests/stress/common.sh"; stress_glog_init   # t128: GRADLE LOG on a FAIL
 [[ $# -gt 0 ]] || set -- gradle
 
 jt() {  # jt <dir> <module> <class> <body>
@@ -71,7 +72,9 @@ PY
   printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: x\n' > "$d/docs/cascade/hop-state.md"
   printf '# envelope\n' > "$d/docs/cascade/envelope.md"
   printf '.cascade/\n.gradle/\nbuild/\n*/build/\nconf-count.txt\npids/\n' > "$d/.gitignore"
+  stress_log_gradlew "$d"        # t128: a copy of each gradlew run to $STRESS_GLOG
   ( cd "$d" && git init -q && git add -A && git commit -qm init )
+  stress_warm "$d" || return 1   # t128: resolve the test dependencies before any build of the fixture
   echo "$v"
 }
 commit() { git -C "$1" add -A >/dev/null 2>&1; git -C "$1" commit -qm fx >/dev/null 2>&1 || true; }
@@ -102,7 +105,8 @@ G4=("./gradlew :core:test --tests p.BalanceTest" "./gradlew :core:test --tests p
 
 for G in "$@"; do
   command -v "$G" >/dev/null 2>&1 || { t "T69[$G]" 0 "no such Gradle executable"; continue; }
-  F="$TMP/fx-$RANDOM"; V0="$(fixture "$F" "$G" | tail -1)"
+  F="$TMP/fx-$RANDOM"; V0="$(fixture "$F" "$G")" || { t "T69[$G]" 0 "the fixture's test dependencies did not resolve (WARM FAIL above)"; continue; }
+  V0="$(tail -1 <<<"$V0")"
   echo "== Gradle $V0 ($G) =="
   if ! ( cd "$F" && ./gradlew -q :core:testClasses :app:testClasses >"$TMP/b.log" 2>&1 ); then
     tail -15 "$TMP/b.log" | sed 's/^/    /'; t "T69[$V0]" 0 "the fixture does not build (JDK, network?)"; continue

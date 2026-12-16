@@ -123,7 +123,9 @@ echo "AC5 the skill conflict"
 SK=.agents/skills/bdd-work/SKILL.md
 cur="$(git -C "$ROOT" rev-parse "HEAD:$SK" 2>/dev/null)"
 n=0
-for b in $(git -C "$ROOT" log --all --format=%h -- "$SK" | while read -r c; do git -C "$ROOT" rev-parse -q --verify "$c:$SK" 2>/dev/null; done | sort -u); do
+# 2026-12-15 human decision: only copies reachable from HEAD are earlier copies. With --all, CI (fetch-depth: 0) read an
+# unmerged branch's copy as history and failed every other PR (05b-t96 Decisions).
+for b in $(git -C "$ROOT" log HEAD --format=%h -- "$SK" | while read -r c; do git -C "$ROOT" rev-parse -q --verify "$c:$SK" 2>/dev/null; done | sort -u); do
   [[ "$b" == "$cur" ]] && continue
   n=$((n+1)); d="$(fresh sk$n no-plugin)"; git -C "$ROOT" cat-file -p "$b" > "$d/$SK"; ( cd "$d" && quiet_commit old )
   ( cd "$d" && bash "$ROOT/install.sh" --no-plugin . ) >"$d.o" 2>&1; rc=$?; ac "an untouched copy ${b:0:10} upgrades" $(( rc == 0 )) "$(grep -m1 CONFLICT "$d.o" | cut -c1-120)"

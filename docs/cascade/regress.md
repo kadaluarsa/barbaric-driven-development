@@ -88,3 +88,65 @@ REGRESS: bash tests/ac/t106_lessons.sh
 
 ### t107-lesson-recall
 REGRESS: bash tests/ac/t107_lesson_recall.sh
+
+### t105-question-not-a-hop
+REGRESS: bash tests/ac/t105_question_not_a_hop.sh
+
+### t108-work-in-flight
+REGRESS: bash tests/ac/t108_work_in_flight.sh
+
+### t109-oracle-strength
+REGRESS: bash tests/ac/t109_oracle_strength.sh
+REGRESS: bash tests/mutants.sh
+
+### t110-lesson-escalation
+REGRESS: bash tests/ac/t110_lesson_escalation.sh
+
+### t111-canvas-session-bridge
+REGRESS: bash tests/ac/t111_canvas_session_bridge.sh
+
+### t112-canvas-review
+REGRESS: bash tests/ac/t112_canvas_review.sh
+
+### t113-canvas-hardening
+REGRESS: bash tests/ac/t113_canvas_hardening.sh
+
+### t114-canvas-evidence
+REGRESS: bash tests/ac/t114_canvas_evidence.sh
+
+### t115-canvas-editor
+REGRESS: bash tests/ac/t115_canvas_editor.sh
+
+### t116-canvas-capture
+REGRESS: bash tests/ac/t116_canvas_capture.sh
+
+### audit
+REGRESS: bash tests/ac/t116_stage10_punch.sh
+REGRESS: bash tests/ac/t120_stage10_punch.sh
+
+### t117-canvas-state-ignore
+REGRESS: bash tests/ac/t117_canvas_state_ignore.sh
+
+### t118-canvas-entry-points
+REGRESS: bash tests/ac/t118_canvas_entry_points.sh
+
+### t119-canvas-reentry
+REGRESS: bash tests/ac/t119_canvas_reentry.sh
+
+### t120-canvas-spec-publish
+REGRESS: bash tests/ac/t120_canvas_spec_publish.sh
+
+### t121-ci-speed
+REGRESS: bash tests/ac/t121_ci_speed.sh
+
+### t125-workflow-yaml
+REGRESS: bash tests/ac/t125_workflow_yaml.sh
+
+### t128-gradle-runner-cold
+REGRESS: bash tests/ac/t128_gradle_runner_cold.sh
+
+### t126-brief-line-wrap
+REGRESS: bash tests/ac/t126_brief_line_wrap.sh
+
+### t127-suite-cost-line
+REGRESS: bash tests/ac/t127_suite_cost_line.sh

@@ -7,7 +7,7 @@ column-0 line ends it — recall.py's rule). It is closed when docs/cascade/05b-
 CURRENT_SLICE and not an AUTOPILOT entry — or, with no spec, when a continuation line reads `  Absorbed by <other>`
 and <other> has a spec.
 
-usage: briefs.py <root> archive | find <slug>
+usage: briefs.py <root> archive | find <slug> | lines
 """
 from __future__ import annotations
 
@@ -145,9 +145,29 @@ def archive(root: str) -> list[str]:
     return moved
 
 
+MAX_LINE = 1800   # t126: a file-read tool that cuts long lines would hide the end of a longer brief line
+
+
+def long_lines(root: str) -> list[str]:
+    """t126: one finding for each line of the live file longer than MAX_LINE characters (not bytes)."""
+    text = _read(root, LIVE)
+    if text is None:
+        return []
+    owner = {}
+    for slug, first, end in blocks(text):
+        for i in range(first, end):
+            owner[i] = slug
+    out = []
+    for i, line in enumerate(text.splitlines()):
+        if len(line) > MAX_LINE:
+            out.append(f"BRIEF   {LIVE}:{i + 1}: {owner.get(i, '(not a brief)')} is {len(line)} characters on one "
+                       f"line (max {MAX_LINE}); wrap it into indented continuation lines")
+    return out
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
-        print("usage: briefs.sh archive | find <slug>", file=sys.stderr)
+        print("usage: briefs.sh archive | find <slug> | lines", file=sys.stderr)
         return 64
     root, cmd = argv[0], argv[1]
     if cmd == "archive" and len(argv) == 2:
@@ -158,6 +178,11 @@ def main(argv: list[str]) -> int:
             return 1
         print(f"briefs: moved {len(moved)} ({', '.join(moved)})" if moved else "briefs: nothing to move")
         return 0
+    if cmd == "lines" and len(argv) == 2:
+        found = long_lines(root)
+        for line in found:
+            print(line)
+        return 1 if found else 0
     if cmd == "find" and len(argv) == 3:
         hit = find(root, argv[2])
         if not hit:
@@ -165,7 +190,7 @@ def main(argv: list[str]) -> int:
             return 1
         print(f"{hit[0]}:{hit[1]}")
         return 0
-    print("usage: briefs.sh archive | find <slug>", file=sys.stderr)
+    print("usage: briefs.sh archive | find <slug> | lines", file=sys.stderr)
     return 64
 
 

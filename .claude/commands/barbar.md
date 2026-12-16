@@ -3,7 +3,7 @@ description: /barbar — score the farm; /barbar merge — the gate; /barbar aut
 ---
 - Arguments exactly `merge` → run `bash tests/barbar.sh merge`, report verbatim, stop. Never push or merge yourself.
 - Arguments exactly `init` → **first-knowledge discovery** (below): scan the repo and *propose* laws and audit rows for the human to sign. Never write `docs/cascade/envelope.md` or `10-audit.md` yourself.
-- Arguments starting with `auto` → **autopilot** (below). Any text after `auto` is a brief: append it to `docs/cascade/05b-briefs.md` (create it if missing) and commit it before starting — briefs live in git, not in chat.
+- Arguments starting with `auto` → **autopilot** (below). Any text after `auto` is a brief: append it to `docs/cascade/05b-briefs.md` (create it if missing) as a head line `- <slug>:` and indented continuation lines, no line over 1800 characters, and commit it before starting — briefs live in git, not in chat.
 - Anything else → run `bash tests/barbar.sh`, report verbatim, stop. Print the `BARBAR k/n` line the script emitted — never compose it (I18). Do not GENERATE, EXECUTE, stitch, or "fix" a red farm with product code.
 
 ## `/barbar auto` — her overnight loop, with the bar kept
@@ -61,8 +61,8 @@ When the audit is CLEAN and the list is done, halt with `AUTOPILOT HALT: list co
 **At an accept edge, offer the verdict.** After printing `STITCH NEEDED: accept execute for stage N, or send
 back.` in an interactive session, ask with **AskUserQuestion**: *accept*, *send back* (with a one-line reason),
 or *show me the diff first*. On **accept**, take the next edge. On **send back**, write the reason into
-`docs/cascade/05b-briefs.md` under the slice (if the slice's brief is in `05b-briefs-archive.md`, write the reason
-under it there), record it with
+`docs/cascade/05b-briefs.md` under the slice, as its own indented continuation line (if the slice's brief is in
+`05b-briefs-archive.md`, write the reason under it there), record it with
 `python3 tests/lib/decisions.py . human SENDBACK "<stage> <slice> — <reason>"`, and start the fix from a clean
 tree — `git rewind`/`git checkout` the hop's commit rather than stacking patches on top of it (I11). That
 recorded line is the only machine signal a send-back leaves; without it nothing downstream knows the hop was

@@ -336,7 +336,10 @@ t AC7 "$ok" "law D1 is in force from docs/cascade/laws/context.md with its exact
 
 # ---------- AC8: earlier slices; docs and release ----------
 ok=1
+# t121: a nested run of a test that this regression run also runs as its own line is skipped
+. "$ROOT/tests/lib/nested.sh"
 for x in t104_pattern_report t106_lessons; do
+  bdd_nested_skip "$x" && continue
   bash "$ROOT/tests/ac/$x.sh" > "$TMP/$x.out" 2>&1 || { ok=0; echo "      tests/ac/$x.sh fails:"; grep -E '^FAIL' "$TMP/$x.out" | sed 's/^/        /'; }
 done
 if ! grep -q '^### B25\.' "$ROOT/USAGE.md" || ! grep -q -- '--recall' "$ROOT/USAGE.md" || ! grep -q 'context_budget.sh' "$ROOT/USAGE.md"; then

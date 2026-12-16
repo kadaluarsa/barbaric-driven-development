@@ -1,0 +1,4 @@
+# t126-brief-line-wrap frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+26ddea5b12eead5ee09581cf1f6694ab0ed22ae481a74d0200ef7c437f7d78ba  tests/ac/t126_brief_line_wrap.sh
+run: bash tests/ac/t126_brief_line_wrap.sh
+run: bash tests/mutants.sh

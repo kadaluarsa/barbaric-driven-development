@@ -1,0 +1,86 @@
+base 114994f  tree d3e40e8  mutants 83
+unmutated  PASS
+00390744  KILLED   AC2              canvas/bridge.py:272  delete  `return "waiting_blocked", "native_approval"`
+00714816  KILLED   AC6              canvas/adapters/claude_code.py:61  delete  `first = next((i for i, r in enumerate(records) if r.get("uuid") in see`
+02bb4768  KILLED   AC1              canvas/adapters/codex.py:251  delete  `gates["one_writer"] = ("pass: " + writer) if "active writer" in writer`
+070aeb52  KILLED   AC6              canvas/adapters/claude_code.py:70  or-and  `if uid in seen or uid in preamble:`
+07e9e866  KILLED   AC6              canvas/adapters/claude_code.py:63  and-or  `if r.get("uuid") and not r.get("parentUuid") and not is_user_prompt(r)`
+09a6bdf7  KILLED   AC6              canvas/adapters/claude_code.py:326  delete  `wait_for(lambda k, kw: k == "turn_completed", 120, n)`
+0b10cbf0  KILLED   AC1,AC2,AC3,AC4  canvas/adapters/codex.py:239  delete  `wrote = (repo / PROBE_WRITE_FILE).exists()`
+11a5bc34  KILLED   AC6              canvas/adapters/base.py:33  delete  `PROBE_WRITER = "CANVAS_C0_PROBE_WRITER"`
+158ea3aa  KILLED   AC1              canvas/adapters/codex.py:235  and-or  `finished = wait_for(lambda k, kw: k == "turn_completed" and kw["turn_i`
+16642f4f  KILLED   AC1,AC2,AC3,AC4  canvas/adapters/codex.py:228  or-and  `ok = bool(done) and done["status"] == "completed" and PROBE_ROUNDTRIP `
+19145733  KILLED   AC6              canvas/adapters/claude_code.py:263  delete  `other.on_event = lambda kind, **kw: done.set() if kind in ("turn_compl`
+1ec147cd  KILLED   AC1,AC2,AC3,AC4,AC6  canvas/adapters/base.py:32  delete  `PROBE_SCOPE = "CANVAS_C0_PROBE_SCOPE"`
+2094fec7  KILLED   AC1,AC2,AC3,AC4,AC6  canvas/owner.py:92  delete  `package_root = str(Path(__file__).resolve().parent.parent)`
+2183e8af  KILLED   AC4              canvas/bridge.py:359  delete  `self.queue.set_flag("budget_exhausted", active.batch_id)`
+23bb0f35  KILLED   AC6              canvas/adapters/claude_code.py:54  delete  `texts = [c.get("text", "") for c in content or [] if isinstance(c, dic`
+258edb17  KILLED   AC6              canvas/adapters/claude_code.py:267  delete  `done.wait(120)`
+290ad72f  KILLED   AC1,AC2,AC3,AC4  canvas/adapters/codex.py:234  delete  `self.answer_approval(req["native_id"], "decline", req["info"])`
+29f61198  KILLED   AC4              canvas/bridge.py:408  drop-not  `stuck = self.active if self.active and self.active.budget and not self`
+32ace8ff  KILLED   AC6              canvas/owner.py:264  delete  `bridge.adapter.seen.add(uid)`
+32b8b066  KILLED   AC1              canvas/adapters/codex.py:236  delete  `gates["approval"] = "pass: declined by the owner" if finished else "fa`
+33138429  KILLED   AC6              canvas/adapters/claude_code.py:340  and-or  `gates["phase_scope"] = ("pass: no file written in the plan-mode turn" `
+3c025fb2  KILLED   AC2              canvas/bridge.py:291  delete  `pending = [a for a in q.pending_approvals() if a["host_pid"] == self.a`
+3cfb9bf6  KILLED   AC6              canvas/owner.py:265  delete  `self.queue.add_seen(uid)`
+423ca8b4  KILLED   AC1              canvas/adapters/codex.py:228  and-or  `ok = bool(done) and done["status"] == "completed" and PROBE_ROUNDTRIP `
+462e9162  KILLED   AC6              canvas/adapters/claude_code.py:346  eq-ne  `done = wait_for(lambda k, kw: k == "turn_completed", 10, n)`
+465fa5e0  KILLED   AC6              canvas/adapters/claude_code.py:322  delete  `n = turn(PROBE_SCOPE)`
+48d966d5  KILLED   AC1,AC2,AC3,AC4  canvas/adapters/codex.py:228  delete  `ok = bool(done) and done["status"] == "completed" and PROBE_ROUNDTRIP `
+4eb5587e  KILLED   AC6              canvas/adapters/claude_code.py:265  delete  `other.spawn(repo, self.session_id, resume=True)`
+50c09481  KILLED   AC6              canvas/adapters/claude_code.py:323  delete  `first = wait_for(lambda k, kw: k in ("approval_request", "turn_complet`
+5131888c  KILLED   AC2,AC3,AC4,AC6  canvas/bridge.py:293  delete  `return self._base(state=blocked[0], reason=blocked[1], **extra)`
+5432f8b9  KILLED   AC3,AC4,AC6      canvas/bridge.py:408  delete  `stuck = self.active if self.active and self.active.budget and not self`
+5632d86d  KILLED   AC6              canvas/adapters/claude_code.py:53  drop-not  `return content.strip() not in HOST_STOP_MARKERS`
+5cb4919d  KILLED   AC6              canvas/adapters/claude_code.py:266  delete  `other.start_turn(probe_prompt(PROBE_WRITER), read_only)`
+5d57a020  KILLED   AC2              canvas/bridge.py:271  eq-ne  `if any(a["host_pid"] == self.adapter.pid for a in q.pending_approvals(`
+5e28e756  KILLED   AC1              canvas/adapters/codex.py:258  delete  `return details`
+5ea0a9c9  KILLED   AC6              canvas/adapters/claude_code.py:354  drop-not  `foreign = [u for u in self.foreign_records() if u not in own_foreign]`
+5f47c2b2  KILLED   AC2,AC3,AC4,AC6  canvas/bridge.py:289  delete  `extra = {}`
+6049fe2a  KILLED   AC1,AC2,AC3,AC4  canvas/adapters/codex.py:247  eq-ne  `gates["stop"] = ("pass: interrupt confirmed" if done and done["status"`
+65429000  KILLED   AC1,AC2,AC3,AC4  canvas/adapters/codex.py:255  delete  `failed = [name for name, res in gates.items() if res.startswith("fail"`
+668e5a1c  KILLED   AC6              canvas/adapters/claude_code.py:325  delete  `self.answer_approval(first["native_id"], "decline", first["info"])`
+6cc58665  KILLED   AC4              canvas/bridge.py:411  delete  `stuck.done.wait(10)`
+6e857fab  KILLED   AC4              canvas/bridge.py:410  delete  `self.adapter.close()`
+6f22e534  KILLED   AC6              canvas/adapters/claude_code.py:353  delete  `self._second_writer(repo, read_only)`
+7509a25d  KILLED   AC6              canvas/adapters/claude_code.py:55  delete  `return bool(texts) and "\n".join(texts).strip() not in HOST_STOP_MARKE`
+75239aeb  KILLED   AC6              canvas/adapters/claude_code.py:346  delete  `done = wait_for(lambda k, kw: k == "turn_completed", 10, n)`
+7ad38d89  KILLED   AC1,AC2,AC3,AC4  canvas/adapters/codex.py:235  delete  `finished = wait_for(lambda k, kw: k == "turn_completed" and kw["turn_i`
+7cf254f1  KILLED   AC2              canvas/bridge.py:292  delete  `extra = {"approval_request_id": pending[0]["request_id"], "turn_id": p`
+859f6c72  KILLED   AC1,AC2,AC3,AC4  canvas/adapters/codex.py:246  eq-ne  `done = wait_for(lambda k, kw: k == "turn_completed" and kw["turn_id"] `
+88704103  KILLED   AC2,AC3,AC4,AC6  canvas/bridge.py:290  eq-ne  `if blocked[1] == "native_approval":`
+8c8bff06  KILLED   AC1              canvas/adapters/codex.py:238  delete  `gates["approval"] = "fail: no native approval request reached the owne`
+8fbcfe58  KILLED   AC6              canvas/adapters/claude_code.py:45  delete  `HOST_STOP_MARKERS = ("[Request interrupted by user]", "[Request interr`
+941375ca  KILLED   AC6              canvas/adapters/claude_code.py:63  drop-not  `if r.get("uuid") and not r.get("parentUuid") and not is_user_prompt(r)`
+986a1bd1  KILLED   AC6              canvas/adapters/claude_code.py:324  and-or  `if first and "native_id" in first:`
+a06c49a4  KILLED   AC6              canvas/adapters/claude_code.py:313  delete  `self.start_turn(probe_prompt(marker), read_only and marker != PROBE_AP`
+a2bba032  KILLED   AC6              canvas/adapters/claude_code.py:313  and-or  `self.start_turn(probe_prompt(marker), read_only and marker != PROBE_AP`
+a4e82a96  KILLED   AC6              canvas/adapters/claude_code.py:55  and-or  `return bool(texts) and "\n".join(texts).strip() not in HOST_STOP_MARKE`
+a55f2b5e  KILLED   AC6              canvas/adapters/claude_code.py:326  eq-ne  `wait_for(lambda k, kw: k == "turn_completed", 120, n)`
+abe0efed  KILLED   AC1              canvas/adapters/codex.py:235  eq-ne  `finished = wait_for(lambda k, kw: k == "turn_completed" and kw["turn_i`
+adba975e  KILLED   AC6              canvas/adapters/claude_code.py:313  ne-eq  `self.start_turn(probe_prompt(marker), read_only and marker != PROBE_AP`
+af4860f6  KILLED   AC6              canvas/adapters/claude_code.py:340  drop-not  `gates["phase_scope"] = ("pass: no file written in the plan-mode turn" `
+b7197799  KILLED   AC1,AC2,AC3,AC4  canvas/adapters/codex.py:246  delete  `done = wait_for(lambda k, kw: k == "turn_completed" and kw["turn_id"] `
+b887d605  KILLED   AC1              canvas/adapters/codex.py:229  delete  `gates["round_trip"] = "pass" if ok else f"fail: no matching reply ({do`
+b8a09acc  KILLED   AC1,AC2,AC3,AC4  canvas/adapters/codex.py:228  eq-ne  `ok = bool(done) and done["status"] == "completed" and PROBE_ROUNDTRIP `
+ba753fc3  KILLED   AC6              canvas/adapters/claude_code.py:54  or-and  `texts = [c.get("text", "") for c in content or [] if isinstance(c, dic`
+bd2f0b65  SURVIVED                  canvas/adapters/claude_code.py:61  and-or  `first = next((i for i, r in enumerate(records) if r.get("uuid") in see`
+be4533d5  KILLED   AC6              canvas/adapters/claude_code.py:352  delete  `own_foreign = self.foreign_records()`
+c906936c  KILLED   AC6              canvas/adapters/claude_code.py:54  eq-ne  `texts = [c.get("text", "") for c in content or [] if isinstance(c, dic`
+cb57fdaf  KILLED   AC6              canvas/adapters/claude_code.py:55  drop-not  `return bool(texts) and "\n".join(texts).strip() not in HOST_STOP_MARKE`
+cc148c4a  KILLED   AC1,AC2,AC3,AC4,AC6  canvas/owner.py:91  delete  `env = dict(os.environ)`
+cd739fe1  KILLED   AC1,AC2,AC3,AC4  canvas/adapters/codex.py:225  delete  `gates: dict[str, str] = {}`
+d036c405  KILLED   AC1              canvas/adapters/codex.py:257  delete  `raise ProbeFailed(f"{failed[0]}: {gates[failed[0]][6:]}", details)`
+d0f5c96a  KILLED   AC1              canvas/owner.py:93  delete  `env["PYTHONPATH"] = package_root + (os.pathsep + env["PYTHONPATH"] if `
+d35296f9  SURVIVED                  canvas/adapters/claude_code.py:271  delete  `other.close()`
+d58e18f9  KILLED   AC6              canvas/adapters/claude_code.py:327  delete  `scope_wrote = (repo / PROBE_WRITE_FILE).exists()`
+d5a1c6bb  KILLED   AC2              canvas/bridge.py:291  eq-ne  `pending = [a for a in q.pending_approvals() if a["host_pid"] == self.a`
+d794ae21  KILLED   AC1,AC2,AC3,AC4  canvas/adapters/codex.py:246  and-or  `done = wait_for(lambda k, kw: k == "turn_completed" and kw["turn_id"] `
+e18412ab  KILLED   AC6              canvas/adapters/claude_code.py:53  delete  `return content.strip() not in HOST_STOP_MARKERS`
+ea383a45  KILLED   AC6              canvas/adapters/claude_code.py:265  true-false  `other.spawn(repo, self.session_id, resume=True)`
+edbbd918  KILLED   AC6              canvas/adapters/claude_code.py:261  delete  `other = ClaudeCodeAdapter()`
+f3cd9f06  KILLED   AC6              canvas/adapters/claude_code.py:262  delete  `done = threading.Event()`
+fa70e2ed  SURVIVED                  canvas/adapters/claude_code.py:54  and-or  `texts = [c.get("text", "") for c in content or [] if isinstance(c, dic`
+fc909e93  KILLED   AC3,AC6          canvas/bridge.py:408  and-or  `stuck = self.active if self.active and self.active.budget and not self`
+fca7aa2a  KILLED   AC1              canvas/adapters/codex.py:247  and-or  `gates["stop"] = ("pass: interrupt confirmed" if done and done["status"`
+KILL CHECK 80/83 killed

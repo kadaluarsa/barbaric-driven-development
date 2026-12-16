@@ -216,6 +216,40 @@ for m in reads_manifest stage_templates; do
   fi
 done
 
+# ---- Optional canvas companion (never counted against core BDD health) ----------------------------
+# The repository's own canvas/ first (a pack checkout); else the plugin root, the pack that `bdd pack` prints, or the
+# bdd@bdd installPath in Claude Code's plugin record (t118). Every line is a skip: it never changes DOCTOR k/n.
+canvas_plugin_record() {
+  python3 - "$HOME/.claude/plugins/installed_plugins.json" 2>/dev/null <<'PY'
+import json, os, sys
+try:
+    entries = json.load(open(sys.argv[1], encoding="utf-8"))["plugins"]["bdd@bdd"]
+except Exception:
+    sys.exit(0)
+for entry in entries if isinstance(entries, list) else []:
+    path = entry.get("installPath") if isinstance(entry, dict) else None
+    if isinstance(path, str) and os.path.isdir(path):
+        print(path)
+        break
+PY
+}
+canvas_at=""
+if [[ ! -f canvas/__main__.py ]]; then
+  for c in "${BDD_PLUGIN_ROOT:-}" "$(command -v bdd >/dev/null 2>&1 && bdd pack 2>/dev/null)" "$(canvas_plugin_record)"; do
+    if [[ -n "$c" && -f "$c/canvas/__main__.py" ]]; then
+      canvas_at="$c"
+      break
+    fi
+  done
+fi
+if [[ -f canvas/__main__.py ]]; then
+  skip "--" "canvas" "optional companion present (not probed — run bdd canvas probe --live)"
+elif [[ -n "$canvas_at" ]]; then
+  skip "--" "canvas" "optional companion absent from this repository — available at $canvas_at (not probed — run bdd canvas probe --host <host> --live or /canvas probe --host <host> --live)"
+else
+  skip "--" "canvas" "optional companion absent (terminal-only BDD unaffected)"
+fi
+
 # ---- End to end — the farm --------------------------------------------------------------------------
 if [[ -n "$FAST" ]]; then
   skip "--" "farm" "DOCTOR_FAST set — run bash tests/barbar.sh for the full farm"
@@ -232,6 +266,8 @@ else
 fi
 
 echo
+# t127: what the regression suite and the audit cost (advisory: never counted, and nothing reads it)
+[[ -f tests/lib/suite_cost.py ]] && python3 -B tests/lib/suite_cost.py "$ROOT" 2>/dev/null
 [[ "$skipped" -gt 0 ]] && echo "  ($skipped check(s) skipped — not counted either way)"
 echo "DOCTOR $k/$n"
 [[ "$k" -eq "$n" ]] || { echo "Not healthy. Each RED line names the layer and the command that fixes it."; exit 1; }

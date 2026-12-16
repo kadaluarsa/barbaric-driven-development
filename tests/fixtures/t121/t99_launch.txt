@@ -1,0 +1,11 @@
+# AC2's real timeout runs in the background (t121); it is collected after AC6
+ok2=$ok
+{
+s0=$SECONDS
+out="$(cd "$ROOT/.claude/hooks" && R="$TMP/r2k" python3 -B -c '
+import os, hop_guard
+ok, why = hop_guard.autopilot_ok(os.environ["R"], "CURRENT_HOP: EXECUTE\n", "CURRENT_HOP: GENERATE\n")
+print(f"ok={ok} why={why!r}")' 2>&1)"; took=$((SECONDS - s0))
+printf '%s\n' "$took" "$out" > "$TMP/r2k.res"
+} &
+R2K_PID=$!

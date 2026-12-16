@@ -1,0 +1,38 @@
+# 05b Critique — `t119-canvas-reentry`
+
+Independent spec critic (fresh read-only subagent, 2026-12-14). Rows below are the critic's words, verbatim.
+
+## Brief
+
+| C# | severity | finding | evidence |
+|---|---|---|---|
+| C1 | medium | The fixed sign-in text and the `"open"` hint name only `bdd canvas open`. A plugin-only install has no `bdd` on PATH. Its entry point is `/canvas open`. So the page's only instruction is wrong for one of the two supported installs. | `INTEGRATION.md:273`; `ls .claude-plugin` (no `bin/`); `.claude/commands/canvas.md` looks for the companion in the plugin root because `bdd` can be absent |
+| C2 | low | The brief does not name a second cause of "not signed in". Every canvas server uses the same cookie name, and browsers do not keep cookies apart by port. Signing in to repo B's canvas on 127.0.0.1 replaces repo A's cookie, and A's tab then gets 401. `bdd canvas open` only moves the sign-out to the other tab. | `canvas/server.py:713` (`bdd_canvas_session=…; Path=/`, no port in the name) |
+
+## Spec
+
+| C# | severity | finding | evidence |
+|---|---|---|---|
+| C3 | high | This oracle cannot check R1.7/B5. B5 says `capture.py:380` scrubs only the two secrets in `server.json`. That is false: `capture.py:67` already uses a regex to remove every `launch=<token>`. AC5 puts the secrets only inside `#launch=` URLs, so the export check passes with no `issued_secrets` at all. A mutant that deletes `issued_secrets.add(...)` survives, and `mutants.sh` is in the DoD. The probe needs a bare secret with no `launch=` before it. The Out of Scope note on `bdd canvas export` claims too much for the same reason. | `python3 -B -c 'from pathlib import Path; from canvas.capture import scrub_text; print(scrub_text("x http://127.0.0.1:1/#launch="+"ab"*32, Path("/nonexistent"), []))'` prints `launch=[REDACTED]`; `tests/ac/t119_canvas_reentry.sh:281,292`; spec line 40 |
+| C4 | medium | The plan calls `store.read_graph(stage, slice)` in `start()` with no guard. An empty or unsafe stage or slice raises `ForbiddenPathError`. A corrupt `graph.json` raises `CorruptDocumentError`. `main()` turns any exception from `start()` into an error, so `serve --open` fails to start where plain `serve` works. R2.2 does not say what to do here, and no oracle covers it. The existing reconcile path has the guard to copy. | `canvas/store.py:197-198,245`; `canvas/server.py:934-939`; compare `canvas/server.py:294-300` |
+| C5 | medium | The plan misses two fixture facts about `#auth-banner`. First, the t112–t116 fixtures build the DOM from fixed id lists that have no `auth-banner`. An unguarded `el('auth-banner').hidden = …` throws there. Second, the t119 fixture builds empty nodes, so `review.js` must set the sign-in text. Static text in `index.html`, which is how `#offline-banner` works, fails AC8. R4.1 and R4.2.1 do not say which way to do it. | `tests/fixtures/t112/check_ui.mjs:34-41`; `tests/fixtures/t119/check_reentry_ui.mjs:136-147,228`; `canvas/public/index.html:28-30` |
+| C6 | medium | The plan changes only `bootstrap` so it skips the event stream on 401. `scheduleReconnect` still calls `connectEvents()` after `loadSnapshot()`. When `loadSnapshot` returns `false` on 401 instead of throwing, a reconnect after a restart on a fixed `--port` opens a stream that fails. It then retries every second with no end. This breaks R4.2.3. The t119 fixture replaces `setTimeout` with a stub, so it cannot see this. | `canvas/public/review.js:289-296`; `tests/fixtures/t119/check_reentry_ui.mjs:189` |
+| C7 | medium | Other required lines also have no check that can fail, and `mutants.sh` picks 40 added lines by hash. The oracle always sets `CANVAS_OPEN_CMD`, so a new `sys.platform == "darwin"` fallback and the 10 s timeout path in `cmd_open` never run. The fixture also has no unclosed fence (R4.6.1) and no `** x **` (spaces inside strong). The plan's Risks say survivors come from not following the spec exactly. They actually come from lines the oracle never runs. | `tests/ac/t119_canvas_reentry.sh:24`; `tests/lib/mutants.py:18,38`; `docs/cascade/plans/05b-t119-canvas-reentry.md:75` |
+| C8 | low | R3.5 waits up to 10 s for `open` or `xdg-open` and treats a timeout as a failure. Some `xdg-open` fallbacks keep the browser in the foreground, so a working open is reported as an error. The server's own launcher waits only for `CANVAS_OPEN_CMD`. | `canvas/server.py:279-284`; spec R3.5 |
+| C9 | low | The spec cites `review.js:202,217` for the raw Markdown. The message lines are actually 194 and 213. The after diagram leaves out the serve/start output (the `"open"` hint, R3.6) and the export scrub (R1.7). So the before path `S → U` has nothing to match it in the after diagram. | `grep -n "textEl('p'" canvas/public/review.js`; spec line 15 and `## Before vs after` |
+| C10 | low | R4.6.3 does not forbid empty emphasis, and it does not say which marker wins when markers overlap. Under R4.6.3 as written, `**unclosed` can give `em('')`. The fixture expects only `['soft']` and expects the `**` to stay as text. So a parser that follows the spec can still fail AC8. | `tests/fixtures/t119/check_reentry_ui.mjs:113,283,290`; spec R4.6.3 |
+
+## Dispositions
+
+| C# | DISPOSITION |
+|---|---|
+| C1 | fixed spec B8 and R4.2.1, oracle AC8 and AC9 — the banner keeps the brief's sentence first and adds `With the plugin only, type /canvas open in Claude Code.`; the fixture checks the exact text; USAGE B30 must name `/canvas open`; the `"open"` key in `serve`/`start` stays `bdd canvas open` as the brief says, because a user who runs `serve` from a terminal has `bdd` or `python3 -m canvas` |
+| C2 | rejected — not in the brief, and a cookie name per port breaks the frozen t112 oracle (`tests/ac/t112_canvas_review.sh:147` checks `bdd_canvas_session=`) and t116 (`tests/ac/t116_canvas_capture.sh:435`); with this slice `bdd canvas open` signs the other tab in again; listed under Out of Scope as a candidate brief |
+| C3 | fixed spec B5 and Out of Scope, oracle AC5 — the probe graph now holds the two secrets bare (no `launch=` before them), so only the value scrub of R1.7 can remove them; B5 now says that `capture.py:66` already removes `launch=<token>` by pattern |
+| C4 | fixed spec R2.2, plan step 2, oracle AC6 — `StoreError` and `OSError` around `read_graph` at start mean "open nothing"; AC6 starts `serve --open` with a corrupt `graph.json` and with no current slice and needs `status: running` and no open |
+| C5 | fixed spec R4.1, plan step 4 and Risks — `#auth-banner` is empty in `index.html`, `review.js` sets its text, and every use checks that the element exists |
+| C6 | fixed spec R4.2.3, plan step 4, oracle AC8 — a reconnect after a stream error that gets `401` shows the banner, opens no stream and schedules no retry; the fixture now keeps the `setTimeout` callbacks and runs them |
+| C7 | fixed oracle AC5 and AC8, plan Risks — AC5 runs `open` with no `CANVAS_OPEN_CMD` and stand-in `open`/`xdg-open` on `PATH` (the platform branch) and with a launcher that keeps running (the wait path); the fixture adds a message with space-bounded markers and an unclosed fence; the plan's mutant risk now names lines that the oracle never runs |
+| C8 | fixed spec B9 and R3.5 — the CLI waits 3 s; exit 0 or still running counts as opened; a start error or a non-zero exit in the 3 s is the error |
+| C9 | fixed spec Summary and `## Before vs after` — line references are now `review.js:194,213`; the after diagram has the `serve`/`start` output with the `open` hint and the export scrub |
+| C10 | fixed spec R4.6.3 — the inline order is code, `**`, `*`; inner text must not be empty; an unmatched `**` stays as `**` and is not read again as `*` |

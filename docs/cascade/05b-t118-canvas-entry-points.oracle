@@ -1,0 +1,7 @@
+# t118-canvas-entry-points frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+# fails-before-fix: yes
+4867f94e8e4914d0b0b840b76e77717ba5f978a817cbad923c727a356dcc532f  tests/ac/t118_canvas_entry_points.sh
+62bf4974e4e05a4823394444d98b6bf0bee4f109b379829e5e581baf635df8a5  tests/ac/t117_canvas_state_ignore.sh
+run: bash tests/ac/t118_canvas_entry_points.sh
+run: bash tests/ac/t117_canvas_state_ignore.sh
+run: bash tests/mutants.sh

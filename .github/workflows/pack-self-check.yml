@@ -1,6 +1,6 @@
 name: pack-self-check
-# Pack-repo only. install.sh does not copy this file: a product that reaches
-# CLEAN 10 + READY 11 must be ALLOWED to merge, so this assertion is wrong there.
+# Pack-repo only. install.sh does not copy this file. Since 2026-12-15 (human decision, 05b-t97 Decisions) the pack
+# can reach CLEAN 10 + READY 11 as a product can: this job checks that the gate's verdict matches the pack's state.
 on:
   pull_request:
   push:
@@ -10,48 +10,73 @@ permissions:
 jobs:
   self-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20   # t97: gate only; the eval job runs the farm. The gate runs tests/regress.sh, about 8 min locally.
+    timeout-minutes: 60   # t97: gate only; the eval job runs the farm. The gate runs tests/audit.sh (about 20 min locally) and tests/regress.sh (about 22 min on GitHub).
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # tests/regress.sh --gate refuses a shallow clone
-      - name: merge gate must REFUSE on the pack repo itself
+      # t121 (human decision 2026-12-15): with stage 11 READY and signed the gate runs the regression suite, and
+      # t101's line needs real Gradle. The regress job's pinned download; T97 allows exactly this one extra step.
+      - name: real Gradle 9.1.0 for t101
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 120 -o "$RUNNER_TEMP/gradle-9.1.0.zip" "https://services.gradle.org/distributions/gradle-9.1.0-bin.zip"
+          echo "a17ddd85a26b6a7f5ddb71ff8b05fc5104c0202c6e64782429790c933686c806  $RUNNER_TEMP/gradle-9.1.0.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle-9.1.0.zip" -d "$RUNNER_TEMP"
+          echo "BDD_T101_GRADLE=$RUNNER_TEMP/gradle-9.1.0/bin/gradle" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - name: merge gate verdict must match the pack's signed state
         run: |
           set +e; out="$(bash tests/barbar.sh gate 2>&1)"; rc=$?; set -e
           echo "$out"
-          if [[ "$rc" -eq 0 ]]; then echo "gate ALLOWED on the pack repo — that is a bug"; exit 1; fi
-          # t97: a non-zero exit alone is not a refusal. A crash, or a crashed tests/audit.sh (no score), must fail here.
-          if ! grep -qE 'stage 10 CLEAN by tests/audit\.sh \(=0, AUDIT [0-9]+/[0-9]+\)' <<<"$out" \
-            || ! grep -qE 'stage 11 READY \(=0\)' <<<"$out"; then
-            echo "gate did not refuse for the pack's reason (stage 10 not CLEAN, stage 11 not READY)"; exit 1
+          # t97 (changed 2026-12-15, human decision): ALLOWED passes only with a full CLEAN score (k/k, k >= 1) and a
+          # human-signed READY. A refusal passes only when stage 11 is not READY and the audit has a score; a CLEAN
+          # stage 10 then needs a full score. A crash, a non-zero exit alone, or a crashed tests/audit.sh fails here.
+          line="$(grep -m1 -E '^BARBAR merge (ALLOWED|REFUSED)' <<<"$out" || true)"
+          allow_re='^BARBAR merge ALLOWED: 10 AUDIT ([0-9]+)/([0-9]+) CLEAN \+ 11 READY \(human-signed\)'
+          audit_re='stage 10 CLEAN by tests/audit\.sh \(=([01]), AUDIT ([0-9]+)/([0-9]+)\)'
+          if [[ "$rc" -eq 0 ]]; then
+            if [[ "$line" =~ $allow_re ]] && (( BASH_REMATCH[2] >= 1 && BASH_REMATCH[1] == BASH_REMATCH[2] )); then exit 0; fi
+            echo "gate ALLOWED on the pack without a full CLEAN audit and a human-signed READY — that is a bug"; exit 1
           fi
+          if [[ "$line" =~ $audit_re && "$line" == *"stage 11 READY (=0)"* ]] \
+            && (( BASH_REMATCH[1] == 0 || (BASH_REMATCH[3] >= 1 && BASH_REMATCH[2] == BASH_REMATCH[3]) )); then exit 0; fi
+          echo "gate did not refuse for the pack's reason (stage 11 not READY, audit scored)"; exit 1
   gradle-runner:
-    # t62 AC7: the loop runner's claims on real Gradle — pattern selection, verdicts equal to each line run
-    # alone, configurations per pass, untouched up-to-date state, configuration-cache reuse. Pack-only, like
-    # this file: tests/stress/ is not shipped. The two ends of the verified range, checksums pinned.
+    # t62 AC7 / t64 / t65 / t66 / t69: the loop runner's claims on real Gradle, one job per script (t121). Pack-only,
+    # like this file: tests/stress/ is not shipped. The two ends of the verified range, checksums pinned. t101 runs in
+    # the regress job (control-line.yml) with the same Gradle 9.1.0.
     runs-on: ubuntu-latest
-    timeout-minutes: 45   # t69 added tests/stress/gradle_tuning.sh (about 5 min locally, more on a hosted runner)
+    timeout-minutes: 45   # t69's tests/stress/gradle_tuning.sh takes about 5 min locally, more on a hosted runner
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cmd: CONF_MS=1000 bash tests/stress/gradle_runner.sh "$G85" "$G91"
+          - cmd: bash tests/stress/law_harness.sh "$G85" "$G91"
+          - cmd: bash tests/stress/affected.sh "$G91"
+          - cmd: bash tests/stress/verdict_cache.sh "$G91"
+          - cmd: bash tests/stress/gradle_tuning.sh "$G85" "$G91"
     steps:
       - uses: actions/checkout@v4
+      # t128: one cache per matrix job (each job resolves its own fixtures); a fresh runner downloads only what changed
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: ${{ runner.os }}-stress-gradle-${{ strategy.job-index }}-${{ hashFiles('tests/stress/*.sh') }}
+          restore-keys: ${{ runner.os }}-stress-gradle-${{ strategy.job-index }}-
       - name: real Gradle 8.5 and 9.1.0
         run: |
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
           fetch() {  # fetch <version> <sha256>
-            curl -fsSL -o "$RUNNER_TEMP/gradle-$1.zip" "https://services.gradle.org/distributions/gradle-$1-bin.zip"
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 120 -o "$RUNNER_TEMP/gradle-$1.zip" "https://services.gradle.org/distributions/gradle-$1-bin.zip"
             echo "$2  $RUNNER_TEMP/gradle-$1.zip" | sha256sum -c -
             unzip -q "$RUNNER_TEMP/gradle-$1.zip" -d "$RUNNER_TEMP"
           }
           fetch 8.5   9d926787066a081739e8200858338b4a69e837c3a821a33aca9db09dd4a41026
           fetch 9.1.0 a17ddd85a26b6a7f5ddb71ff8b05fc5104c0202c6e64782429790c933686c806
-          CONF_MS=1000 bash tests/stress/gradle_runner.sh "$RUNNER_TEMP/gradle-8.5/bin/gradle" "$RUNNER_TEMP/gradle-9.1.0/bin/gradle"
-          # t64 AC4/AC5: the law harness's verdicts equal each law's own two commands, on both ends of the range
-          bash tests/stress/law_harness.sh "$RUNNER_TEMP/gradle-8.5/bin/gradle" "$RUNNER_TEMP/gradle-9.1.0/bin/gradle"
-          # t66 E1: the module map on a real multi-project build, and what affected selection saves
-          bash tests/stress/affected.sh "$RUNNER_TEMP/gradle-9.1.0/bin/gradle"
-          # t65 E2: cached vs uncached verdicts and the law build's build cache, on real Gradle
-          bash tests/stress/verdict_cache.sh "$RUNNER_TEMP/gradle-9.1.0/bin/gradle"
-          # t101: the goal verdict cache on real Gradle — docs-only commits, module edits, build logic, the gate
-          bash tests/ac/t101_goal_verdict_cache.sh "$RUNNER_TEMP/gradle-9.1.0/bin/gradle"
-          # t69 AC4/AC5/AC7: tuning never changes a verdict; signed forks reach the check copy only; daemon reporting
-          bash tests/stress/gradle_tuning.sh "$RUNNER_TEMP/gradle-8.5/bin/gradle" "$RUNNER_TEMP/gradle-9.1.0/bin/gradle"
+          G85="$RUNNER_TEMP/gradle-8.5/bin/gradle"; G91="$RUNNER_TEMP/gradle-9.1.0/bin/gradle"
+          ${{ matrix.cmd }}

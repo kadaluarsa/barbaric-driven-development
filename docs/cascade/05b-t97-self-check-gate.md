@@ -136,3 +136,31 @@ The oracle never runs the gate on `$ROOT`. The gate runs `tests/regress.sh`, and
 - The critic reviewed the spec at `35e6283`. The answers below changed the spec and the oracle, and no second critic has reviewed the changes.
 - The job proves that the gate refuses today. It does not prove the gate's other rules. The farm covers those on fixtures.
 - Whether this job is a required check is not known. See C1.
+
+## Decisions
+
+- **2026-12-15, human decision (CI on PR #46):** the pack can reach CLEAN 10 and a human-signed READY 11, as a product
+  can. Before, the job passed only for a refusal with stage 10 not CLEAN. The canvas feature put a CLEAN
+  `docs/cascade/10-audit.md` (AUDIT 16/16) in the pack, so the job failed by design. Now the job passes only when the
+  gate's verdict agrees with the pack's state:
+  - `ALLOWED` with a full CLEAN score (`AUDIT k/k`, k ≥ 1) and `11 READY (human-signed)`.
+  - A refusal with `stage 11 READY (=0)` and a scored audit. A CLEAN stage 10 must have a full score.
+
+  Every other result fails the job: a crash, a non-zero exit alone, an audit with no score, CLEAN on a zero-row or
+  partial score, and `ALLOWED` with no signed READY.
+- The oracle changed. AC2 "a ready product" and AC3 "the gate allows" and "stage 10 is clean" now expect a pass. AC3
+  has a new pass case (stage 10 dirty, stage 11 not READY) and five new fail cases (zero-row and partial scores, and
+  `ALLOWED` with no signed READY). The new oracle fails 3 checks against the old workflow. The `.oracle` manifest is
+  now stale.
+- `timeout-minutes` is 60, the AC4 limit. The gate now runs the pack's audit (34 test runs, about 20 min locally) and
+  the regression suite (about 22 min on GitHub). This is an estimate, not a measurement on GitHub.
+- **2026-12-15, human decision (05b t121-ci-speed):** the job gets one more step before the gate:
+  `real Gradle 9.1.0 for t101`, the `regress` job's pinned download (sha256 `a17ddd85…c806`), which sets
+  `BDD_T101_GRADLE` and `JAVA_HOME`. With stage 11 READY and signed the gate runs the regression suite, and t101's
+  line needs real Gradle. The test changed: its stub runs only the gate step, and a new AC5 check allows exactly
+  this one other step, before the gate, with exactly the pinned text. An extra step, another checksum, an extra
+  line, the step after the gate, or a second gate step fails it (t121 AC6 red twins).
+- **2026-12-16, human decision (05b t129-ci-network-retry, asked at its GENERATE hop):** the pinned Gradle 9.1.0
+  fetch's `curl` line adds `--retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 120`, so a
+  short fault at services.gradle.org is tried again. The `GRADLE` list of `tests/ac/t97_self_check_gate.sh` pins the
+  new line. The sha256 line and the rest of the step do not change, and the test still refuses any other step.

@@ -5,6 +5,11 @@ usage:
   regress_lines.py dropped BEFORE AFTER     lines of BEFORE missing from AFTER (multiset, whitespace collapsed);
                                             prints each, exit 1 if any — the pre-commit guard
   regress_lines.py suite ROOT work|gate     the lines to run, one `L\\t<line>` each, or `REFUSE\\t<reason>`
+  regress_lines.py split ROOT N             (t121) the suite lines on stdin; prints each line's shard, 1..N
+  regress_lines.py head ROOT                (t121) the commit a shard receipt names: HEAD, or `-` with no repository
+  regress_lines.py join ROOT work|gate 0|1 DIR
+                                            (t121) checks the shard receipts in DIR against the suite; exit 0 only
+                                            when every line ran exactly once, at this commit, and passed
 
 `gate` is what the merge gate and CI run: HEAD's lines, plus every line the merge base had that HEAD dropped (a removal
 made with --no-verify gains nothing), minus lines the human retired with `- REGRESS_RETIRED: <line> — <reason>` inside
@@ -22,6 +27,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from signed import BLOCK   # noqa: E402  (sibling: tests/lib ships as one directory)
 
 REL = "docs/cascade/regress.md"
+DURATIONS = "docs/cascade/regress-durations.tsv"
+WEIGHT = re.compile(r"^(\d+(?:\.\d+)?)\t(.+)$")
+RECEIPT = re.compile(r"^shard-([1-9][0-9]*)-of-([1-9][0-9]*)\.tsv$")
+GATE_ONLY = re.compile(r"\s#\s*gate-only\s*$")   # the same test as regress.sh's `# gate-only` skip
+DEFAULT_WEIGHT = 60.0
 RETIRED = re.compile(r"^\s*-\s*REGRESS_RETIRED:\s*(.+?)\s+—\s+\S")
 
 
@@ -119,6 +129,94 @@ def suite(root: str, mode: str) -> tuple[list[str], str]:
     return [l for l in lines if norm(l) not in gone], ""
 
 
+def weights(root: str) -> dict[str, float]:
+    """`<seconds>\\t<command>` rows of docs/cascade/regress-durations.tsv; any other row is ignored."""
+    try:
+        text = open(os.path.join(root, DURATIONS), encoding="utf-8", errors="replace").read()
+    except OSError:
+        return {}
+    got = {}
+    for row in text.splitlines():
+        m = WEIGHT.match(row)
+        if m:
+            got[m.group(2)] = float(m.group(1))
+    return got
+
+
+def split(lines: list[str], weight: dict[str, float], n: int) -> list[int]:
+    """Longest first (a tie keeps suite order); each line to the shard with the lowest total, a tie to the lowest
+    number. Returns each line's shard, 1..n, in suite order."""
+    load = [0.0] * n
+    owner = [0] * len(lines)
+    for i in sorted(range(len(lines)), key=lambda i: -weight.get(lines[i], DEFAULT_WEIGHT)):
+        s = min(range(n), key=lambda s: load[s])
+        owner[i] = s + 1
+        load[s] += weight.get(lines[i], DEFAULT_WEIGHT)
+    return owner
+
+
+def head(root: str) -> str:
+    """The commit a shard receipt names: git's HEAD for the root, `-` when git finds none (R5.4)."""
+    return git(root, "rev-parse", "--verify", "-q", "HEAD").stdout.strip() or "-"
+
+
+def join(root: str, mode: str, ci: bool, folder: str) -> tuple[list[str], int, int]:
+    """(problems, k, n) for the receipts in folder. n counts the suite lines a run executes (in --ci not the
+    `# gate-only` lines), k the PASS lines among them."""
+    lines, why = suite(root, mode)
+    if why:
+        return [why], 0, 0
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        names = []
+    found = {}
+    for name in names:
+        m = RECEIPT.match(name)
+        if m:
+            found[(int(m.group(1)), int(m.group(2)))] = name
+    problems = []
+    counts = sorted({n for _, n in found})
+    if not found:
+        problems.append(f"no shard-<I>-of-<N>.tsv receipt in {folder}")
+    elif len(counts) != 1:
+        problems.append("receipts of more than one shard count: " + ", ".join(str(c) for c in counts))
+    else:
+        missing = [str(i) for i in range(1, counts[0] + 1) if (i, counts[0]) not in found]
+        if missing:
+            problems.append(f"no receipt for shard {', '.join(missing)} of {counts[0]}")
+    sha = head(root)
+    ran, passed = Counter(), Counter()
+    for key in sorted(found):
+        name = found[key]
+        rows = open(os.path.join(folder, name), encoding="utf-8", errors="replace").read().split("\n")
+        while rows and rows[-1] == "":
+            rows.pop()
+        if not rows or rows[0] != f"HEAD\t{sha}":
+            problems.append(f"{name} was not written at this commit ({sha})")
+        for row in rows[1:]:
+            verdict, _, cmd = row.partition("\t")
+            if verdict not in ("PASS", "FAIL", "SKIP") or not cmd:
+                problems.append(f"{name}: not a receipt line: {row!r}")
+                continue
+            ran[cmd] += 1
+            if verdict == "FAIL":
+                problems.append(f"FAIL  {cmd}")
+            elif verdict == "SKIP" and not (ci and GATE_ONLY.search(cmd)):
+                problems.append(f"{name}: SKIP for a line that is not '# gate-only' under --ci: {cmd}")
+            elif verdict == "PASS":
+                passed[cmd] += 1
+    want = Counter(lines)
+    for cmd in sorted(set(want) | set(ran)):
+        if ran[cmd] < want[cmd]:
+            problems.append(f"in no receipt: {cmd}")
+        elif ran[cmd] > want[cmd]:
+            problems.append(("in more than one receipt: " if want[cmd] else "not a suite line: ") + cmd)
+    run = Counter({c: v for c, v in want.items() if not (ci and GATE_ONLY.search(c))})
+    k = sum(min(passed[c], v) for c, v in run.items())
+    return problems, k, sum(run.values())
+
+
 def main() -> int:
     if len(sys.argv) == 4 and sys.argv[1] == "dropped":
         def read(p):
@@ -138,6 +236,22 @@ def main() -> int:
         for l in lines:
             print(f"L\t{l}")
         return 0
+    if len(sys.argv) == 4 and sys.argv[1] == "split":
+        lines = sys.stdin.read().split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        for o in split(lines, weights(sys.argv[2]), int(sys.argv[3])):
+            print(o)
+        return 0
+    if len(sys.argv) == 3 and sys.argv[1] == "head":
+        print(head(sys.argv[2]))
+        return 0
+    if len(sys.argv) == 6 and sys.argv[1] == "join":
+        problems, k, n = join(sys.argv[2], sys.argv[3], sys.argv[4] == "1", sys.argv[5])
+        for p in problems:
+            print(f"JOIN  {p}")
+        print(f"REGRESS JOIN {k}/{n}")
+        return 0 if not problems and k == n else 1
     print(__doc__, file=sys.stderr)
     return 64
 

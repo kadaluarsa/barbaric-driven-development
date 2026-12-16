@@ -25,7 +25,7 @@ if grep -q '^FATAL' <<<"$STRENGTH" || { [[ -f "$HERE/dsharp_strength.sh" ]] && !
   exit 1
 fi
 python3 -B - "$ROOT" "$AUDIT" "$PRD" "$ENV_FILE" "$STRENGTH" <<'PY'
-import os, re, subprocess, sys
+import os, re, subprocess, sys, time
 root, audit_path, prd_path, env_path, strength = sys.argv[1:6]
 text = open(audit_path, encoding="utf-8", errors="replace").read()
 signed = "".join(re.findall(r"<EDIT>(.*?)</EDIT>", text, re.S))
@@ -48,9 +48,26 @@ for ln in strength.splitlines():
 inventory += sorted(dsharp)
 for rid in rows:
     if rid not in inventory and rid not in retired: inventory.append(rid)
-def run(cmd):
-    try: return subprocess.run(cmd, shell=True, cwd=root, capture_output=True, timeout=600).returncode == 0
+def run(cmd, limit=600):
+    try: return subprocess.run(cmd, shell=True, cwd=root, capture_output=True, timeout=limit).returncode == 0
     except Exception: return False
+# t121: many rows name the same test, so a value made only of script calls (` && `-joined, optional NAME=value words,
+# then bash|sh|python3, a script and plain arguments) runs each call once per audit run. Only a PASS is kept, and
+# only for this run: a failed call runs again in the next row that names it. A cd, export, `.` or bare assignment
+# changes the shell for what follows, so a value with one runs whole, as before. The parts share the value's 600 s.
+SCRIPT_CALL = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:+,@%-]* )*(?:bash|sh|python3) "
+                         r"[A-Za-z0-9_./-]+(?: [A-Za-z0-9_./=:+,@%-]+)*$")
+passed = set()
+def test(value):
+    parts = value.split(" && ")
+    if not all(SCRIPT_CALL.match(p) for p in parts): return run(value)
+    end = time.monotonic() + 600
+    for p in parts:
+        if p in passed: continue
+        left = end - time.monotonic()
+        if left <= 0 or not run(p, left): return False
+        passed.add(p)
+    return True
 k = 0; out = []
 for rid in inventory:
     row = rows.get(rid)
@@ -65,7 +82,7 @@ for rid in inventory:
         missing = [p for p in paths if not os.path.exists(os.path.join(root, p))]
         if not paths or missing: final, note = "MISSING", ("no path:" if not paths else "path not on tree: " + ",".join(missing))
         elif not tests: final, note = "MISSING", "no test:"
-        elif not all(run(t.strip()) for t in tests): final, note = "VIOLATED", "test red: " + "; ".join(t.strip() for t in tests)
+        elif not all(test(t.strip()) for t in tests): final, note = "VIOLATED", "test red: " + "; ".join(t.strip() for t in tests)
         else: final, note = "IMPLEMENTED", f"{','.join(paths)} + {len(tests)} test(s) green"
     elif st == "REFINED":
         if row["line"] in signed: final, note = "IMPLEMENTED", "REFINED, human-promoted inside <EDIT>"

@@ -95,47 +95,80 @@
   when the loop needs fewer `xcodebuild` builds for a goal of same-scheme lines; and when a pack-only CI job on a
   macOS runner runs that stress test on each verified Xcode version. Out of scope: Xcode law harness (like B10),
   affected selection for Xcode, `swift test`, and Xcode versions that are not verified.
-- t105-question-not-a-hop: [fix] requested 2026-11-12. `AGENTS.md` says that a question, an explanation, a status
-  check or a refusal is not a hop and ends with no edge line. `.claude/hooks/stop_guard.py` does not apply this rule:
-  while `CURRENT_HOP` is `GENERATE` or `EXECUTE`, each reply with no edge line gets the `NOEDGE` nudge (`Hop not
-  closed (I1)`). Seen 2026-11-12 on GENERATE 05b t103-log-source (`.cascade/decisions.log` lines 3513 and 3514): the
-  human asked a question that was not about the slice, and the agent answered and wrote no file. The hook demanded
-  the edge line. The agent printed it, and the next stop refused that same line with `NOSPECGATE`, because no spec,
-  critique or oracle existed. The two nudges contradict each other, the first one makes the agent ask for a review
-  of work that does not exist, and each such `NOEDGE` line is a false entry for the pattern report (t104). Make the
-  Stop hook tell an answer from an unfinished hop with evidence that a script can check, not with the words of the
-  reply: for example, no tool call in this prompt wrote to the tree, the index or `docs/cascade/`. For such a reply
-  the hook must not demand an edge line and must not write `NOEDGE`. No verdict becomes weaker (I18): a reply that
-  changed the tree still needs its edge line, an edge line with a red spec gate is still `NOSPECGATE`, and an accept
-  edge with no loop behind it is still `NOEVID`. Done when a test shows that a reply with no write during an open
-  GENERATE hop and during an open EXECUTE hop passes with no nudge and no `NOEDGE` line, that a reply after a write
-  with no edge line still gets the nudge, that an edge line printed on an answer with a red gate is still refused,
-  that a red twin which reads the reply text instead of the write evidence lets an unfinished hop pass, and that
-  `bash tests/enforcement.sh` stays green. Out of scope: the prompt hook's route classifier, and any change to
-  when an edge is legal.
-  Decision (human, 2026-11-16, asked in GENERATE): accepted t63 AC4's "a human prompt starts over" probe stops with
-  a reply that wrote nothing, which t105 calls an answer. Change only that probe: the fixture writes a file after the
-  seam.py prompt, before the stop, so it still proves the reset. Listed in the hop report.
-- t108-work-in-flight: [fix] requested 2026-11-16. Source: the human, after t105. The Stop hook's `NOEDGE` nudge can
-  demand an edge that the next check refuses. Seen 4 times on 2026-11-16 (t105 GENERATE and EXECUTE): a reply that
-  wrote files and started `bash tests/loop.sh` or an edge commit in the background (as lesson L2 says) got `Hop not
-  closed (I1)`; printing `STITCH NEEDED: accept execute` then is refused with `NOEVID` (no receipt yet), and printing
-  `STITCH NEEDED: review spec+plan` while the spec critic still runs is refused with `NOSPECGATE`. The agent learns to
-  ignore the nudge, and each such stop is a false `NOEDGE` event in L1's counts (since 2026-11-17). Make the Stop hook
-  never demand an edge that its own later check would refuse, using evidence a script can check, not the reply's
-  words: (1) while a live process holds `<git dir>/cascade-loop.lock` (`tests/loop.sh:207-219`; a lock whose holder
-  is gone is broken, as there), the work is in flight: no nudge and no `NOEDGE`, a log line that `tests/patterns.sh`
-  does not count; (2) with no work in flight, on GENERATE 05b with a red spec gate, or on EXECUTE with no loop
-  receipt for this tree, the nudge names the unfinished step (finish the gate, or run the loop) instead of asking for
-  the edge, and its log verdict is not `NOEDGE`. No verdict becomes weaker (I18): a hop with a green gate or a fresh
-  receipt that ends with no edge line still gets the `NOEDGE` nudge, and `NOSPECGATE`, `NOEVID` and `NOHALTBLOCK` do
-  not change. Done when a test shows that a stop while a live process holds the lock gets no nudge and no `NOEDGE`,
-  that a stale lock (dead pid) gives the old verdict, that a red spec gate and a missing receipt each get the
-  step-naming nudge and no `NOEDGE`, that a green gate or fresh receipt with no edge line still gets `NOEDGE`, that a
-  red twin which trusts the reply's words ("waiting for the loop") lets an unfinished hop pass, and that `bash
-  tests/enforcement.sh` stays green. Out of scope: background subagents (no lock a script can check), any change to
-  when an edge is legal, and the cost of the gates themselves.
-  Decision (human, 2026-11-16, asked in GENERATE): accepted t105 AC3, AC4 and AC6 assert "Hop not closed (I1)" and
-  `NOEDGE` on fixtures with a red gate, which t108 reclassifies. Widen only those assertions to accept either nudge
-  ("Hop not closed" + `NOEDGE`, or "Hop not finished" + `UNFINISHED`); a reply that wrote still never passes. Listed
-  in the hop report.
+
+
+
+
+
+
+
+
+
+
+
+- t122-route-fix-precedence: [bug-fix] requested 2026-12-15. The prompt router sends a requested fix that also asks for a check to the wrong route. Evidence: `python3 -B tests/lib/route.py "fix the login crash and make sure the tests pass"` prints `verification	make sure`. Cause: `classify()` checks VERIFY before BUG (`tests/lib/route.py:47-54`). `skills/bdd-work/SKILL.md:21` says that a requested fix is bug-fix "including its verification", and the `route.py:8-10` docstring says that it follows that order. The frozen labeled set `tests/ac/data/t91_routes.tsv` (pinned in `docs/cascade/05b-t91-scorecard-routing.oracle:3`) has no row that mixes a fix with a check, so it scores `ROUTE EVAL 70/70`. Second defect: for a question, the seam prints the first word of the prompt as the match (`route.py:51`), for example `matched: you`. Fix: (a) a prompt with a fix request and a check request routes to bug-fix; (b) a check of an existing result with no fix request still routes to verification; (c) a question reports the real trigger (`?` or the question word), not the first word. Add labeled rows for each case and re-pin the t91 labeled set; this changes a frozen oracle, and the human chose it (2026-12-15). Record it in the `## Decisions` section of the spec. Do not change the routes of the 70 present rows (I18). Done when: the new rows route as stated; the 70 present rows keep their routes; the ≥ 85% bar and the all-ambiguous rule hold; the AC4t red twin still fails; `bash tests/ac/t91_scorecard_routing.sh` and `bash tests/inv/D1_context_budget.sh --grow 400` stay green. The frozen oracle fails on the tree before the fix. Out of scope: new routes, a model-based classifier, the EFFORT line (t93), prompt-hook text other than the `matched:` value (D1).
+
+- t123-oracle-kill-map: [feature] requested 2026-12-15. A weak oracle is found only at EXECUTE, by `tests/mutants.sh`,
+  and each find costs one full send-back round. Evidence: the last three slices were sent back for oracle survivors,
+  not for wrong product code: t119 (`MUTANTS 39/40`, the oracle did not check the launcher session), t120 (`MUTANTS
+  39/40`, no case with a non-Mermaid fence), t121 (`MUTANTS 35/40`, the negative `--join` cases did not check the
+  printed reason, and four cases were missing); see the send-back text in each brief. The spec critic brief
+  (`docs/cascade/product-e2e-gre-pipeline.md:95-120`) asks "can each assertion fail for the right reason", but no
+  section of the spec makes the author answer it, and `tests/lib/critique.py:81-86` checks only `## Before vs after`
+  and `## Benefits and trade-offs`. Fix: (a) each new 05b spec has `## Kill map`, a table `| AC | wrong implementation
+  it rejects | oracle check |`, with at least one row for each AC; the oracle check is a `path:line` or a case name in
+  a file that the oracle pins. (b) A negative case (an expected refusal or non-zero exit) checks the reason that the
+  product prints, not only the exit code; the kill map row names that reason. (c) `tests/critique.sh` fails when the
+  section is missing, when an AC has no row, or when an oracle check names a file that the oracle does not pin. (d)
+  The spec critic brief adds one question: for each kill map row, does the named check fail on the named wrong
+  implementation? Specs accepted before this slice are not scored again (I18). Done when: a fixture spec with no kill
+  map, one with an AC that has no row, and one with an unpinned check file each make `critique.sh` fail with a reason
+  that names the problem; a complete fixture passes; the t57 critique acceptance suite stays green; `bash
+  tests/inv/D1_context_budget.sh --grow 400` stays green. The frozen oracle fails on the tree before the slice. Out of
+  scope: running mutants at GENERATE, scoring whether the critic was right, prompt-hook changes (D1).
+
+- t124-survivor-lessons: [feature] requested 2026-12-15. A mutant survivor is a lesson about oracle writing, but the
+  lesson system cannot see it. Evidence: `tests/lib/mutants.py:419-424` prints each open survivor (`id`, `path:line`,
+  operator) to stdout only; `tests/patterns.sh` counts `decisions.log` lines with `src=agent` or `src=human` and
+  send-back commits (header lines 10-12), and a send-back commit subject names the slice and round, not the cause. So
+  the same oracle gap (for example, a negative case that checks the exit code and not the reason) can occur in each
+  slice and never become a pattern. Fix: (a) on EXECUTE 05b, `tests/mutants.sh` writes one `decisions.log` event for
+  each open survivor, through the existing `log()` helper (`.claude/hooks/_common.py:113`), with a reason that groups
+  the same gap across slices (for example, the mutation operator and the kind of check that missed it) and that keeps
+  the survivor id and `path:line` as evidence. A survivor that the human answered `equivalent` writes no event. (b)
+  `tests/patterns.sh` counts these events, and `--propose` drafts a lesson line for a group with scope `GENERATE`, so
+  recall (t107) shows it on the next GENERATE hop. (c) A lesson stays human-signed (B24): the slice drafts, and it
+  never writes to `docs/cascade/lessons.md`. (d) A fixture run under `--root` writes to that root only. Done when: a
+  fixture with the same survivor kind in two slices prints one group with both events at `--min 2`; `--propose` drafts
+  a `scope: GENERATE` line for it; an answered equivalent writes nothing; a signed lesson for the group shows under
+  `LESSONS THIS HOP` on a GENERATE hop and not on EXECUTE; the t104, t106, t107 and t110 acceptance suites stay green;
+  `bash tests/inv/D1_context_budget.sh --grow 400` stays green. The frozen oracle fails on the tree before the slice.
+  Out of scope: automatic signing, an LLM step, a gate that reads patterns, prompt-hook changes beyond the existing
+  lesson recall (D1).
+
+
+
+
+- t129-ci-network-retry: [bug-fix] requested 2026-12-16. Two CI failures on 2026-12-16 came from a download on a fresh
+  GitHub runner, not from the code, and each passed when the job ran again. (1) `pack-self-check` run 49771266783 at
+  `f8b842c`: the `gradle-runner` job `CONF_MS=1000 bash tests/stress/gradle_runner.sh` stopped at `curl: (22) The
+  requested URL returned error: 504` from services.gradle.org, 11 s into its Gradle download. (2) `control-line` run
+  49786044215 at `315bba2`: in `regress (3)`, `bash tests/ac/t101_goal_verdict_cache.sh` ran 9 min and failed 7 ACs
+  (`LOOP 0/3`: its fixture's `./gradlew :core:test` failed on each pass). The same line passed in the same shard at
+  `f8b842c` in 1.5 min, and in 1.2 min when the job ran again. Its fixture gets
+  `org.junit.jupiter:junit-jupiter:5.10.2` and `junit-platform-launcher` from Maven Central, and the `regress` job has
+  no Gradle cache and no warm-up (t128 gave them to `gradle-runner` only). The three Gradle downloads
+  (`control-line.yml` regress, `pack-self-check.yml` self-check and gradle-runner) use `curl -fsSL` with no retry.
+  Fix: (a) each Gradle download tries again after a failed transfer (curl retries on any error, with a delay and a
+  connect timeout) and still checks the pinned sha256; (b) the `regress` job keeps `~/.gradle/caches/modules-2` in a
+  cache per shard and, before the suite, gets t101's test dependencies with the same Gradle in up to 4 attempts. It
+  prints Gradle's last lines after a failed attempt and `WARM FAIL` after the last one, and it does nothing where
+  t101's test is absent (a product); (c) when a shard fails, the job uploads the shard's line logs
+  (`.cascade/regress/*.log`), so the next fault shows its cause. The pinned copies of these steps change with them:
+  `tests/fixtures/t121/gradle_step.txt`, `tests/fixtures/t121/gradle_runner_block.txt` and the `GRADLE` list in
+  `tests/ac/t97_self_check_gate.sh` (human decision at GENERATE). Only downloads are tried again, never a check. Done
+  when: a fixture proves that the download step tries again (a `curl` stub that fails twice, then serves the file) and
+  still refuses a wrong sha256; the warm-up tries again and stops as stated with a stub Gradle; T97, T121 and t128
+  pass with the new pins; `bash tests/lint.sh` parses the workflows; D1 stays green; the frozen oracle fails on the
+  tree before the slice; CI is green on the push. Out of scope: a change to what t101 or the stress scripts assert, a
+  retry of a check, the `eval` job, prompt-hook changes (D1).

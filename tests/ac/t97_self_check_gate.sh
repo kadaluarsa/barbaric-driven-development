@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# t97 oracle: the pack's self-check job reaches a verdict, and it passes only for the gate's real refusal on the pack.
+# t97 oracle: the pack's self-check job reaches a verdict, and it passes only when the gate's verdict matches the pack's
+# state: a refusal while stage 11 is not READY, or ALLOWED with a full CLEAN score and a human-signed READY.
+# Changed 2026-12-15 (human decision, 05b-t97 Decisions): the pack can reach CLEAN 10 + READY 11 as a product can.
 # This file never runs the gate on $ROOT. The gate runs tests/regress.sh, and regress.md can hold this file after
 # carry-out, so that call would not end. AC2 runs the real gate on fixtures through BARBAR_ROOT.
 set -uo pipefail
@@ -37,7 +39,7 @@ if start is None:
 end = next((i for i in range(start + 1, len(lines)) if re.match(r"  \S", lines[i])), len(lines))
 body = lines[start + 1:end]
 # Split the job's own keys from the text of its run blocks.
-keys, run = [], []
+keys, blocks = [], []
 i = 0
 while i < len(body):
     l = body[i]
@@ -46,21 +48,43 @@ while i < len(body):
         keys.append((len(m.group(1)), "run", m.group(4)))
         if m.group(4).strip() in ("|", "|-", ">"):
             i += 1
-            ind = None
+            ind, block = None, []
             while i < len(body) and (not body[i].strip() or ind is None or body[i].startswith(ind)):
                 if ind is None and body[i].strip():
                     ind = re.match(r"\s*", body[i]).group(0)
-                run.append(body[i][len(ind or ""):])
+                block.append(body[i][len(ind or ""):])
                 i += 1
+            while block and not block[-1].strip():
+                block.pop()
+            blocks.append(block)
             continue
-        run.append(m.group(4))
+        blocks.append([m.group(4)])
     elif m:
         keys.append((len(m.group(1)), m.group(3), m.group(4)))
     elif l.strip() and not l.strip().startswith("#"):
         keys.append((0, "unparsed:" + l.strip(), ""))
     i += 1
+# t121 (human decision 2026-12-15): the stub runs the gate step only. The job's one other run step must be exactly
+# this pinned Gradle 9.1.0 fetch, before the gate: t101's regression line needs it once stage 11 is READY.
+GRADLE = [
+    'set -euo pipefail',
+    'curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 120 -o "$RUNNER_TEMP/gradle-9.1.0.zip" "https://services.gradle.org/distributions/gradle-9.1.0-bin.zip"',
+    'echo "a17ddd85a26b6a7f5ddb71ff8b05fc5104c0202c6e64782429790c933686c806  $RUNNER_TEMP/gradle-9.1.0.zip" | sha256sum -c -',
+    'unzip -q "$RUNNER_TEMP/gradle-9.1.0.zip" -d "$RUNNER_TEMP"',
+    'echo "BDD_T101_GRADLE=$RUNNER_TEMP/gradle-9.1.0/bin/gradle" >> "$GITHUB_ENV"',
+    'echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"',
+]
+gates = [n for n, b in enumerate(blocks) if any("tests/barbar.sh gate" in l for l in b)]
 if field == "run":
-    print("\n".join(run))
+    print("\n".join(blocks[gates[0]]) if len(gates) == 1 else "")
+elif field == "steps":
+    others = [n for n in range(len(blocks)) if n not in gates]
+    if len(gates) != 1:
+        print(f"{len(gates)} steps call tests/barbar.sh gate, want 1")
+    elif [blocks[n] for n in others] != [GRADLE]:
+        print("the steps other than the gate are not exactly one pinned Gradle 9.1.0 fetch")
+    elif others[0] > gates[0]:
+        print("the Gradle fetch comes after the gate")
 elif field == "timeout":
     for ind, k, v in keys:
         if k == "timeout-minutes" and ind == 4:
@@ -112,19 +136,26 @@ if [[ "$(cat "$TMP/stub.log")" == "gate" ]] && ! grep -q 'BARBAR_ROOT' "$TMP/job
   real no-prr-product; rc=$?
   ac "AC2 the real gate on a product with no stage 11: the job passes" "$([[ "$rc" -eq 0 ]] && echo 1 || echo 0)" "rc=$rc: $(tail -2 "$TMP/real.out" | cut -c1-200)"
   real ready-product; rc=$?
-  ac "AC2 the real gate allows a ready product: the job fails" "$([[ "$rc" -ne 0 ]] && echo 1 || echo 0)" "rc=$rc"
+  ac "AC2 the real gate allows a ready product: the job passes" "$([[ "$rc" -eq 0 ]] && echo 1 || echo 0)" "rc=$rc: $(tail -2 "$TMP/real.out" | cut -c1-200)"
 else
   ac "AC2 the real gate runs" 0 "not run: the job does not call barbar.sh gate alone, on the pack"
 fi
 
 # ---- AC3 a non-zero exit alone is not a refusal
 nofail() { stubrun "$2" "$3"; ac "AC3 the job fails: $1" "$([[ "$JOB_RC" -ne 0 ]] && echo 1 || echo 0)" "the job passed with rc=$JOB_RC"; }
-nofail "the gate allows"                       "BARBAR merge ALLOWED: 10 AUDIT 2/2 CLEAN + 11 READY (human-signed)" 0
+passes() { stubrun "$2" "$3"; ac "AC3 the job passes: $1" "$([[ "$JOB_RC" -eq 0 ]] && echo 1 || echo 0)" "rc=$JOB_RC: $JOB_OUT"; }
+passes "the gate allows: full CLEAN, signed READY"  "BARBAR merge ALLOWED: 10 AUDIT 2/2 CLEAN + 11 READY (human-signed) + DSHARP 1/1 GREEN" 0
+passes "stage 10 is clean, stage 11 not READY"      "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=1, AUDIT 2/2) AND stage 11 READY (=0) human-signed inside <EDIT> (=0)" 2
+passes "stage 10 is dirty, stage 11 not READY"      "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=0, AUDIT 14/16) AND stage 11 READY (=0) human-signed inside <EDIT> (=0)" 2
+nofail "the gate allows on a zero-row audit"   "BARBAR merge ALLOWED: 10 AUDIT 0/0 CLEAN + 11 READY (human-signed)" 0
+nofail "the gate allows on a partial score"    "BARBAR merge ALLOWED: 10 AUDIT 1/2 CLEAN + 11 READY (human-signed)" 0
+nofail "the gate allows with no signed READY"  "BARBAR merge ALLOWED" 0
+nofail "stage 10 clean on a zero-row audit"    "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=1, AUDIT 0/0) AND stage 11 READY (=0) human-signed inside <EDIT> (=0)" 2
+nofail "stage 10 clean on a partial score"     "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=1, AUDIT 1/2) AND stage 11 READY (=0) human-signed inside <EDIT> (=0)" 2
 nofail "the gate crashes with no text"         "" 1
 nofail "the gate script is not found"          "bash: tests/barbar.sh: No such file or directory" 127
 nofail "the farm refuses, not the gate"        "BARBAR merge REFUSED: farm is not n/n. Fix the farm; do not write product code to fix it." 2
-nofail "stage 10 is clean"                     "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=1, AUDIT 2/2) AND stage 11 READY (=0) human-signed inside <EDIT> (=0)" 2
-nofail "stage 11 is ready"                     "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=0, AUDIT 0/0) AND stage 11 READY (=1) human-signed inside <EDIT> (=1)" 2
+nofail "stage 11 is ready"                   "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=0, AUDIT 0/0) AND stage 11 READY (=1) human-signed inside <EDIT> (=1)" 2
 nofail "tests/audit.sh crashed: no score"      "BARBAR merge REFUSED: need stage 10 CLEAN by tests/audit.sh (=0, ) AND stage 11 READY (=0) human-signed inside <EDIT> (=0)" 2
 nofail "refusal text with exit 0"              "$REAL" 0
 
@@ -137,6 +168,8 @@ ac "AC4 the checkout has the full history" "$([[ "$d" == "0" ]] && echo 1 || ech
 # ---- AC5 YAML cannot switch the job off, and the rest of the workflow stays
 bad="$(job bad)"
 ac "AC5 the job holds only the keys it needs" "$([[ -z "$bad" ]] && echo 1 || echo 0)" "$(tr '\n' ' ' <<<"$bad")"
+steps="$(job steps)"
+ac "AC5 the job's only other step fetches the pinned Gradle 9.1.0, before the gate (t121)" "$([[ -z "$steps" ]] && echo 1 || echo 0)" "$steps"
 top="$(job top)"
 ac "AC5 no filter or default above jobs" "$([[ -z "$top" ]] && echo 1 || echo 0)" "$(tr '\n' ' ' <<<"$top")"
 ac "AC5 the workflow still runs on pull_request and on a push to main" \

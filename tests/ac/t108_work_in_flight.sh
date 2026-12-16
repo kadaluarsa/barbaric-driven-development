@@ -241,7 +241,10 @@ for h in GENERATE EXECUTE; do
   python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) < 5 else 1)" "$dt" || { ok=0; echo "      a $h 05b stop took ${dt}s"; }
   clean
 done
+# t121: a nested run of a test that this regression run also runs as its own line is skipped
+. "$ROOT/tests/lib/nested.sh"
 for x in t105_question_not_a_hop t63_quiet_stop_guard; do
+  bdd_nested_skip "$x" && continue
   bash "$ROOT/tests/ac/$x.sh" > "$TMP/$x.out" 2>&1 || { ok=0; echo "      tests/ac/$x.sh fails:"; grep -E '^FAIL' "$TMP/$x.out" | sed 's/^/        /'; }
 done
 if ! grep -q '^### B27\.' "$ROOT/USAGE.md" || ! grep -q 'cascade-loop.lock' "$ROOT/USAGE.md"; then

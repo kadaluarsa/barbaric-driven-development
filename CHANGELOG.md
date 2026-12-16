@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.5.21 — 2026-12-16
+
+One advisory line shows what the regression suite and the audit cost, before CI reaches its limit.
+(05b t127-suite-cost-line)
+
+- **`tests/doctor.sh`** (before `DOCTOR k/n`) and **`tests/barbar.sh merge`** (before its verdict) print
+  `SUITE COST  REGRESS <n> lines, ~<m> min serial, ~<s> min per shard (<N> shards); AUDIT <r> rows, <d> distinct test
+  commands`. The minutes come from `docs/cascade/regress-durations.tsv`, 60 s for a line it does not list, split into
+  shards as `tests/regress.sh --shard` splits them; `<N>` is the shard count of the CI job that runs the suite.
+- `over <workflow>/<job> limit (<L> min): retire or merge lines (human)` shows when that job's estimate (per shard
+  when it passes `--shard`, else serial) is more than its `timeout-minutes`.
+- Advisory only: the line does not change `DOCTOR k/n` or the merge verdict, and nothing removes, merges or retires a
+  `REGRESS:` line. New helper: `tests/lib/suite_cost.py <root>`. The estimate is as good as the durations file.
+
 ## 3.5.20 — 2026-12-16
 
 No brief line is longer than 1800 characters, and lint proves it. (05b t126-brief-line-wrap)

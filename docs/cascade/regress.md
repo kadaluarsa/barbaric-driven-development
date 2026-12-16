@@ -144,3 +144,6 @@ REGRESS: bash tests/ac/t125_workflow_yaml.sh
 
 ### t128-gradle-runner-cold
 REGRESS: bash tests/ac/t128_gradle_runner_cold.sh
+
+### t126-brief-line-wrap
+REGRESS: bash tests/ac/t126_brief_line_wrap.sh

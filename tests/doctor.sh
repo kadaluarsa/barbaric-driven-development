@@ -266,6 +266,8 @@ else
 fi
 
 echo
+# t127: what the regression suite and the audit cost (advisory: never counted, and nothing reads it)
+[[ -f tests/lib/suite_cost.py ]] && python3 -B tests/lib/suite_cost.py "$ROOT" 2>/dev/null
 [[ "$skipped" -gt 0 ]] && echo "  ($skipped check(s) skipped — not counted either way)"
 echo "DOCTOR $k/$n"
 [[ "$k" -eq "$n" ]] || { echo "Not healthy. Each RED line names the layer and the command that fixes it."; exit 1; }

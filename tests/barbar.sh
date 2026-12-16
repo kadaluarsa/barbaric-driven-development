@@ -158,6 +158,9 @@ case "$cmd" in
     # The merge gate is the last bar before main and always runs the full farm. Honouring CASCADE_FAST
     # here would turn a convenience for pushes into a way to merge with the pack's own layers unchecked.
     unset CASCADE_FAST
+    # t127: what the regression suite and the audit cost, before the verdict (advisory: no gate reads it)
+    # (inside an `if` condition, so a helper that fails cannot stop the gate under set -e)
+    if [[ -f "$ROOT/tests/lib/suite_cost.py" ]] && python3 -B "$ROOT/tests/lib/suite_cost.py" "$GATE_ROOT" 2>/dev/null; then :; fi
     if ! BDD_LOG_SRC=test run_farm >"$TMP/farm.out" 2>&1; then
       tail -3 "$TMP/farm.out"
       echo "BARBAR merge REFUSED: farm is not n/n. Fix the farm; do not write product code to fix it."

@@ -1,0 +1,4 @@
+# t127-suite-cost-line frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+f286e9e28bf8f7f02e1af93f80fffce5418e7b03ef0bd91b92e34d6bfcce9d12  tests/ac/t127_suite_cost_line.sh
+run: bash tests/ac/t127_suite_cost_line.sh
+run: bash tests/mutants.sh

@@ -116,4 +116,8 @@ PY
 # t125: every GitHub workflow parses as YAML. GitHub runs none of the jobs of a workflow it cannot parse.
 bash "$ROOT/tests/lib/workflow_yaml.sh" "$ROOT" || fail=1
 
+# t126: no line of docs/cascade/05b-briefs.md is longer than 1800 characters: a file-read tool that cuts long lines
+# would hide the end of the brief (its Done when, Out of scope and send-back notes).
+python3 -B "$ROOT/tests/lib/briefs.py" "$ROOT" lines || fail=1
+
 [[ "$fail" -eq 0 ]] && echo "LINT clean" || { echo "LINT red"; exit 1; }

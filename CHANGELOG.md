@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.5.20 — 2026-12-16
+
+No brief line is longer than 1800 characters, and lint proves it. (05b t126-brief-line-wrap)
+
+- **`tests/briefs.sh lines`** (new) names each line of `docs/cascade/05b-briefs.md` longer than 1800 characters
+  (`BRIEF   <path>:<line>: <slug> is <n> characters on one line …`) and exits 1. **`tests/lint.sh`** runs it, so a
+  long brief line makes lint, the farm and pre-push red. A file-read tool that cuts long lines hid the end of such a
+  brief: its `Done when`, `Out of scope` and send-back notes.
+- The live long briefs (t123, t124) are wrapped into indented continuation lines, with the same words. The archive
+  does not change.
+- The send-back step (`docs/cascade/product-e2e-gre-pipeline.md`, `/barbar`) writes the note under the brief as its own
+  indented continuation line, never on the brief's first line.
+- A product whose `docs/cascade/05b-briefs.md` has a line over 1800 characters gets a red lint after this upgrade:
+  wrap the line into indented continuation lines (two spaces in front); every brief reader reads them.
+
 ## 3.5.19 — 2026-12-16
 
 A cold `gradle-runner` job shows why it fails, and a short download fault does not fail it. (05b

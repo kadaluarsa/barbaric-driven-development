@@ -685,7 +685,7 @@ then halts. **Stage 11 (READY) and merge can never be signed onto a list**: `aut
 
 **Autopilot protocol** (`/barbar auto`): `python3 tests/lib/autopilot.py --status .` → `off` (stop: only a human signs the list) · `off-list <HOP> <stage> <slice>` (an open hop not on the list: its edges are the human's; since 3.1.0, t87) · `stale accepted: …; remaining: …` (the list's first entry was already accepted: propose emptying or re-signing the line, start nothing; t87) · `done` (write `AUTOPILOT HALT: list complete`, stop, and after the accept propose emptying the line) · `next <HOP> <stage> <slice>` → do that hop, then advance the envelope to exactly that edge (the hooks verify: the spec doc `docs/cascade/<stage>-<slice>.md` — that exact name, since 2.1.0 — before EXECUTE, `loop.sh` n/n before the next slice), repeat. **HALT** — last line `AUTOPILOT HALT: <reason>` — when a law is RED/THEATER/UNPROVEN and only a human can change it, an edge is blocked, or a slice contradicts a law. Never work around a block.
 
-**When the human asks for a feature and no hop is running:** write a one-paragraph brief per slice into `docs/cascade/05b-briefs.md`; propose the edge in the envelope (`AUTOPILOT: 05b <slug>`, or `CURRENT_HOP: GENERATE` for one hop); the dialog is their signature; commit; proceed. If it's a question, just answer.
+**When the human asks for a feature and no hop is running:** write a one-paragraph brief per slice into `docs/cascade/05b-briefs.md` (a head line `- <slug>:` and indented continuation lines, no line over 1800 characters); propose the edge in the envelope (`AUTOPILOT: 05b <slug>`, or `CURRENT_HOP: GENERATE` for one hop); the dialog is their signature; commit; proceed. If it's a question, just answer.
 
 **When no BDD is installed in the repo** (plugin active): offer `bash $BDD_PLUGIN_ROOT/install.sh .`; their approval of that command is consent; commit `cascade: install`; then the flow above.
 
@@ -741,7 +741,8 @@ Since 3.5.4 a hop reads ranges of the pipeline doc and `CONTROL-LINE.md`, not bo
   refuses, and changes nothing, when either file has uncommitted changes or a slug is in both. `tests/goal.sh reset`
   runs it at every EXECUTE start; a refusal prints `goal: briefs archive skipped — …` and the reset goes on. New briefs
   still go into `05b-briefs.md`. `bash tests/briefs.sh find <slug>` prints where a brief is; the recall index,
-  `[diverge]` and the `[bug-fix]` oracle gate read the live file, then the archive.
+  `[diverge]` and the `[bug-fix]` oracle gate read the live file, then the archive. `bash tests/briefs.sh lines` (t126)
+  names each line of the live file longer than 1800 characters and exits 1; `tests/lint.sh` runs it.
 
 ### B22. Where a log line came from (t103)
 

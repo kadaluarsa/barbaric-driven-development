@@ -141,3 +141,6 @@ REGRESS: bash tests/ac/t121_ci_speed.sh
 
 ### t125-workflow-yaml
 REGRESS: bash tests/ac/t125_workflow_yaml.sh
+
+### t128-gradle-runner-cold
+REGRESS: bash tests/ac/t128_gradle_runner_cold.sh

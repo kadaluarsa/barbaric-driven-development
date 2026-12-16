@@ -420,3 +420,7 @@ numbers.
   paths accepted after t69 adds `tests/lib/workflow_yaml.sh` (the YAML parse that `tests/lint.sh` calls, t125 R2).
   `install.sh` ships `tests/lib` as one directory, so the new file is a shipped path that `8d5b269` did not have.
   The AC9 parity checks do not change.
+- **2026-12-16 (05b t127-suite-cost-line, human decision at the GENERATE hop, asked in the session):** AC9's list of
+  shipped paths accepted after t69 adds `tests/lib/suite_cost.py` (the advisory SUITE COST line that
+  `tests/doctor.sh` and `tests/barbar.sh merge` print, t127 R1). `install.sh` ships `tests/lib` as one directory,
+  so the new file is a shipped path that `8d5b269` did not have. The AC9 parity checks do not change.

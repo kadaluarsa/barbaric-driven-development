@@ -24,7 +24,8 @@ ac() { if [[ "$2" -eq 1 ]]; then echo "PASS  $1"; else FAILS=$((FAILS + 1)); ech
 H="$ROOT/tests/lib/suite_cost.py"
 
 # fx <dir> <timeout-minutes> <shard suffix, '' for none> [nodur|dur] [first line's seconds, 300]: 3 REGRESS lines
-# (300 s, 120 s, unlisted), five audit rows (and a two-cell row that is not one), a regress job, a nightly regress job
+# (300 s, 120 s, unlisted), seven audit rows (D1 a declared law, D2 a retired one; a row with two cells after its ID is
+# not one), a regress job, a nightly regress job
 # with no timeout-minutes, and decoys that do not run the suite: a --join step, a comment, a top-level env value.
 fx() {
   local d="$1"
@@ -68,8 +69,13 @@ YML
 | FR-3 | c | path: x test: bash tests/c.sh | MISSING |
 | FR-4 | d | path: x test: cd sub && bash run.sh | IMPLEMENTED |
 | D1 | law | path: x test: bash tests/d.sh | IMPLEMENTED |
-| FR-9 | a row with two cells is not read |
+| D9 | not a declared law | path: x test: bash tests/e.sh | IMPLEMENTED |
+| D2 | a retired law | path: x test: bash tests/r.sh | IMPLEMENTED |
+| FR-9 | two cells after the ID | are not a row |
 MD
+  printf '# Envelope\n\n### D1 — a declared law: its row is scored, not run\ncheck:  bash tests/d.sh\nbreak:  false\n\n%s\n%s\n%s\n%s\n' \
+    '### D2 — a retired law: its row is not run' 'check:  bash tests/r.sh' 'break:  false' 'retired: 2026-01-01 — removed — a fixture' \
+    > "$d/docs/cascade/envelope.md"
 }
 cost() { OUT="$(python3 -B "$H" "$1" 2>&1)"; RC=$?; }
 has() { grep -qF -- "$1" <<<"$OUT"; }
@@ -80,8 +86,8 @@ SH=' --shard ${{ matrix.shard }}/2'
 fx "$TMP/a" 60 "$SH"; cost "$TMP/a"
 [[ "$RC" -eq 0 && "$(grep -c . <<<"$OUT")" -eq 1 ]] && grep -q '^SUITE COST  REGRESS ' <<<"$OUT" \
   || { ok=0; echo "      want one line 'SUITE COST  REGRESS …' and exit 0: rc $RC [$OUT]"; }
-for want in "REGRESS 3 lines" "~8.0 min serial" "~5.0 min per shard (2 shards)" "AUDIT 5 rows, 3 distinct test commands"; do
-  has "$want" || { ok=0; echo "      3 lines of 300 s, 120 s and unlisted (60 s), 2 shards, 5 audit rows: no '$want' in [$OUT]"; }
+for want in "REGRESS 3 lines" "~8.0 min serial" "~5.0 min per shard (2 shards)" "AUDIT 7 rows, 4 distinct test commands"; do
+  has "$want" || { ok=0; echo "      3 lines of 300 s, 120 s and unlisted (60 s), 2 shards, 7 audit rows (declared D1 and retired D2 not run): no '$want' in [$OUT]"; }
 done
 has "over" && { ok=0; echo "      5.0 min per shard is under 60 min, and the decoy jobs do not run the suite, but: [$OUT]"; }
 fx "$TMP/b" 60 "$SH" nodur; cost "$TMP/b"
@@ -101,6 +107,16 @@ fx "$TMP/h" 60 "$SH" dur 30000; cost "$TMP/h"
 has "~503.0 min serial" && has "~500.0 min per shard (2 shards)" && has "over control-line/regress limit (60 min)" \
   && has "over nightly/regress limit (360 min)" \
   || { ok=0; echo "      a 30000 s line: ~503.0 serial, ~500.0 per shard, over both the 60-minute sharded job and the nightly job (no timeout-minutes: 360): [$OUT]"; }
+# each job by its own estimate: a 2-shard job and a 4-shard job (2 min each) on 120 s, 120 s and 60 s; then a
+# 2-shard job (60 min) and an unsharded nightly job (7 min) on the 8-minute suite
+nightly() { printf 'name: nightly\non: [schedule]\njobs:\n  regress:\n    runs-on: ubuntu-latest\n    timeout-minutes: %s\n'\
+'    steps:\n      - run: bash tests/regress.sh%s\n' "$2" "$3" > "$1/.github/workflows/nightly.yaml"; }
+fx "$TMP/i" 2 "$SH" dur 120; nightly "$TMP/i" 2 " --shard 1/4"; cost "$TMP/i"
+has "~5.0 min serial" && has "~2.0 min per shard (4 shards)" && has "over control-line/regress limit (2 min)" && ! has "over nightly" \
+  || { ok=0; echo "      2 shards need ~3.0 min (over 2), 4 shards ~2.0 (not over 2): want over control-line/regress only: [$OUT]"; }
+fx "$TMP/j" 60 "$SH"; nightly "$TMP/j" 7 ""; cost "$TMP/j"
+has "over nightly/regress limit (7 min)" && ! has "over control-line" \
+  || { ok=0; echo "      the unsharded nightly job runs ~8.0 min serial (over 7), the 2-shard job ~5.0 (not over 60): [$OUT]"; }
 mkdir -p "$TMP/g"; cost "$TMP/g"
 [[ "$RC" -eq 0 ]] && has "REGRESS 0 lines, ~0.0 min serial, ~0.0 min per shard (1 shard); AUDIT 0 rows, 0 distinct test commands" \
   || { ok=0; echo "      an empty root: rc $RC [$OUT]"; }
@@ -141,10 +157,10 @@ mv "$TMP/suite_cost.py.away" "$C/tests/lib/suite_cost.py"
 [[ "$r1" -eq "$r2" ]] && [[ "$(grep -v '^SUITE COST' <<<"$d1")" == "$d2" ]] \
   || { ok=0; echo "      doctor with and without the helper differs beyond the SUITE COST line: rc $r1 vs $r2; $(grep '^DOCTOR [0-9]' <<<"$d1") vs $(grep '^DOCTOR [0-9]' <<<"$d2")"; }
 grep -q 'SUITE COST' <<<"$d2" && { ok=0; echo "      doctor printed a SUITE COST line with no helper"; }
-mv "$C/tests/lib/suite_cost.py" "$TMP/suite_cost.py.away"; printf 'import sys\nsys.exit(3)\n' > "$C/tests/lib/suite_cost.py"
+mv "$C/tests/lib/suite_cost.py" "$TMP/suite_cost.py.away"; printf 'import sys\nsys.stderr.write("boom-t127\\n")\nsys.exit(3)\n' > "$C/tests/lib/suite_cost.py"
 d3="$(cd "$C" && DOCTOR_FAST=1 bash tests/doctor.sh 2>&1)"; r3=$?
 mv "$TMP/suite_cost.py.away" "$C/tests/lib/suite_cost.py"
-[[ "$r3" -eq "$r1" && "$d3" == "$d2" ]] || { ok=0; echo "      a helper that fails (exit 3) changed doctor: rc $r3 vs $r1"; }
+[[ "$r3" -eq "$r1" && "$d3" == "$d2" ]] || { ok=0; echo "      a helper that fails (stderr, exit 3) changed doctor: rc $r3 vs $r1 [$(grep -E 'boom|suite_cost' <<<"$d3")]"; }
 ac "AC2 tests/doctor.sh prints the SUITE COST line once, before DOCTOR k/n; without the helper, or with one that fails, everything else (DOCTOR k/n, exit code) is the same" "$ok"
 
 # ---------- AC3: tests/barbar.sh merge ----------
@@ -164,10 +180,12 @@ v2="$(grep '^BARBAR merge ' <<<"$o2" | tail -1)"
 [[ -n "$v1" && "$v1" == "$v2" && "$r1" -eq "$r2" && "$r1" -ne 0 ]] \
   || { ok=0; echo "      the merge verdict changed with the line: [$v1] rc $r1 vs [$v2] rc $r2"; }
 grep -q 'SUITE COST' <<<"$o2" && { ok=0; echo "      merge printed a SUITE COST line with no helper"; }
-printf 'import sys\nsys.exit(3)\n' > "$M/tests/lib/suite_cost.py"
+printf 'import sys\nsys.stderr.write("boom-t127\\n")\nsys.exit(3)\n' > "$M/tests/lib/suite_cost.py"
 o3="$(bash "$M/tests/barbar.sh" merge 2>&1)"; r3=$?
 v3="$(grep '^BARBAR merge ' <<<"$o3" | tail -1)"
 [[ "$v3" == "$v1" && "$r3" -eq "$r1" ]] || { ok=0; echo "      a helper that fails (exit 3) changed the merge verdict: [$v3] rc $r3 vs [$v1] rc $r1"; }
+grep -qE 'suite_cost|boom-t127' <<<"$o2"$'\n'"$o3" \
+  && { ok=0; echo "      merge showed the helper's error text (no helper, or a helper that fails): [$(grep -E 'suite_cost|boom-t127' <<<"$o2"$'\n'"$o3")]"; }
 ac "AC3 tests/barbar.sh merge prints the SUITE COST line before its verdict; the verdict and exit code are the same without it or with a helper that fails" "$ok"
 
 # ---------- AC4: this tree ----------
@@ -184,8 +202,10 @@ python3 -B - "$ROOT" > "$TMP/o5" 2>&1 <<'PY'
 import json, re, sys
 root = sys.argv[1]; bad = []
 usage = open(f"{root}/USAGE.md", encoding="utf-8").read()
-if not re.search(r"SUITE COST.*advisory|advisory.*SUITE COST", " ".join(usage.split())):
-    bad.append("USAGE.md does not document the advisory SUITE COST line")
+para = next((l for l in usage.splitlines() if l.startswith("Run `/doctor`")), "")
+for needle in ("SUITE COST", "advisory", "regress-durations.tsv", "60 s", "over <workflow>/<job> limit", "timeout-minutes",
+               "tests/barbar.sh merge", "retire or merge"):
+    if needle not in para: bad.append(f"USAGE.md's /doctor paragraph does not name {needle!r}")
 v = open(f"{root}/VERSION", encoding="utf-8").read().strip()
 try:
     if tuple(int(x) for x in v.split(".")) < (3, 5, 21): bad.append(f"VERSION {v} is older than 3.5.21")

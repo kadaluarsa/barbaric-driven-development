@@ -1,0 +1,5 @@
+# t131-gate-pre-edge-hop frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+# fails-before-fix: yes
+ba494c8b22874ed55f425597926c1d6a557fb6a06cf1254229f104b773b706d1  tests/ac/t131_gate_pre_edge_hop.sh
+run: bash tests/ac/t131_gate_pre_edge_hop.sh
+run: bash tests/mutants.sh

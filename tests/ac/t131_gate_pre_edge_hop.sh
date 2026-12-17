@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# AC tests for 05b t131-gate-pre-edge-hop — THE ORACLE for this slice, written at GENERATE before any implementation
+# and pinned in docs/cascade/05b-t131-gate-pre-edge-hop.oracle. EXECUTE builds against it and does not edit it.
+# Scratch repos with the real tests/, the real git hooks and the real hop_guard. Nothing is stubbed.
+# Each fixture is EXECUTE 05b a under the signed list `05b a, 05b b`; the build app.py has a `>=` that a weak oracle
+# does not pin (an open survivor) and a strong oracle does.
+#   AC1  an open survivor: the human's own loop fails `bash tests/mutants.sh`; the autopilot edge EXECUTE a -> GENERATE b
+#        is refused by the real pre-commit (naming `bash tests/mutants.sh`) and by hop_guard alike.
+#   AC2  every mutant killed: the human's loop is n/n; hop_guard allows the same edge and the real pre-commit lands it.
+#   AC3  t81 holds: on the edge, a validator that runs another repo's mutants (that repo at NONE) still reads that
+#        repo's own hop (MUTANTS n/a), so the edge lands.
+#   AC4  a pre-split repo (hop state inside the envelope): an open survivor refuses the edge; every mutant killed lands it.
+#   AC5  release 3.5.23 or later, and USAGE.md names the variable the gate hands its validators.
+set -uo pipefail
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR \
+      CASCADE_ENVELOPE CASCADE_HOPSTATE CASCADE_GATE_HOP CASCADE_GATE_ROOT CASCADE_HUMAN BDD_LOOP_LOCKED \
+      PLUGIN_ROOT BDD_HOOK_HOST CLAUDE_PLUGIN_ROOT BDD_MUTANT_RUN MUTANTS_MAX MUTANTS_TIMEOUT
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 BDD_AUTO_REFRESH=0
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+export DSHARP_CACHE=off BDD_LOOP_RUNNER=shell BDD_LOOP_CACHE=off
+fail=0; nfail=0
+t() { if [[ "$2" -eq 1 ]]; then echo "PASS  $1  $3"; else echo "FAIL  $1  $3"; fail=1; nfail=$((nfail + 1)); fi; }
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+HS=docs/cascade/hop-state.md
+ENV=docs/cascade/envelope.md
+LIST='AUTOPILOT: 05b a, 05b b'
+WEAK='python3 -c "import app; assert app.fee(5) == 1"'
+STRONG='python3 -c "import app; assert app.fee(5) == 1 and app.fee(99) == 1 and app.fee(100) == 2"'
+
+hopf() {  # hopf <dir> — the file that holds the hop lines (split: hop-state.md; pre-split: envelope.md)
+  [[ -f "$1/$HS" ]] && echo "$HS" || echo "$ENV"
+}
+move() {  # move <dir> <HOP> <SLICE> — rewrite the hop lines in place
+  local f; f="$(hopf "$1")"
+  sed -i.bak "s/^CURRENT_HOP:.*/CURRENT_HOP: $2/; s/^CURRENT_SLICE:.*/CURRENT_SLICE: $3/" "$1/$f" && rm -f "$1/$f.bak"
+}
+g() {  # g <dir> <WEAK|STRONG> [split|presplit] [extra validator] — EXECUTE 05b a, built, goal committed, hooks wired
+  local d="$1" check="$2" kind="${3:-split}" extra="${4:-}"; rm -rf "$d"; mkdir -p "$d/docs/cascade" "$d/tests/ac" "$d/.claude"
+  cp -R "$ROOT/.githooks" "$d/.githooks"; cp -R "$ROOT/tests/lib" "$d/tests/lib"; cp -R "$ROOT/.claude/hooks" "$d/.claude/hooks"
+  for f in loop.sh oracle.sh critique.sh diverge.sh mutants.sh switch.sh; do cp "$ROOT/tests/$f" "$d/tests/" 2>/dev/null; done
+  find "$d" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null
+  printf '.cascade/\n__pycache__/\n' > "$d/.gitignore"
+  printf '# skills\n' > "$d/docs/cascade/skill-binding.md"
+  for s in a b; do echo '# spec' > "$d/docs/cascade/05b-$s.md"; done
+  local hop; hop="$(printf 'CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: a\n\n<EDIT>\n%s\n</EDIT>\n' "$LIST")"
+  if [[ "$kind" == split ]]; then
+    printf '%s\n' "$hop" > "$d/$HS"; printf '# envelope\n\n## Laws\n\nnone\n\n<EDIT>\n</EDIT>\n' > "$d/$ENV"
+  else
+    printf '%s\n\n## Laws\n\nnone\n' "$hop" > "$d/$ENV"
+  fi
+  printf 'def fee(amount):\n    return 0\n' > "$d/app.py"
+  printf '#!/usr/bin/env bash\nset -e\ncd "$(dirname "$0")/../.."\n%s\n' "$check" > "$d/tests/ac/a.sh"
+  ( cd "$d" && git init -q && git symbolic-ref HEAD refs/heads/main && git add -A \
+      && git -c core.hooksPath=/dev/null commit -qm init \
+      && bash tests/oracle.sh --write --run "bash tests/ac/a.sh" --run "bash tests/mutants.sh" tests/ac/a.sh >/dev/null 2>&1 \
+      && git add -A && git -c core.hooksPath=/dev/null commit -qm pin )
+  move "$d" EXECUTE a; ( cd "$d" && git add -A && git -c core.hooksPath=/dev/null commit -qm "EXECUTE 05b a" )
+  printf 'def fee(amount):\n    if amount >= 100:\n        return 2\n    return 1\n' > "$d/app.py"
+  { printf '# goal\n\n```\nGOAL_STAGE: 05b\nGOAL_SLICE: a\nVALIDATOR: bash tests/ac/a.sh\nVALIDATOR: bash tests/mutants.sh\n'
+    [[ -n "$extra" ]] && printf 'VALIDATOR: %s\n' "$extra"; printf '```\n'; } > "$d/docs/cascade/goal.md"
+  ( cd "$d" && git add -A && git -c core.hooksPath=/dev/null commit -qm build && git config core.hooksPath .githooks )
+}
+edge() {  # edge <dir> <HOP> <SLICE> — commit the hop move through the real pre-commit; sets RC, ERR; resets when refused
+  move "$1" "$2" "$3"
+  ( cd "$1" && git add -A && git commit -qm "agent: $2 05b $3" </dev/null >/dev/null 2>"$TMP/err" ); RC=$?
+  ERR="$(cat "$TMP/err")"; [[ "$RC" -ne 0 ]] && ( cd "$1" && git reset -q --hard HEAD )
+  return 0
+}
+guard() {  # guard <dir> <HOP> <SLICE> — hop_guard's verdict on an Edit of the hop lines (no human present: deny)
+  local d="$1" f; f="$(hopf "$d")"
+  python3 - "$d" "$f" "$2" "$3" <<'PY' | ( cd "$d" && python3 -B .claude/hooks/hop_guard.py ) 2>/dev/null
+import json, os, sys
+d, rel, hop, sl = sys.argv[1:5]
+print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Edit", "cwd": d, "permission_mode": "bypassPermissions",
+                  "tool_input": {"file_path": os.path.join(d, rel),
+                                 "old_string": "CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: a",
+                                 "new_string": f"CURRENT_HOP: {hop}\nCURRENT_STAGE: 05b\nCURRENT_SLICE: {sl}"}}))
+PY
+}
+denied() { grep -q '"permissionDecision": *"deny"' <<<"$1"; }
+
+# ---- AC1 an open survivor refuses the forward edge, at both layers ------------------------------------------------
+ok=1
+D="$TMP/ac1"; g "$D" "$WEAK"
+out="$(cd "$D" && bash tests/loop.sh 2>&1)"
+grep -q '^FAIL  bash tests/mutants.sh' <<<"$out" || { ok=0; echo "      fixture: the human's loop does not fail the mutants line: $(tail -3 <<<"$out")"; }
+o="$(guard "$D" GENERATE b)"
+denied "$o" || { ok=0; echo "      hop_guard allowed EXECUTE a -> GENERATE b with an open survivor: ${o:-<no output>}"; }
+edge "$D" GENERATE b
+[[ "$RC" -ne 0 ]] || { ok=0; echo "      the real pre-commit let EXECUTE a -> GENERATE b land with an open survivor"; }
+[[ "$RC" -eq 0 ]] || grep -q 'bash tests/mutants.sh' <<<"$ERR" || { ok=0; echo "      the refusal does not name the mutants line: $(tail -4 <<<"$ERR")"; }
+t AC1 "$ok" "an open survivor: hop_guard and the real pre-commit both refuse EXECUTE a -> GENERATE b, naming bash tests/mutants.sh"
+
+# ---- AC2 every mutant killed: the edge lands -----------------------------------------------------------------------
+ok=1
+D="$TMP/ac2"; g "$D" "$STRONG"
+out="$(cd "$D" && bash tests/loop.sh 2>&1)"
+grep -q '^LOOP 2/2' <<<"$out" || { ok=0; echo "      fixture: the human's loop is not 2/2: $(tail -4 <<<"$out")"; }
+o="$(guard "$D" GENERATE b)"
+[[ -z "$o" ]] || { ok=0; echo "      hop_guard did not allow the n/n edge: $o"; }
+edge "$D" GENERATE b
+[[ "$RC" -eq 0 ]] || { ok=0; echo "      the real pre-commit refused the n/n edge: $(tail -4 <<<"$ERR")"; }
+t AC2 "$ok" "every mutant killed: hop_guard allows and the real pre-commit lands EXECUTE a -> GENERATE b"
+
+# ---- AC3 t81: another repo's validator reads that repo's hop -------------------------------------------------------
+ok=1
+IN="$TMP/inner"; g "$IN" "$WEAK"; move "$IN" NONE a; ( cd "$IN" && git add -A && git -c core.hooksPath=/dev/null commit -qm none )
+o="$(cd "$IN" && bash tests/mutants.sh 2>&1)"
+grep -q 'MUTANTS n/a' <<<"$o" || { ok=0; echo "      fixture: the inner repo at NONE is not n/a: $o"; }
+D="$TMP/ac3"; g "$D" "$STRONG" split "cd $IN && bash tests/mutants.sh"
+edge "$D" GENERATE b
+[[ "$RC" -eq 0 ]] || { ok=0; echo "      a validator on another repo read this repo's pre-edge hop: $(tail -4 <<<"$ERR")"; }
+t AC3 "$ok" "the pre-edge hop reaches only this repo's readers: another repo's mutants (at NONE) stay n/a and the edge lands"
+
+# ---- AC4 a pre-split repo ------------------------------------------------------------------------------------------
+ok=1
+D="$TMP/ac4w"; g "$D" "$WEAK" presplit; edge "$D" GENERATE b
+[[ "$RC" -ne 0 ]] || { ok=0; echo "      pre-split: the real pre-commit let the edge land with an open survivor"; }
+D="$TMP/ac4s"; g "$D" "$STRONG" presplit; edge "$D" GENERATE b
+[[ "$RC" -eq 0 ]] || { ok=0; echo "      pre-split: the real pre-commit refused the n/n edge: $(tail -4 <<<"$ERR")"; }
+t AC4 "$ok" "a pre-split repo: an open survivor refuses the edge; every mutant killed lands it"
+
+# ---- AC5 release and docs ------------------------------------------------------------------------------------------
+ok=1
+v="$(cat "$ROOT/VERSION")"
+python3 -c 'import sys; a=tuple(map(int,sys.argv[1].split("."))); sys.exit(0 if a >= (3,5,23) else 1)' "$v" \
+  || { ok=0; echo "      VERSION $v is before 3.5.23"; }
+grep -q 'CASCADE_GATE_HOP' "$ROOT/USAGE.md" || { ok=0; echo "      USAGE.md does not name CASCADE_GATE_HOP"; }
+grep -q 't131' "$ROOT/CHANGELOG.md" || { ok=0; echo "      CHANGELOG.md has no t131 entry"; }
+t AC5 "$ok" "release 3.5.23 or later; USAGE.md names CASCADE_GATE_HOP; CHANGELOG.md has t131"
+
+[[ "$fail" -eq 0 ]] && echo "T131 AC all PASS" || { echo "T131 AC FAILED ($nfail)"; exit 1; }

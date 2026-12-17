@@ -24,7 +24,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from laws import hopstate_field   # noqa: E402  (sibling: tests/lib ships as one directory)
+from laws import gate_hop_file, hopstate_field   # noqa: E402  (sibling: tests/lib ships as one directory)
 from signed import BLOCK          # noqa: E402
 
 HASH = re.compile(r"^([0-9a-f]{64})  (\S.*?)\s*$")
@@ -96,6 +96,7 @@ def sha(path: str) -> str | None:
 def hop(root: str) -> tuple[str, str, str]:
     """The hop — from CASCADE_HOPSTATE when autopilot hands over the pre-edge state (t81), else the hop-state file."""
     pre = os.environ.get("CASCADE_HOPSTATE") or os.environ.get("CASCADE_ENVELOPE")
+    pre = pre or gate_hop_file(root)   # t131: a validator on the autopilot gate, this repo only
     if pre:
         f = {}
         try:

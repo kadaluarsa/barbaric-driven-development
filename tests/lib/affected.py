@@ -31,7 +31,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gradle_runner import parse                       # noqa: E402  (sibling: tests/lib ships as one directory)
-from laws import LawsError, load as load_laws        # noqa: E402
+from laws import LawsError, gate_hop_file, load as load_laws   # noqa: E402
 from signed import BLOCK                              # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -66,7 +66,7 @@ def hop_now_path(root: str, rel: str) -> str:
         return os.environ["CASCADE_HOPSTATE"]
     if rel == ENVELOPE and os.environ.get("CASCADE_ENVELOPE"):
         return os.environ["CASCADE_ENVELOPE"]
-    return os.path.join(root, rel)
+    return gate_hop_file(root) or os.path.join(root, rel)
 
 
 def hop_base(root: str) -> tuple[str | None, str]:

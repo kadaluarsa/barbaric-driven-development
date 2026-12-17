@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.5.23 — 2026-12-17
+
+The autopilot gate's validators judge the hop that is ending. (05b t131-gate-pre-edge-hop)
+
+- **The bug.** On an autopilot edge commit the pre-commit hook runs `tests/loop.sh` with the pre-edge hop state, but
+  the loop unset it for each validator (t81). `tests/mutants.sh` then read the working tree, which already held the
+  next hop, printed `MUTANTS n/a` and passed: an open survivor let `EXECUTE a -> GENERATE b` land at the git layer,
+  while hop_guard refused the same edge. Found by the t130 spec critic.
+- **The fix.** The loop still unsets `CASCADE_HOPSTATE`/`CASCADE_ENVELOPE` for validators, clears any inherited
+  `CASCADE_GATE_HOP`/`CASCADE_GATE_ROOT`, and sets them from its own pre-edge state. `laws.gate_hop_file(root)` returns
+  the file only when `realpath(CASCADE_GATE_ROOT) == realpath(root)`; `oracle.hop()` and `affected.hop_now_path()`
+  use it. A validator that tests another repo reads that repo's own hop, so t81 holds.
+- Proof: `tests/ac/t131_gate_pre_edge_hop.sh` (AC1–AC9: real loop, mutants, pre-commit and hop_guard; a pre-split
+  repo; a symlinked root; root-check red twins).
+
 ## 3.5.22 — 2026-12-16
 
 CI downloads try again after a fault, and t101's test dependencies are in the Gradle cache before the regression

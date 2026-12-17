@@ -237,6 +237,16 @@ def hopstate_path(root: str) -> str:
     return h if os.path.exists(h) else os.path.join(root, "docs", "cascade", "envelope.md")
 
 
+def gate_hop_file(root: str) -> str:
+    """t131: the pre-edge hop state tests/loop.sh hands its validators on an autopilot edge — for this repo only.
+    A validator that tests another repo (an enforcement fixture, t81) has another root and reads its own file."""
+    f, r = os.environ.get("CASCADE_GATE_HOP", ""), os.environ.get("CASCADE_GATE_ROOT", "")
+    got = ""
+    if f and r and os.path.realpath(r) == os.path.realpath(root):
+        got = f
+    return got
+
+
 def hopstate_field(root: str, key: str) -> str:
     """CURRENT_HOP / CURRENT_STAGE / CURRENT_SLICE / AUTOPILOT, from wherever hop state lives."""
     try:

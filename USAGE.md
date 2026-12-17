@@ -118,7 +118,11 @@ Three real laws — money, tenancy, idempotency, data loss, entitlement — do m
 **When autopilot refuses its own edge** (since 3.0.1, t81) the refusal names what failed — the validator, the omitted
 law or the loop refusal — exactly as `bash tests/loop.sh` would on that tree. The check runs the loop against the
 hop state from just before the edge (`CASCADE_HOPSTATE`; `CASCADE_ENVELOPE` only in a repo whose hop state still
-lives in the envelope), reads the laws from the envelope, and runs validators with both variables unset. It gives up
+lives in the envelope), reads the laws from the envelope, and runs validators with both variables unset. Since 3.5.23 (t131) the loop hands each validator the same pre-edge
+hop as `CASCADE_GATE_HOP`, bound to the repo by `CASCADE_GATE_ROOT`: `tests/mutants.sh` and `tests/oracle.sh` (through
+`oracle.hop()` and `affected.hop_base()`) judge the hop that is ending, so an open survivor refuses the edge at the
+commit as it does in the edit dialog. A reader in another repo (another root) ignores the pair, and the loop clears an
+inherited pair before each validator. It gives up
 after 60 minutes (`BDD_AUTOPILOT_LOOP_MINUTES`) and kills everything the loop started.
 
 **Judging a delivery, and routing a prompt** (since 3.4.0, t91). `bash tests/scorecard.sh` prints one card for the

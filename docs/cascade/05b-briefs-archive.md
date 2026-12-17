@@ -872,3 +872,4 @@
   t87, t109 and t104 acceptance suites stay green; D1 stays green; the frozen oracle fails on the tree before the
   slice. Out of scope: other triggers (critique, switch review, audit rows), a send-back on stage 10, a change to
   the limit without a human-signed envelope value, prompt-hook changes (D1).
+  SEND BACK 2026-12-18 (human, EXECUTE 1): oracle AC7 needs the AGENTS.md `7. ` line and the I15 line edited in place; the t102 regression (AC4) allows no removed line in the pipeline doc and no more removed AGENTS.md lines. Re-GENERATE: AC7 accepts add-only rule texts (a new line in rule 7's block, a new I15 line). The first build is kept on branch t130-build-1 (2e9f2e0): reuse it; it also fixes slice_base (hop-open commit), the T81 twin anchor and the mutant survivors.

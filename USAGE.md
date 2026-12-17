@@ -984,3 +984,39 @@ untouched).
   daemon logs (`~/.gradle/daemon/*/daemon-*.out.log`, which keep Gradle's errors after t101 removes its fixture) as
   the artifact `regress-logs-<shard>`. Only downloads are tried again, never a check. A product does not get
   `tests/stress/`, so its `regress` job skips the cache and warm-up steps.
+
+### B32. Autopilot send-back (t130)
+
+There are two kinds of send-back. The human send-back does not change.
+
+| | Human send-back | Autopilot send-back |
+|---|---|---|
+| Trigger | a human verdict at an accept edge, for any reason | only: `tests/loop.sh` fails, its only `FAIL` line is `bash tests/mutants.sh`, and that line's `log:` file has an open `FAIL  survivor <id>` |
+| Who signs | the human, in the permission dialog | the signed `AUTOPILOT:` list, through `tests/lib/autopilot.py` `decide()` |
+| Limit | none | `SENDBACK_AUTO_MAX` per slice per signed list (default 2), then `AUTOPILOT HALT` |
+| Log line | `human SENDBACK "<stage> <slice> — <reason>"` | `autopilot SENDBACK_AUTO "<stage> <slice> — <survivor ids>"` |
+| Commit subject | `cascade: send back …` | `cascade: autopilot send back <stage> <slice> — <survivor ids>` |
+| The first build | rewound (I11) | reverted by the first commit of the re-EXECUTE (I11) |
+| Report (`tests/patterns.sh`) | `git SENDBACK` | `git SENDBACK_AUTO` |
+
+- **The edge.** `EXECUTE 05b X -> GENERATE 05b X`, on a signed list with X on it, also on the list's last entry.
+  Stage 10 is never sent back. A survivor the human answered `equivalent` prints no `FAIL  survivor` line, so it is
+  never a trigger and never named. Every other red line (an AC, a law, `LOOP REFUSED`, a mutants `FAIL` with no open
+  survivor or no `log:` line) stays in EXECUTE.
+- **The ids.** The pre-commit hook does not show `autopilot.py`'s stderr on an allowed edge. Write the after-state,
+  run `python3 tests/lib/autopilot.py <before> docs/cascade/hop-state.md .`, and copy the ids from
+  `autopilot: send-back <n>/<max> for 05b X — survivors <ids>` into the log line and the commit subject. Nothing
+  checks the subject; the limit does not depend on it.
+- **The limit.** `- SENDBACK_AUTO_MAX: <n>` inside `<EDIT>` in `docs/cascade/envelope.md`, the last such line, only
+  where HEAD and the working tree agree. `0` turns the autopilot send-back off. The count is every same-slice
+  `EXECUTE X -> GENERATE X` move in the hop-state history since the `AUTOPILOT:` line last changed: a rewind leaves no
+  move, a checkout-and-commit leaves one, and a list signed again starts at 0.
+- **The re-GENERATE** changes only the oracle side (the AC test, the spec's Acceptance Criteria,
+  `bash tests/oracle.sh --write`) and adds a `## Send-back <n>` section: one row per survivor id and the check that
+  kills it. The critique file stays; the next EXECUTE's mutants judge the new oracle.
+- **The revert and the mutation base.** The first commit of the re-EXECUTE restores the slice's product paths to the
+  commit that opened its first EXECUTE (`t<n> re-EXECUTE: revert the first build (I11)`). `bash tests/mutants.sh`
+  mutates the lines since that commit (`affected.slice_base`), so a skipped revert is still judged; the manifest is
+  still read at the commit that opened this hop.
+- **Needs t131** (3.5.23): the gate's validators read the pre-edge hop, so the trigger fires through the real
+  pre-commit.

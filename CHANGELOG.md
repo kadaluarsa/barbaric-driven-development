@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.5.24 — 2026-12-17
+
+Autopilot can send a slice back to GENERATE when its oracle is too weak: the autopilot send-back, next to the human
+send-back. (05b t130-autopilot-sendback)
+
+- **The edge.** `tests/lib/autopilot.py` allows `EXECUTE 05b X -> GENERATE 05b X` on a signed list only when
+  `tests/loop.sh` (against the pre-edge hop, t131) fails, its only `FAIL` line is `bash tests/mutants.sh`, and that
+  line's log has an open `FAIL  survivor <id>`. Every other refusal on this path says `not an autopilot send-back`.
+  On an allowed edge it prints `autopilot: send-back <n>/<max> for 05b X — survivors <ids>` to stderr.
+- **The limit.** `SENDBACK_AUTO_MAX` (signed in the envelope's EDIT block, default 2, `0` = off) per slice per
+  signed list: same-slice moves since the `AUTOPILOT:` line last changed. Past it, the refusal names
+  `SENDBACK_AUTO_MAX` and the survivor ids.
+- **The mutation base.** `affected.slice_base`: after `EXECUTE X, GENERATE X, EXECUTE X`, `tests/mutants.sh` mutates
+  the lines since the slice's first EXECUTE, so a skipped revert is still judged.
+- **The report.** `tests/patterns.sh` counts `cascade: autopilot send back` commits as `git SENDBACK_AUTO`, apart from
+  `git SENDBACK`. The log line is `autopilot SENDBACK_AUTO`.
+- **Rules and docs.** I15, AGENTS.md rule 7 and hop-state.md's `AUTOPILOT:` row name the send-back edge (human-signed);
+  the three `barbar.md` copies and USAGE.md §B32 describe the run.
+- Proof: `tests/ac/t130_autopilot_sendback.sh` (AC1–AC8; AC8 is the real loop, mutants and pre-commit).
+
 ## 3.5.23 — 2026-12-17
 
 The autopilot gate's validators judge the hop that is ending. (05b t131-gate-pre-edge-hop)

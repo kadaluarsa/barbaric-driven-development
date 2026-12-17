@@ -63,6 +63,7 @@ in one session. One hop per reply. The human stays on every hop edge.
    in `docs/cascade/hop-state.md`, `envelope.md` or a law shard (`docs/cascade/laws/`) are human-owned: you never flip the hop, start the next stage, or change a
    validator. `CASCADE_HUMAN=1` is the human's key, never yours.
    Exception: if the human signed an `AUTOPILOT:` list, you may advance the hop yourself — only to the next entry on that list.
+   Autopilot send-back (t130): on that list you may also take the edge `EXECUTE X -> GENERATE X` when its computed trigger holds, up to `SENDBACK_AUTO_MAX` (USAGE.md §B32).
 8. **Durable truth is git.** `docs/cascade/` in git. If it is not committed, it was not decided.
 
 ## 🤖 AGENT: Commands are scripts, not prose

@@ -8,7 +8,8 @@
 #        tests/patterns.sh [--root DIR] --recall <hop class>
 #
 #   events   decisions.log lines with src=agent or src=human whose verdict is not PASS, CONTINUE, SIGNED or SIGN?;
-#            and commits whose subject starts `send back` or `cascade: send back` (actor git, verdict SENDBACK).
+#            and commits whose subject starts `send back` or `cascade: send back` (actor git, verdict SENDBACK: the human
+#            send-back), or `cascade: autopilot send back` (actor git, verdict SENDBACK_AUTO: the autopilot send-back, t130).
 #            src=test lines and lines with no src= field (written before 3.5.5) never count.
 #   groups   actor, verdict and the reason: quoted spans become `…`, numbers N (a law id like D3 stays), cut at 120.
 #   hops     a hop starts at a hop-state.md commit that opens GENERATE or EXECUTE on a new (hop, stage, slice), by
@@ -71,6 +72,7 @@ root, since, least, propose, recall = sys.argv[1], sys.argv[2], int(sys.argv[3])
 FIELD = re.compile(r"  src=([a-z]+)$")          # t103's trailing field (tests/lib/decisions.py FIELD)
 NOT_EVENTS = {"PASS", "CONTINUE", "SIGNED", "SIGN?"}
 SEND_BACK = re.compile(r"^(cascade: )?send back\b", re.I)
+SEND_BACK_AUTO = re.compile(r"^cascade: autopilot send back\b", re.I)   # t130
 HOP_STATE = "docs/cascade/hop-state.md"
 # the hop classes of .claude/hooks/seam.py hop_class (its DESIGN / AUDIT / PRR stage sets)
 DESIGN, AUDIT, PRR = {"01", "02", "03", "04"}, {"10"}, {"11"}
@@ -188,10 +190,13 @@ for n, raw in enumerate(lines, 1):
 
 for row in git("log", "--format=%H %at %s"):
     parts = row.split(" ", 2)
-    if len(parts) < 3 or not parts[1].isdigit() or not SEND_BACK.search(parts[2]):
+    if len(parts) < 3 or not parts[1].isdigit():
+        continue
+    kind = "SENDBACK_AUTO" if SEND_BACK_AUTO.search(parts[2]) else "SENDBACK" if SEND_BACK.search(parts[2]) else ""
+    if not kind:
         continue
     epoch, subject = int(parts[1]), parts[2]
-    add(("git", "SENDBACK", reason(subject)), (epoch, f"commit {parts[0][:7]}", hop_of(epoch), subject))
+    add(("git", kind, reason(subject)), (epoch, f"commit {parts[0][:7]}", hop_of(epoch), subject))
 
 # ---- lessons ----
 LINE = re.compile(r'^LESSON L([0-9]+): (\S+) (\S+) "([^"]{1,120})" \| scope: (\S+) \| since: ([0-9]{4}-[0-9]{2}-[0-9]{2})'

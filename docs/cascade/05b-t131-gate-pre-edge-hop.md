@@ -2,7 +2,8 @@
 
 Stage 05b, slice `t131-gate-pre-edge-hop`, kind bug-fix. Brief: `docs/cascade/05b-briefs.md` (t131). Release 3.5.23.
 Found by the t130 spec critic (C2). t130's EXECUTE waits for this slice.
-v2, after the critic (C1–C9); see `docs/cascade/05b-t131-gate-pre-edge-hop-critique.md`.
+v3: v2 answered a first critic run; the human restarted the critique (a row's evidence cell failed the format
+check); v3 answers the second run (C1–C7) in `docs/cascade/05b-t131-gate-pre-edge-hop-critique.md`.
 
 ## Summary
 
@@ -32,13 +33,14 @@ holds.
 
 | # | Decision | Why |
 |---|---|---|
-| 1 | Two new variables, `CASCADE_GATE_HOP` (the pre-edge hop file) and `CASCADE_GATE_ROOT` (the repo root). The loop sets them for each validator only when it got a pre-edge state. | The two t81 variables also point the law readers at a file. A new pair that only hop readers use cannot change which laws a validator reads. |
+| 1 | Two new variables, `CASCADE_GATE_HOP` (the pre-edge hop file) and `CASCADE_GATE_ROOT` (the repo root). The loop sets them for each validator only when it got a pre-edge state. | The two t81 variables also point the law readers at a file. The new pair never changes which law file a validator reads. It can change which law shards a validator selects, because `affected.hop_base()` then finds the pre-edge hop-open commit (Decision 9, C5). |
 | 2 | A reader uses `CASCADE_GATE_HOP` only when `realpath(CASCADE_GATE_ROOT) == realpath(root)`. | A validator that tests another repo (an enforcement fixture, a nested loop) has another root and reads its own hop file. This keeps t81's reason. |
 | 3 | One helper, `gate_hop_file(root)` in `tests/lib/laws.py`, beside `hopstate_field`. `oracle.hop()` and `affected.hop_now_path()` call it after the t81 variables. | One rule, two readers. `laws.py` is already imported by both. |
 | 4 | The loop keeps the text `unset CASCADE_ENVELOPE CASCADE_HOPSTATE && ` on one line. | t81's AC2 red twin finds that text to remove it. |
 | 5 | `tests/lib/builders.py` `hop()` does not change. | No goal line reads it; a change there has no test (a survivor). |
 | 6 | The loop always clears inherited `CASCADE_GATE_HOP` and `CASCADE_GATE_ROOT` before each validator, and sets them again only from its own pre-edge state. | Without this, a caller can set them and make the mutants read a `NONE` file: a false `LOOP n/n` (C2, I18). |
-| 7 | A pre-edge file the loop cannot read fails closed: the validator is a `FAIL`. | `oracle.hop()` returns an empty hop for an unreadable file, so the mutants would print `n/a` (C3). |
+| 7 | The loop adds no check for an unreadable pre-edge file. | The loop's own reads already fail closed: `cascade_hop` gives `NONE` (`tests/lib/cascade.sh:24`) and the loop prints `LOOP REFUSED` before any validator (`tests/loop.sh:37-38`). A branch in R1 could not be reached and its mutant would survive (C2). AC8 keeps this as a guard. |
+| 10 | A caller-set `CASCADE_HOPSTATE` now also reaches this repo's validators. The slice accepts this. | To make the mutants print `n/a`, the forged file must name another stage or hop. The loop then writes its receipt for that forged hop (`tests/loop.sh:396`), and the Stop hook refuses a receipt whose hop and stage differ from the real ones (`.claude/hooks/stop_guard.py:432-433`). So the forge prints a false `LOOP n/n` but unlocks no edge. AC9 proves this (C4). |
 | 8 | The shell reader (`tests/lib/cascade.sh` `cascade_hop`) and the `hopstate_field` readers (`scorecard.py`, `recall.py`, `watchdog.py`) do not change. | They are not on the EXECUTE gate's path: `critique.sh` and `diverge.sh` judge GENERATE and get `CASCADE_HOPSTATE` directly from the gate (t81 AC6); no goal line runs the others (C4). |
 | 9 | Every reader of `affected.hop_base()` now sees the pre-edge hop on the gate: `affected.sh --shards`, `oracle.py`, `scorecard.py`, `watchdog.py`, in the standing validators and in the mutants' oracle runs too. | This is the hop the human's own loop sees on the pre-edge tree; on the gate the verdict is now the same, which is t81's aim (C5). |
 
@@ -55,7 +57,8 @@ flowchart LR
 ```mermaid
 flowchart LR
   E[EXECUTE 05b a, open survivor] --> P[edge commit: pre-commit runs tests/loop.sh with CASCADE_HOPSTATE]
-  P --> U[loop unsets it and sets CASCADE_GATE_HOP and CASCADE_GATE_ROOT]
+  P --> X[loop unsets the t81 pair and any inherited CASCADE_GATE_HOP and CASCADE_GATE_ROOT]
+  X --> U[loop sets CASCADE_GATE_HOP and CASCADE_GATE_ROOT from its own pre-edge state]
   U --> M[tests/mutants.sh, same root: reads EXECUTE 05b a, survivor, FAIL]
   M --> R[edge refused, names bash tests/mutants.sh]
   U --> O[a validator on another repo: other root, reads its own hop]
@@ -74,14 +77,16 @@ flowchart LR
 
 For each validator, the loop saves `${CASCADE_HOPSTATE:-${CASCADE_ENVELOPE:-}}`, unsets both t81 variables as now,
 and unsets `CASCADE_GATE_HOP` and `CASCADE_GATE_ROOT` (Decision 6). When the saved value is not empty, the loop
-exports `CASCADE_GATE_HOP=<saved value>` and `CASCADE_GATE_ROOT=$ROOT` if the file is readable; if it is not readable,
-the validator fails (Decision 7). The text `unset CASCADE_ENVELOPE CASCADE_HOPSTATE && ` stays on one line
+exports `CASCADE_GATE_HOP=<saved value>` and `CASCADE_GATE_ROOT=$ROOT`. It adds no readability check (Decision 7).
+A refused edge names the failing line as the loop prints it today, e.g. `FAIL  bash tests/mutants.sh` (C7). The text `unset CASCADE_ENVELOPE CASCADE_HOPSTATE && ` stays on one line
 (Decision 4). Nothing else changes.
 
 ### R2. The readers (`tests/lib/laws.py`, `tests/lib/oracle.py`, `tests/lib/affected.py`)
 
 - `laws.gate_hop_file(root)` returns `CASCADE_GATE_HOP` when it and `CASCADE_GATE_ROOT` are set and
-  `realpath(CASCADE_GATE_ROOT) == realpath(root)`; else `""`.
+  `realpath(CASCADE_GATE_ROOT) == realpath(root)`; else `""`. Its condition is this exact line, which the AC3 red
+  twin edits (C3): `    if f and r and os.path.realpath(r) == os.path.realpath(root):`, with
+  `f, r = os.environ.get("CASCADE_GATE_HOP", ""), os.environ.get("CASCADE_GATE_ROOT", "")`.
 - `oracle.hop(root)` reads the pre-edge file from `CASCADE_HOPSTATE`, then `CASCADE_ENVELOPE`, then
   `gate_hop_file(root)`, then the hop-state file, in that order.
 - `affected.hop_now_path(root, rel)` returns the t81 variable for its `rel` as now; else `gate_hop_file(root)` when it
@@ -131,26 +136,32 @@ only `fee(5) == 1` (an open survivor); a strong oracle also checks `fee(99) == 1
 - **AC2** strong oracle: the human's loop prints `LOOP 2/2`; hop_guard allows the Edit (no output); the real
   pre-commit lands the commit.
 - **AC3** strong oracle plus a goal line `cd <inner> && bash tests/mutants.sh`, where `<inner>` is a weak-oracle repo
-  at `NONE`: the edge lands (the inner repo reads its own hop, `MUTANTS n/a`).
-- **AC4** a pre-split repo (hop lines in `envelope.md`): weak oracle, the commit is refused; strong oracle, it lands.
-  Red twin (C9): a `tests/lib` whose `gate_hop_file` has no root check, in both repos, refuses the same edge. Before
-  the slice the twin's anchor line does not exist, so AC3 fails there.
-- **AC4** (also) the pre-split refusal names `bash tests/mutants.sh` (C7).
+  at `NONE`: the edge lands (the inner repo reads its own hop, `MUTANTS n/a`). The inner path starts with the outer
+  path (`<outer>-inner`), so a prefix compare fails. Red twin: a `tests/lib` whose `gate_hop_file` has no root check,
+  in both repos, refuses the same edge. Before the slice the twin's anchor line does not exist, so AC3 fails there.
+- **AC4** a pre-split repo (hop lines in `envelope.md`): weak oracle, the commit is refused and the refusal names
+  `bash tests/mutants.sh`; strong oracle, it lands.
 - **AC5** `VERSION` is 3.5.23 or later; the three manifests carry that version and `README.md` names it as the
   current release; `USAGE.md` §B5 names `CASCADE_GATE_HOP` and `CASCADE_GATE_ROOT` and still says "both variables
   unset"; `CHANGELOG.md` names t131 (C8).
 - **AC6** the human's loop on the weak fixture with `CASCADE_GATE_HOP=<a NONE file>` and `CASCADE_GATE_ROOT=<repo>`
-  inherited still prints `FAIL  bash tests/mutants.sh` (C2).
+  inherited still prints `FAIL  bash tests/mutants.sh`; and `tests/mutants.sh` run with only `CASCADE_GATE_HOP` set
+  (no `CASCADE_GATE_ROOT`) exits non-zero and does not print `MUTANTS n/a` (second critic C6).
 - **AC7** a gate loop (`CASCADE_HOPSTATE=<pre-edge copy>`, tree at `GENERATE b`) run through a symlink to the weak
   fixture, with a goal line `cd <real path> && bash tests/mutants.sh`: that line is a `FAIL` (real-path compare, C6).
-- **AC8** a gate loop with `CASCADE_HOPSTATE=<a missing file>` exits non-zero and is not n/n (C3).
+- **AC8** a gate loop with `CASCADE_HOPSTATE=<a missing file>` exits non-zero and is not n/n. A guard (Decision 7).
+- **AC9** the weak fixture with a caller-set `CASCADE_HOPSTATE=<EXECUTE 06 a>`: the loop leaves no receipt that
+  starts `EXECUTE 05b ` (Decision 10).
 
 Goal `run:` lines: `bash tests/ac/t131_gate_pre_edge_hop.sh` and `bash tests/mutants.sh`.
 
-On the tree before the slice, AC1, AC3, AC4, AC5 and AC7 fail (`T131 AC FAILED (5)`). AC2, AC6 and AC8 pass there:
-they guard against a fix that blocks good edges, trusts inherited variables or fails open. The AC3 red twin is in the
+On the tree before the slice, AC1, AC3, AC4, AC5 and AC7 fail (`T131 AC FAILED (5)`). AC2, AC6, AC8 and AC9 pass
+there: they guard against a fix that blocks good edges, trusts inherited variables, fails open or lets a forged state
+unlock an edge. The AC3 red twin is in the
 oracle, so the root check is proven from the tree (C9). A scratch prototype of R1–R4 (not part of this hop, not
-committed) gave `T131 AC all PASS` and `T81 AC all PASS`; EXECUTE repeats both through the goal.
+committed) gave `T131 AC all PASS` and `T81 AC all PASS`; two more twins of the root check (a prefix compare, and a
+check that accepts a missing `CASCADE_GATE_ROOT`) fail AC3 and AC6. EXECUTE repeats the oracle and t81 through the
+goal.
 
 ## Out of Scope
 

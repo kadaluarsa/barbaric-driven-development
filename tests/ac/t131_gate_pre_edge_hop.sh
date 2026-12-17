@@ -18,9 +18,12 @@
 #        does not turn the mutants line green.
 #   AC7  the root check uses real paths: the gate loop run through a symlink to the repo, with a goal line that runs
 #        the mutants from the real path, still reads the pre-edge hop (FAIL on that line).
-#   AC8  a pre-edge file the loop cannot read fails closed: the loop is not n/n.
-# v2, after the critic (C1–C9): AC3 red twin (C9), AC4 names the line (C7), AC5 stronger (C8), AC6 (C2), AC7 (C6),
-# AC8 (C3).
+#   AC8  a pre-edge file the loop cannot read: the loop refuses (not n/n). A guard; it passes before the slice.
+#   AC9  a caller-set CASCADE_HOPSTATE naming another stage (EXECUTE 06) leaves no receipt for the real hop
+#        (EXECUTE 05b), so the Stop hook's accept check stays shut. A guard; it passes before the slice.
+# v2, after the first critic (C1–C9): AC3 red twin, AC4 names the line, AC5 stronger, AC6, AC7, AC8.
+# v3, after the second critic (C1–C7): AC3 inner repos share the outer path's prefix; AC6 also runs the reader with
+# only CASCADE_GATE_HOP set; AC8 is named a guard; AC9.
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR \
       CASCADE_ENVELOPE CASCADE_HOPSTATE CASCADE_GATE_HOP CASCADE_GATE_ROOT CASCADE_HUMAN BDD_LOOP_LOCKED \
@@ -115,7 +118,7 @@ t AC2 "$ok" "every mutant killed: hop_guard allows and the real pre-commit lands
 
 # ---- AC3 t81: another repo's validator reads that repo's hop -------------------------------------------------------
 ok=1
-IN="$TMP/inner"; g "$IN" "$WEAK"; move "$IN" NONE a; ( cd "$IN" && git add -A && git -c core.hooksPath=/dev/null commit -qm none )
+IN="$TMP/ac3-inner"; g "$IN" "$WEAK"; move "$IN" NONE a; ( cd "$IN" && git add -A && git -c core.hooksPath=/dev/null commit -qm none )
 o="$(cd "$IN" && bash tests/mutants.sh 2>&1)"
 grep -q 'MUTANTS n/a' <<<"$o" || { ok=0; echo "      fixture: the inner repo at NONE is not n/a: $o"; }
 D="$TMP/ac3"; g "$D" "$STRONG" split "cd $IN && bash tests/mutants.sh"
@@ -129,7 +132,7 @@ if old not in s: sys.exit(1)
 open(p, "w").write(s.replace(old, "if f:", 1))
 PY2
 then
-  INT="$TMP/innert"; g "$INT" "$WEAK"; move "$INT" NONE a; rm -rf "$INT/tests/lib"; cp -R "$TW" "$INT/tests/lib"
+  INT="$TMP/ac3t-inner"; g "$INT" "$WEAK"; move "$INT" NONE a; rm -rf "$INT/tests/lib"; cp -R "$TW" "$INT/tests/lib"
   ( cd "$INT" && git add -A && git -c core.hooksPath=/dev/null commit -qm twin )
   D="$TMP/ac3t"; g "$D" "$STRONG" split "cd $INT && bash tests/mutants.sh"; rm -rf "$D/tests/lib"; cp -R "$TW" "$D/tests/lib"
   ( cd "$D" && git add -A && git -c core.hooksPath=/dev/null commit -qm twin )
@@ -171,6 +174,8 @@ D="$TMP/ac6"; g "$D" "$WEAK"
 printf 'CURRENT_HOP: NONE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: a\n' > "$TMP/none.md"
 out="$(cd "$D" && CASCADE_GATE_HOP="$TMP/none.md" CASCADE_GATE_ROOT="$D" bash tests/loop.sh 2>&1)"
 grep -q '^FAIL  bash tests/mutants.sh' <<<"$out" || { ok=0; echo "      inherited gate variables turned the mutants line green: $(tail -3 <<<"$out")"; }
+out="$(cd "$D" && CASCADE_GATE_HOP="$TMP/none.md" bash tests/mutants.sh 2>&1)"; rc=$?
+[[ "$rc" -ne 0 ]] && ! grep -q 'MUTANTS n/a' <<<"$out" || { ok=0; echo "      the mutants read CASCADE_GATE_HOP with no CASCADE_GATE_ROOT: $(tail -1 <<<"$out")"; }
 t AC6 "$ok" "the loop clears inherited CASCADE_GATE_HOP/CASCADE_GATE_ROOT: a NONE file does not turn the mutants line green"
 
 # ---- AC7 real paths ------------------------------------------------------------------------------------------------
@@ -187,6 +192,16 @@ ok=1
 D="$TMP/ac8"; g "$D" "$WEAK"; move "$D" GENERATE b
 out="$(cd "$D" && CASCADE_HOPSTATE="$TMP/missing.md" bash tests/loop.sh 2>&1)"; rc=$?
 [[ "$rc" -ne 0 ]] && ! grep -qE '^LOOP ([0-9]+)/\1$' <<<"$out" || { ok=0; echo "      a missing pre-edge file gave a green loop: $(tail -2 <<<"$out")"; }
-t AC8 "$ok" "a pre-edge file the loop cannot read fails closed (not n/n)"
+t AC8 "$ok" "a pre-edge file the loop cannot read: the loop refuses (not n/n)"
+
+# ---- AC9 a forged pre-edge state unlocks nothing ------------------------------------------------------------------
+ok=1
+D="$TMP/ac9"; g "$D" "$WEAK"
+printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 06\nCURRENT_SLICE: a\n' > "$TMP/forged9.md"
+rm -f "$D/.cascade/loop-receipt"
+( cd "$D" && CASCADE_HOPSTATE="$TMP/forged9.md" bash tests/loop.sh >/dev/null 2>&1 )
+r="$(cat "$D/.cascade/loop-receipt" 2>/dev/null || true)"
+[[ "$r" != "EXECUTE 05b "* ]] || { ok=0; echo "      a forged EXECUTE 06 state wrote a receipt for the real hop: $r"; }
+t AC9 "$ok" "a caller-set CASCADE_HOPSTATE (EXECUTE 06) leaves no receipt for the real hop EXECUTE 05b"
 
 [[ "$fail" -eq 0 ]] && echo "T131 AC all PASS" || { echo "T131 AC FAILED ($nfail)"; exit 1; }

@@ -1,4 +1,4 @@
 # t130-autopilot-sendback frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
-7437ed570e3d1073ad679cf60f2c6d3d5a1da3b0a2a1d3046e126f28d09e5ceb  tests/ac/t130_autopilot_sendback.sh
+82a76ee3b842e0c749c42542b960d4dcab19759a70518506dff0fafe1a54e8f1  tests/ac/t130_autopilot_sendback.sh
 run: bash tests/ac/t130_autopilot_sendback.sh
 run: bash tests/mutants.sh

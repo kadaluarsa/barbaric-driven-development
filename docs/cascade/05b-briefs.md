@@ -193,3 +193,17 @@
   t87, t109 and t104 acceptance suites stay green; D1 stays green; the frozen oracle fails on the tree before the
   slice. Out of scope: other triggers (critique, switch review, audit rows), a send-back on stage 10, a change to
   the limit without a human-signed envelope value, prompt-hook changes (D1).
+
+- t131-gate-pre-edge-hop: [bug-fix] requested 2026-12-17. Found by the t130 spec critic (C2) and reproduced at t130
+  GENERATE. On an autopilot edge commit, the pre-commit hook runs `tests/loop.sh` with the pre-edge hop state
+  (`CASCADE_HOPSTATE`, t81), but `tests/loop.sh:322` unsets it for each validator. `tests/mutants.sh` then reads the
+  working tree, which already says the next hop (`GENERATE`), prints `MUTANTS n/a` and passes. So with an open
+  survivor (`LOOP 1/2`, `FAIL  bash tests/mutants.sh` at EXECUTE), `autopilot.py before after .` with the after-state
+  in the tree prints `autopilot: allowed edge`: a weak oracle passes the forward edge at the git layer, while
+  hop_guard (before the edit) refuses the same edge. Fix: on the autopilot gate, the validators that judge the hop
+  itself (`tests/mutants.sh`, and any other goal line that reads the hop through `tests/lib/oracle.py` `hop()` or
+  `affected.hop_base`) read the pre-edge hop, while t81's reason for the unset (an enforcement fixture's own
+  envelope) still holds. Done when: a fixture with an open survivor at EXECUTE is refused the forward edge by the real
+  pre-commit and by hop_guard alike; the same fixture with every mutant killed is allowed; t81's fixture case stays
+  green; D1 stays green; the frozen oracle fails on the tree before the slice. Out of scope: the t130 send-back edge,
+  a change to what the mutants judge, prompt-hook changes (D1).

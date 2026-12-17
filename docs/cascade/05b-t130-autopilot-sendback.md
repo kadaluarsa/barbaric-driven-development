@@ -1,121 +1,146 @@
 # 05b — `t130-autopilot-sendback`: autopilot sends a slice back to GENERATE when its oracle is too weak
 
 Stage 05b, slice `t130-autopilot-sendback`, kind feature. Brief: `docs/cascade/05b-briefs.md` (t130). Release 3.5.23.
+v2, after the critic (C1–C9) and the human's answers of 2026-12-17. **Depends on t131** (see Dependency).
 
 ## Summary
 
-Autopilot moves forward only. When a mutant survives on EXECUTE 05b, the frozen oracle is too weak, and
-`tests/lib/mutants.py` says the answer is "a send-back to GENERATE". Today autopilot cannot take that edge, so the run
-stops for a human. This slice adds a second kind of send-back: the **autopilot send-back**. A computed trigger starts
-it, a signed limit stops it, and it has its own name in the log and in the report. The **human send-back** does not
-change.
+When a mutant survives on EXECUTE 05b, the frozen oracle is too weak. `tests/lib/mutants.py` says that the answer
+is "a send-back to GENERATE". Autopilot cannot take that edge. This slice adds a second kind of send-back: the
+**autopilot send-back**. A computed trigger starts it, a signed limit stops it, and it has its own name in the log
+and in the report. The **human send-back** does not change.
 
 | Fact | Evidence |
 |---|---|
 | `decide()` allows only forward edges | `tests/lib/autopilot.py:146-239`: on EXECUTE it allows only `GENERATE plan[idx+1]`, and refuses on the last entry |
+| The rule texts allow only forward edges | I15 (`docs/cascade/product-e2e-gre-pipeline.md:46`), `AGENTS.md:65` (rule 7), `docs/cascade/hop-state.md:55` (critique C1) |
 | A send-back is already not an accept | `tests/lib/autopilot.py:83-113` (`accepted()`): `EXECUTE X -> GENERATE X` is not added to `done` |
-| A survivor means the oracle is weak | `tests/lib/mutants.py:1-15`: "a survivor is answered by a human-signed row … or by a stronger oracle (a send-back to GENERATE)"; `:423` prints the same advice |
-| The mutants are a goal line | `docs/cascade/goal.md:32`: `VALIDATOR: bash tests/mutants.sh`; every 05b oracle since t109 has `run: bash tests/mutants.sh` |
+| A survivor means the oracle is weak | `tests/lib/mutants.py:1-15`; `:423` prints "strengthen the oracle (send back to GENERATE)" |
+| An open survivor has its own line | `tests/lib/mutants.py:402-421`: every survivor prints `MUTANT <id> SURVIVED …`; only one the human has not answered also prints `FAIL  survivor <id>: …` (critique C7) |
 | The loop names the failing line and its log | `tests/loop.sh:333` (`FAIL  $v`), `:232-236` (`loop_detail`: `      log: .cascade/loop/…`) |
-| The mutants log names each survivor | `tests/lib/mutants.py:402-407`: `MUTANT  <8 hex>  SURVIVED  <path:line> …` |
-| The mutation base is the hop's opening commit | `tests/lib/mutants.py:366-367` (`affected.hop_base`); `tests/lib/affected.py:72-89` |
+| **Today a survivor does not stop the run at the git layer** | critique C2, reproduced at GENERATE: with `LOOP 1/2` (`FAIL  bash tests/mutants.sh`), `autopilot.py before after .` with the after-state in the working tree (the pre-commit case) prints `autopilot: allowed edge`. `tests/loop.sh:322` unsets `CASCADE_HOPSTATE` for each validator, so `tests/mutants.sh` reads `GENERATE` and prints `MUTANTS n/a`. With the before-state in the tree (the hop_guard case) the same edge is refused |
 | The pre-commit hook and the dialog use one verdict | `.githooks/pre-commit:231` and `.claude/hooks/hop_guard.py:153-195` both call `tests/lib/autopilot.py` |
+| The pre-commit hook hides autopilot's stderr on an accept | `.githooks/pre-commit:231-242` (critique C5) |
 | The report counts human send-backs from commit subjects | `tests/patterns.sh:73` (`SEND_BACK`), `:189-194` (`git SENDBACK`) |
-| The human send-back is a dialog and a log line | `.claude/commands/barbar.md` ("At an accept edge, offer the verdict"): `decisions.py . human SENDBACK "…"`, then a rewind (I11) |
+
+## Dependency: t131 first (human decision, critique C2/C3)
+
+The gate bug in the last-but-two fact row is its own bug-fix slice, **t131** (brief in `docs/cascade/05b-briefs.md`):
+the validators that the autopilot gate runs must read the pre-edge hop. Until t131 is accepted, the trigger of R1
+can never fire through the real pre-commit (C3), and a survivor passes the forward edge. EXECUTE of t130 starts only
+after t131 is accepted. AC8 of this oracle runs the real loop, the real mutants and the real pre-commit, so it stays
+red until t131 is in the tree.
 
 ## Domain Laws in Force
 
 - **D1** the prompt hook MUST NOT add more than 400 bytes per prompt over release 3.5.6.
   check: `bash tests/inv/D1_context_budget.sh --grow 400`. This slice does not change the prompt hook
-  (`.claude/hooks/seam.py`) or the doc parts that it reads.
+  (`.claude/hooks/seam.py`). It changes one line of I15 and of AGENTS.md rule 7; the hook prints the line ranges of
+  these docs, not their text, and D1 is in the Definition of done.
 
 ## The two kinds of send-back
 
 | | Human send-back | Autopilot send-back |
 |---|---|---|
-| Trigger | A human verdict at an accept edge, for any reason | Only this: `tests/loop.sh` fails, its only `FAIL` line is `FAIL  bash tests/mutants.sh`, and the log of that line names at least one `SURVIVED` mutant |
-| Who signs | The human, in the permission dialog | The signed `AUTOPILOT:` list, through `decide()` |
-| Limit | None | `SENDBACK_AUTO_MAX` per slice (default 2), then `AUTOPILOT HALT` |
+| Trigger | A human verdict at an accept edge, for any reason | Only this: `tests/loop.sh` fails, its only `FAIL` line is `FAIL  bash tests/mutants.sh`, and the log of that line has at least one `FAIL  survivor <id>` line (an open survivor) |
+| Who signs | The human, in the permission dialog | The signed `AUTOPILOT:` list, through `decide()`; the rule texts allow it (R7, human-signed) |
+| Limit | None | `SENDBACK_AUTO_MAX` per slice per signed list (default 2), then `AUTOPILOT HALT` |
 | Log line | `human SENDBACK "<stage> <slice> — <reason>"` | `autopilot SENDBACK_AUTO "<stage> <slice> — <survivor ids>"` |
 | Commit subject | `cascade: send back …` | `cascade: autopilot send back <stage> <slice> — <survivor ids>` |
-| The build | Rewound (I11) | Kept; the next EXECUTE judges it with the stronger oracle |
+| The first build | Rewound (I11) | Reverted by the first commit of the re-EXECUTE hop (I11; human decision C4) |
 | Report (`tests/patterns.sh`) | `git SENDBACK` | `git SENDBACK_AUTO` |
 
 These are **not** triggers. They stay as they are:
-- A red AC, a build failure, a law omitted from the goal, `LOOP REFUSED`: these stay in EXECUTE, under the watchdog.
+- A red AC, a build failure, a law omitted from the goal, `LOOP REFUSED`, a mutants `FAIL` with no open survivor
+  (a moved manifest, a held lock) or with no `log:` line: these stay in EXECUTE, under the watchdog.
 - A spec or scope question: a human decision (`AUTOPILOT HALT: decision needed`).
 - Stage 10 rows, the critique, the switch review: out of scope.
 
 ## Changes from the brief
 
-- **The build is kept, not reverted (brief part d).** The brief says "a revert commit of the hop's product changes".
-  That cannot work. The trigger must be read from the built tree, so the revert would come after the send-back edge,
-  on a GENERATE hop. On a GENERATE hop the git hooks refuse every product write. Also, a survivor shows that the
-  *oracle* is weak, not that the product is wrong. So the build stays, and the next EXECUTE judges it again with the
-  stronger oracle. I11 ("do not stack fixes on a dirty tree") is not broken: the tree is committed and clean.
-- **The mutation base moves (new).** With the build kept, the next EXECUTE adds no line, and `tests/mutants.sh` would
-  print `nothing to mutate` and pass. That would let a weak oracle pass. So on an EXECUTE that follows a send-back,
-  the mutation base is the commit that opened the slice's first EXECUTE (R2).
-- **The limit counts every same-slice move (brief part b).** `decide()` runs in the pre-commit hook, before the commit
-  message exists, so it cannot tell the two kinds apart in history by subject. It counts every
-  `EXECUTE X -> GENERATE X` move in the hop-state history. A human send-back therefore also uses one of the slots.
-  This errs toward a halt, and a halt is the human's.
-- **The limit is a signed value (human question, answered with the recommended option).** `- SENDBACK_AUTO_MAX: <n>`
-  inside `<EDIT>` in `docs/cascade/envelope.md`, read as `MUTANTS_MAX` is (t109): the last such line, only where HEAD
-  and the working tree agree. Default 2. `0` turns the autopilot send-back off.
-- **No new edge line.** The send-back is an advance, like the other autopilot advances: the agent takes the edge
-  and then does the GENERATE hop in the same reply, and ends with `STITCH NEEDED: review spec+plan for stage 05b`.
-  `tests/lib/autopilot.py --status` then says `next EXECUTE 05b X`, so the Stop hook continues as it does today.
+- **The revert is the first commit of the re-EXECUTE (brief part d; human decision, C4).** The brief puts the revert
+  with the send-back. That cannot work: the trigger is read from the built tree, so the revert would land on the
+  GENERATE hop, where the git hooks refuse every product write. On the re-EXECUTE hop, product writes are legal. The
+  agent's first commit there restores every product path the slice changed to its state at the commit that opened
+  the slice's first EXECUTE (`git checkout <that commit> -- <paths>`), with the subject
+  `t<n> re-EXECUTE: revert the first build (I11)`. History is not rewritten.
+- **The mutation base still moves (R2).** The critic (C4) says the revert makes R2 needless. It does not make it
+  safe: nothing checks that the agent reverted, and with no revert the re-EXECUTE adds no line and
+  `tests/mutants.sh` prints `nothing to mutate` and passes. With R2 the mutants judge the slice's whole build from
+  the first EXECUTE's base, whether the agent reverted or not. After a revert and a rebuild, that diff is the new
+  build, so R2 costs nothing.
+- **The limit counts every same-slice move under the current signed list (brief part b; C8).** `decide()` runs in the
+  pre-commit hook, before the commit message exists, so it cannot tell the two kinds apart by subject. It counts
+  every `EXECUTE X -> GENERATE X` move in the hop-state history *since the `AUTOPILOT:` line last changed*. A human
+  send-back done by a rewind leaves no such move and uses no slot; one done by a checkout and a new commit uses one.
+  A list signed again starts at 0, so a slice name used in an older run does not inherit old moves.
+- **The limit is a signed value.** `- SENDBACK_AUTO_MAX: <n>` inside `<EDIT>` in `docs/cascade/envelope.md`, read as
+  `MUTANTS_MAX` is (t109): the last such line, only where HEAD and the working tree agree. Default 2. `0` turns the
+  autopilot send-back off.
+- **The rule texts change (human decision, C1).** I15, AGENTS.md rule 7 and the `AUTOPILOT:` row of hop-state.md
+  allow only "the next entry on the list". R7 adds the send-back edge to each, and the human signs each edit in the
+  dialog at EXECUTE.
+- **No new edge line.** The send-back is an advance, like the other autopilot advances: the agent takes the edge,
+  does the GENERATE hop in the same reply, and ends with `STITCH NEEDED: review spec+plan for stage 05b`.
+  `tests/lib/autopilot.py --status` then says `next EXECUTE 05b X`, and the Stop hook continues as it does today.
 
 ## Decisions
 
 - **Default taken:** the trigger reads the loop's own output and the log path that `loop_detail` prints after the
-  mutants `FAIL` line. It does not run `tests/mutants.sh` a second time (it can take minutes, and the loop just ran
-  it). With no `log:` line, or a log with no `SURVIVED` line, it is not a trigger.
+  mutants `FAIL` line. It does not run `tests/mutants.sh` a second time. The ids are the `FAIL  survivor <id>` lines
+  of that log only, so a survivor the human answered `equivalent` is never named or counted (C7).
 - **Default taken:** every refusal on the `EXECUTE X -> GENERATE X` path contains `not an autopilot send-back`, or
-  names `SENDBACK_AUTO_MAX` when the limit stops it. The limit refusal also names the survivor ids, so the halt can
-  name them.
-- **Default taken:** on an allowed send-back, `tests/lib/autopilot.py` prints
-  `autopilot: send-back <n>/<max> for 05b <slice> — survivors <ids>` to stderr. The agent copies the ids into the
-  log line and the commit subject.
-- **Default taken:** the re-GENERATE hop changes only the oracle side: the AC test, the spec's Acceptance Criteria,
-  and the manifest (`bash tests/oracle.sh --write`). It answers each survivor in the spec (killed by which new
-  check). The critic and `tests/critique.sh` run again as on every 05b GENERATE.
+  names `SENDBACK_AUTO_MAX` when the limit or `0` stops it. The limit refusal also names the survivor ids.
+- **Default taken (C5):** on an allowed send-back, `tests/lib/autopilot.py` prints
+  `autopilot: send-back <n>/<max> for 05b <slice> — survivors <ids>` to stderr. The pre-commit hook does not show
+  it, and the subject is written before the hook runs. So the agent runs the same verdict itself before it commits:
+  it writes the after-state, runs `python3 tests/lib/autopilot.py <before> docs/cascade/hop-state.md .`, reads the
+  ids from that line, and puts them in the log line and the commit subject. The pre-commit then gives the same
+  verdict. Nothing checks the subject (see Evidence limits).
+- **Default taken (C6):** the re-GENERATE changes only the oracle side: the AC test, the spec's Acceptance Criteria,
+  and the manifest (`bash tests/oracle.sh --write`). It adds a `## Send-back <n>` section to the spec with one row
+  per survivor id: the new check that kills it. The critique file is not replaced: `tests/critique.sh` keeps the
+  first critic's rows (a new critic run would fail its verbatim check), so the critique gate adds nothing on a
+  re-GENERATE. The mutants on the next EXECUTE are the real judge of the new oracle.
 - **Default taken:** `slice_base()` follows the hop-state history by first parent, newest first, from the hop's
-  opening commit. It steps back over `GENERATE X`, `EXECUTE X` pairs of the same stage and slice. It stops at any
-  other state, and reads at most 64 state changes. A human send-back done by a rewind leaves no such pair, so its
-  base does not change.
+  opening commit. It steps back over `GENERATE X`, `EXECUTE X` pairs of the same stage and slice, stops at any other
+  state, and reads at most 64 state changes.
 
 ## Before vs after
 
 ```mermaid
 flowchart LR
-  E[EXECUTE 05b X] --> L{tests/loop.sh}
-  L -- n/n --> N[GENERATE next entry]
-  L -- mutants red, survivor --> H[AUTOPILOT HALT: a human sends back]
-  L -- other red --> F[fix in EXECUTE / watchdog]
+  E[EXECUTE 05b X, open survivor] --> P{edge commit: pre-commit runs tests/loop.sh}
+  P -- mutants read the after-edge hop: n/a, PASS --> N[GENERATE next entry: the weak oracle is accepted]
+  E --> D{edit dialog: hop_guard runs tests/loop.sh}
+  D -- mutants red --> H[refused: AUTOPILOT HALT, a human sends back]
 ```
 
 ```mermaid
 flowchart LR
-  E[EXECUTE 05b X] --> L{tests/loop.sh}
+  E[EXECUTE 05b X] --> L{tests/loop.sh, pre-edge hop - t131}
   L -- n/n --> N[GENERATE next entry]
-  L -- only mutants red, SURVIVED in its log --> C{same-slice moves < SENDBACK_AUTO_MAX}
-  C -- yes --> G[GENERATE 05b X: stronger oracle, critique, re-pin]
-  G --> E2[EXECUTE 05b X: build kept; mutants from the first EXECUTE's base]
+  L -- other red, or mutants red with no open survivor or no log line, or LOOP REFUSED --> F[stay in EXECUTE / watchdog]
+  L -- only mutants red, FAIL survivor in its log --> K{signed list, slice on it, stage 05b, SENDBACK_AUTO_MAX > 0}
+  K -- no --> F2[refused: not an autopilot send-back / off]
+  K -- yes --> C{same-slice moves under this list < SENDBACK_AUTO_MAX}
   C -- no --> H[AUTOPILOT HALT: names SENDBACK_AUTO_MAX and the survivors]
-  L -- other red --> F[fix in EXECUTE / watchdog]
+  C -- yes --> G[GENERATE 05b X: stronger oracle, Send-back n section, re-pin]
+  G --> R[EXECUTE 05b X: first commit reverts the first build - I11]
+  R --> B[rebuild; mutants from the slice's first EXECUTE base]
+  B --> L
 ```
 
 ## Benefits and trade-offs
 
 | Change | Benefit | Cost |
 |---|---|---|
-| autopilot send-back | a weak oracle no longer stops an overnight run; the oracle gets stronger with no human step | the agent writes the stronger oracle while it knows the build; the mutants, not the agent, judge it |
-| the limit | a slice that cannot get a strong oracle stops after 2 tries | a human send-back uses a slot too |
-| the build is kept | no product write on GENERATE; no work is lost | the re-EXECUTE starts from the first build, not from a clean tree |
-| the mutation base | a kept build is still judged | the mutants of a re-EXECUTE cover the first build's lines too, so a run can take longer |
+| autopilot send-back | a weak oracle no longer stops an overnight run; the oracle gets stronger with no human step | the agent writes the stronger oracle; the mutants, not the agent, judge it |
+| the limit | a slice that cannot get a strong oracle stops after 2 tries per signed list | a human send-back by checkout-and-commit uses a slot too |
+| revert at re-EXECUTE | I11 holds; the rebuild starts from the slice's base | the first build is rebuilt, which costs time |
+| the mutation base | the judge covers the slice's whole build even if the revert was skipped | a re-EXECUTE without a revert is not refused, only judged |
 | `SENDBACK_AUTO` in the report | the two kinds are counted apart | one more group name |
+| rule texts | code and rules agree | three human-owned lines change (signed) |
 
 ## Requirements
 
@@ -126,8 +151,9 @@ flowchart LR
    the list is signed and the slice is on it (as today); the stage is `05b`; `SENDBACK_AUTO_MAX` is not 0;
    `tests/loop.sh` (run as the forward gate runs it, against the pre-edge hop state, with the same time limit) exits
    non-zero; there is no `LOOP REFUSED` line; the `FAIL` lines are exactly one, `FAIL  bash tests/mutants.sh`; the
-   indented lines after it hold a `log: <path>` line; that file holds at least one `MUTANT  <8 hex>  SURVIVED` line;
-   and the number of `EXECUTE X -> GENERATE X` moves in the hop-state history is less than `SENDBACK_AUTO_MAX`.
+   indented lines after it hold a `log: <path>` line; that file holds at least one `FAIL  survivor <8 hex>` line;
+   and the number of `EXECUTE X -> GENERATE X` moves in the hop-state history since the `AUTOPILOT:` line last
+   changed is less than `SENDBACK_AUTO_MAX`.
 2. The refusal texts and the stderr line are as in Decisions.
 3. The module docstring lists the new edge.
 4. Nothing else in `decide()`, `status()` and `accepted()` changes.
@@ -148,34 +174,45 @@ flowchart LR
 ### R4. The run (`commands/barbar.md`, `.claude/commands/barbar.md`, `.opencode/commands/barbar.md`)
 
 1. A new paragraph under `/barbar auto`, the same text in the three copies: the trigger (`bash tests/mutants.sh` the
-   only failing goal line, with a survivor), the edge, the log line
-   (`python3 tests/lib/decisions.py . autopilot SENDBACK_AUTO "<stage> <slice> — <ids>"`), the commit subject
-   (`cascade: autopilot send back …`), the re-GENERATE (oracle side only, every survivor answered), the limit
-   (`SENDBACK_AUTO_MAX`, then `AUTOPILOT HALT` with the survivor ids), and that every other red line stays in EXECUTE.
-   The human send-back paragraph names `human SENDBACK` as the human kind.
+   only failing goal line, with an open survivor); how to read the ids first (Decisions, C5); the edge; the log line
+   (`python3 tests/lib/decisions.py . autopilot SENDBACK_AUTO "<stage> <slice> — <ids>"`); the commit subject
+   (`cascade: autopilot send back …`); the re-GENERATE (oracle side only, a `## Send-back <n>` section); the
+   re-EXECUTE's first commit (the revert, I11); the limit (`SENDBACK_AUTO_MAX`, then `AUTOPILOT HALT` with the ids);
+   and that every other red line stays in EXECUTE. The human send-back paragraph names `human SENDBACK` as the human
+   kind.
 
 ### R5. Docs
 
-1. `USAGE.md` §B32 "Autopilot send-back (t130)": the table of the two kinds, the trigger, `SENDBACK_AUTO_MAX`,
-   the kept build and the mutation base, and the report names.
+1. `USAGE.md` §B32 "Autopilot send-back (t130)": the table of the two kinds, the trigger, `SENDBACK_AUTO_MAX`, the
+   revert and the mutation base, the dependency on t131, and the report names.
 
 ### R6. Release 3.5.23
 
 1. `VERSION` and the three manifests: 3.5.23. A `## 3.5.23` CHANGELOG entry that names `SENDBACK_AUTO`,
    `SENDBACK_AUTO_MAX`, `slice_base` and `cascade: autopilot send back`. `README.md`: the current release and
-   `t130 in 3.5.23`.
+   `t130 in 3.5.23`. (If t131 takes 3.5.23, this slice takes the next number; AC7 asks for 3.5.23 or later.)
+
+### R7. The rule texts (human-signed, C1)
+
+1. I15 in `docs/cascade/product-e2e-gre-pipeline.md`, rule 7 in `AGENTS.md` and the `AUTOPILOT:` row of the agent
+   table in `docs/cascade/hop-state.md` each add, on the same line: autopilot may also take the send-back edge
+   `EXECUTE X -> GENERATE X` when the computed trigger holds, up to `SENDBACK_AUTO_MAX`. The agent proposes each
+   edit; the human signs it in the dialog. Nothing else in these files changes.
 
 ## In scope this execute
 
-R1 to R6. EXECUTE changes only these files:
+R1 to R7. EXECUTE changes only these files:
 `tests/lib/autopilot.py`, `tests/lib/affected.py`, `tests/lib/mutants.py`, `tests/patterns.sh`,
 `commands/barbar.md`, `.claude/commands/barbar.md`, `.opencode/commands/barbar.md`, `USAGE.md`, `VERSION`,
 `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `CHANGELOG.md`,
-`README.md`, `docs/cascade/goal.md` and `docs/cascade/regress.md` (`tests/goal.sh reset` carries t129's line).
-GENERATE wrote this spec, its critique, the oracle manifest and `tests/ac/t130_autopilot_sendback.sh`.
+`README.md`, `docs/cascade/product-e2e-gre-pipeline.md` (I15, signed), `AGENTS.md` (rule 7, signed),
+`docs/cascade/hop-state.md` (the `AUTOPILOT:` row, signed), `docs/cascade/goal.md` and `docs/cascade/regress.md`
+(`tests/goal.sh reset`). GENERATE wrote this spec, its critique, the oracle manifest and
+`tests/ac/t130_autopilot_sendback.sh`.
 
 ## Definition of done
 
+- t131 is accepted.
 - `bash tests/ac/t130_autopilot_sendback.sh` passes; `bash tests/mutants.sh` kills every mutant it selects.
 - `bash tests/lint.sh`, `bash tests/enforcement.sh`, `bash tests/regress.sh` and
   `bash tests/inv/D1_context_budget.sh --grow 400` pass. In the suite, t87, t104 and t109 pass unchanged.
@@ -183,23 +220,26 @@ GENERATE wrote this spec, its critique, the oracle manifest and `tests/ac/t130_a
 ## What the user can do when this slice is done
 
 - Sign a list and sleep: a slice whose oracle lets a mutant survive is sent back, gets a stronger oracle and is built
-  again, at most `SENDBACK_AUTO_MAX` times, with no human step.
+  again, at most `SENDBACK_AUTO_MAX` times per signed list, with no human step.
 - Read `tests/patterns.sh` and see autopilot send-backs (`git SENDBACK_AUTO`) apart from their own (`git SENDBACK`).
 
 ## Acceptance Criteria (Frozen Oracle: `tests/ac/t130_autopilot_sendback.sh`)
 
 - **AC1** under a signed list `05b a, 05b b`, with a stub loop whose only `FAIL` line is the mutants line and whose
-  log names `0a1b2c3d SURVIVED` (and `9f8e7d6c KILLED`): `autopilot.py` allows `EXECUTE a -> GENERATE a`, its stderr
-  names `0a1b2c3d`, not `9f8e7d6c`, and `send-back 1/2`; the real pre-commit lands the move; status is then
-  `next EXECUTE 05b a`; the same move on the last entry (`b`) is allowed.
+  log has `FAIL  survivor 0a1b2c3d` (and an answered `5555aaaa SURVIVED`, a `9f8e7d6c KILLED`): `autopilot.py`
+  allows `EXECUTE a -> GENERATE a`; its stderr names `0a1b2c3d` and `send-back 1/2`, and not `5555aaaa` or
+  `9f8e7d6c`; the real pre-commit lands the move; status is then `next EXECUTE 05b a`; the same move on the last
+  entry (`b`) is allowed.
 - **AC2** refused, with `not an autopilot send-back` in the reason: an AC red too; a law omitted; mutants red with no
-  survivor; mutants red with no `log:` line; `LOOP REFUSED`; a build failure (mutants green). Also refused: loop
-  n/n; no signed list (the real pre-commit refuses it); an off-list hop; a stage-10 entry.
+  survivor; mutants red with only answered survivors; mutants red with no `log:` line; `LOOP REFUSED`; a build
+  failure (mutants green). Also refused: loop n/n; no signed list (the real pre-commit refuses it); an off-list hop;
+  a stage-10 entry.
 - **AC3** after 2 same-slice moves, a third is refused, naming `SENDBACK_AUTO_MAX` and `0a1b2c3d`; after 1, a second
-  is allowed; a committed signed `- SENDBACK_AUTO_MAX: 3` allows a third; `- SENDBACK_AUTO_MAX: 0` refuses the first
-  and names `SENDBACK_AUTO_MAX`; a value only in the working tree, or outside `<EDIT>`, does not raise the limit.
-- **AC4** `EXECUTE a -> GENERATE b` is refused while the mutants are red and allowed at n/n; after a send-back and a
-  close to NONE, status is `next GENERATE 05b a` (not `stale accepted`).
+  is allowed; after 2 and a re-signed `AUTOPILOT:` line, one is allowed; a committed signed
+  `- SENDBACK_AUTO_MAX: 3` allows a third; `- SENDBACK_AUTO_MAX: 0` refuses the first and names
+  `SENDBACK_AUTO_MAX`; a value only in the working tree, or outside `<EDIT>`, does not raise the limit.
+- **AC4** `EXECUTE a -> GENERATE b` is refused while the mutants are red and allowed at n/n (stub loop); after a
+  send-back and a close to NONE, status is `next GENERATE 05b a` (not `stale accepted`).
 - **AC5** the real `tests/mutants.sh`, with a weak oracle: on an EXECUTE after `EXECUTE a, GENERATE a`, it mutates the
   first EXECUTE's `app.py` lines and names a survivor (exit 1, never `nothing to mutate`); with no send-back it
   mutates the hop's own build; on the next slice's EXECUTE it mutates nothing of slice `a`.
@@ -207,26 +247,34 @@ GENERATE wrote this spec, its critique, the oracle manifest and `tests/ac/t130_a
   `cascade: send back …` commits prints a `git SENDBACK_AUTO` group and a `git SENDBACK` group, and no autopilot
   subject under `git SENDBACK`.
 - **AC7** the three `barbar.md` copies name `SENDBACK_AUTO`, `cascade: autopilot send back`, `SENDBACK_AUTO_MAX` and
-  `bash tests/mutants.sh`; `USAGE.md` §B32 names those and `human SENDBACK`; `VERSION` is 3.5.23 or later.
+  `bash tests/mutants.sh`; `USAGE.md` §B32 names those and `human SENDBACK`; the I15 line, AGENTS.md rule 7 and
+  hop-state.md's `AUTOPILOT:` row name the send-back; `VERSION` is 3.5.23 or later.
+- **AC8** end to end, no stubs (needs t131): a scratch repo at EXECUTE 05b a with a build that has an open survivor,
+  the real `tests/`, the real goal and the real pre-commit. `tests/loop.sh` fails on the mutants line; the commit of
+  `EXECUTE a -> GENERATE b` is refused; the commit of `EXECUTE a -> GENERATE a` lands.
 
 Goal `run:` lines: `bash tests/ac/t130_autopilot_sendback.sh` and `bash tests/mutants.sh`.
 
-On the tree before the slice every AC fails (`T130 AC FAILED (7)`). On a scratch clone with a prototype of R1–R3 and
-stub docs, every AC passes (`T130 AC all PASS`, about 12 s). The prototype is not part of this hop.
+On the tree before the slice every AC fails (`T130 AC FAILED (8)`). On a scratch clone with a prototype of R1–R3, R7
+text, stub docs and a one-line stand-in for t131 (the loop keeps the pre-edge hop for the mutants line), every AC
+passes (`T130 AC all PASS`). The prototype is not part of this hop; t131 designs its own fix.
 
 ## Out of Scope
 
-Other triggers (the critique, the switch review, stage-10 rows, a red AC); a send-back on stage 10; a change to the
-human send-back; a revert or rewind by autopilot; a change to `accepted()`, `status()` or the Stop hook; a
-`commit-msg` hook that checks the subject; prompt-hook changes (D1).
+The gate fix itself (t131); other triggers (the critique, the switch review, stage-10 rows, a red AC); a send-back on
+stage 10; a change to the human send-back; a check that the re-EXECUTE reverted; a new critic run on the
+re-GENERATE; a change to `accepted()`, `status()` or the Stop hook; a `commit-msg` hook that checks the subject;
+prompt-hook changes (D1).
 
 ## Evidence limits
 
 - The commit subject and the log line are written by the agent. Nothing checks them (no `commit-msg` hook; the log
   is "a record, never a gate"). So `git SENDBACK_AUTO` counts are as true as the agent's subjects. The limit does
   not depend on them: it counts hop-state moves.
+- The revert at re-EXECUTE is an instruction, not a gate. R2 makes the mutants judge the whole build either way.
 - The agent that writes the stronger oracle has seen the build. The oracle may then test what the build does, not
   what the spec asks. The mutants judge only whether the oracle can tell a changed build apart; the human still
   reviews the spec at the end of the list.
-- The trigger trusts the loop's `log:` path. A loop run with no log folder (`LOGDIR` empty) prints no `log:` line,
-  so it is not a trigger, and the run halts as today.
+- The trigger trusts the loop's `log:` path. A loop run with no log folder prints no `log:` line, so it is not a
+  trigger, and the run halts as today.
+- AC8 proves the path end to end only once t131 is in the tree; before that it is red by design.

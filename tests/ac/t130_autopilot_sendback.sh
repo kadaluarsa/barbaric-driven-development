@@ -4,7 +4,7 @@
 # Scratch repos with the real pre-commit hook wired. tests/loop.sh is a stub that prints a chosen loop output, so the
 # autopilot gate (tests/lib/autopilot.py decide()) is judged on its own; AC5 runs the real tests/mutants.sh.
 #   AC1  the trigger: under a signed list, EXECUTE 05b a -> GENERATE 05b a lands through the real pre-commit when the
-#        only failing goal line is `bash tests/mutants.sh` and its log names a SURVIVED mutant; autopilot.py's
+#        only failing goal line is `bash tests/mutants.sh` and its log names an open survivor; autopilot.py's
 #        stderr names the ids and the count (`send-back 1/2`);
 #        status is then `next EXECUTE 05b a`. Also on the list's last entry.
 #   AC2  not a trigger: another FAIL line, a mutants FAIL with no survivor, LOOP REFUSED, a loop at n/n, no signed
@@ -19,7 +19,12 @@
 #   AC6  two kinds in the report: tests/patterns.sh counts `cascade: autopilot send back` commits as git SENDBACK_AUTO
 #        and `cascade: send back` commits as git SENDBACK, in separate groups.
 #   AC7  docs: the three barbar.md copies and USAGE.md §B32 name the trigger, SENDBACK_AUTO, the commit subject and
-#        SENDBACK_AUTO_MAX; release 3.5.23 or later.
+#        SENDBACK_AUTO_MAX; I15, AGENTS.md rule 7 and hop-state.md's AUTOPILOT row name the send-back edge (the human
+#        signs them); release 3.5.23 or later.
+#   AC8  end to end, no stubs: with an open survivor, the real pre-commit refuses EXECUTE a -> GENERATE b and lands
+#        EXECUTE a -> GENERATE a. Needs t131 (the gate's validators read the pre-edge hop).
+# v2, after the critic (C1–C9) and the human's answers of 2026-12-17: only open survivors (`FAIL  survivor <id>`)
+# trigger and are named (C7); the count restarts when the AUTOPILOT line is re-signed (C8).
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR \
       CASCADE_ENVELOPE CASCADE_HOPSTATE CASCADE_HUMAN BDD_LOOP_LOCKED PLUGIN_ROOT BDD_HOOK_HOST CLAUDE_PLUGIN_ROOT \
@@ -52,7 +57,13 @@ loop_says() {  # loop_says <dir> <rc> <output> [mutants log]
   printf '%s\n' "${4:-}" > "$1/.cascade/loop/mutants.log"
 }
 SURV='MUTANT  0a1b2c3d  SURVIVED          app.py:3  flip-cmp  `if amount >= 100:`
+MUTANT  5555aaaa  SURVIVED          app.py:6  delete  `return 1`
 MUTANT  9f8e7d6c  KILLED            app.py:9  not-drop  `if not vip`
+FAIL  survivor 0a1b2c3d: app.py:3 flip-cmp passes the oracle — strengthen the oracle (send back to GENERATE)
+MUTANTS 1/3 killed'
+ANSWERED='MUTANT  5555aaaa  SURVIVED          app.py:6  delete  `return 1`
+MUTANT  9f8e7d6c  KILLED            app.py:9  not-drop  `if not vip`
+FAIL  the frozen manifest moved
 MUTANTS 1/2 killed'
 ONLY_MUT='PASS  bash tests/ac/a.sh
 FAIL  bash tests/mutants.sh
@@ -102,6 +113,7 @@ decide "$D" GENERATE 05b a
 [[ "$RC" -eq 0 ]] || { ok=0; echo "      autopilot.py refused the send-back: $ERR"; }
 grep -q '0a1b2c3d' <<<"$ERR" || { ok=0; echo "      autopilot.py's stderr does not name the survivor: $ERR"; }
 grep -q '9f8e7d6c' <<<"$ERR" && { ok=0; echo "      autopilot.py's stderr names a killed mutant as a survivor"; }
+grep -q '5555aaaa' <<<"$ERR" && { ok=0; echo "      autopilot.py's stderr names a survivor the human answered (no FAIL survivor line)"; }
 grep -q 'send-back 1/2' <<<"$ERR" || { ok=0; echo "      autopilot.py's stderr does not count the send-back (1/2): $ERR"; }
 edge "$D" GENERATE 05b a "cascade: autopilot send back 05b a — 0a1b2c3d"
 [[ "$RC" -eq 0 ]] || { ok=0; echo "      the real pre-commit refused the send-back: $ERR"; }
@@ -131,6 +143,7 @@ FAIL  in-force D# omitted from /goal: D1
 LOOP 1/3" "$SURV"
 no "mutants red, no survivor" 1 "$ONLY_MUT" 'FAIL  the frozen manifest has no run: line to judge mutants with
 MUTANTS 0/0 killed'
+no "mutants red, only answered survivors" 1 "$ONLY_MUT" "$ANSWERED"
 no "mutants red, no log line" 1 'PASS  bash tests/ac/a.sh
 FAIL  bash tests/mutants.sh
 LOOP 1/2' "$SURV"
@@ -179,7 +192,12 @@ D="$TMP/ac3out"; mk "$D" 05b a; twice "$D"
 printf '\n- SENDBACK_AUTO_MAX: 3\n' >> "$D/$ENV"; ( cd "$D" && git add -A && git -c core.hooksPath=/dev/null commit -qm out )
 loop_says "$D" 1 "$ONLY_MUT" "$SURV"; decide "$D" GENERATE 05b a
 [[ "$RC" -ne 0 ]] || { ok=0; echo "      a SENDBACK_AUTO_MAX outside <EDIT> raised the limit"; }
-t AC3 "$ok" "2 per slice by default (moves of any kind counted), a signed committed SENDBACK_AUTO_MAX raises it, 0 turns it off"
+D="$TMP/ac3resign"; mk "$D" 05b a; twice "$D"
+sed -i.bak 's/^AUTOPILOT:.*/AUTOPILOT: 05b a, 05b b, 05b c/' "$D/$HS"; rm -f "$D/$HS.bak"
+( cd "$D" && git add -A && git -c core.hooksPath=/dev/null commit -qm resign )
+loop_says "$D" 1 "$ONLY_MUT" "$SURV"; decide "$D" GENERATE 05b a
+[[ "$RC" -eq 0 ]] || { ok=0; echo "      moves before the list was re-signed still counted: $ERR"; }
+t AC3 "$ok" "2 per slice per signed list (moves of any kind counted), a signed committed SENDBACK_AUTO_MAX raises it, 0 turns it off"
 
 # ---- AC4 the forward edges do not change -------------------------------------------------------------------------
 ok=1
@@ -259,9 +277,45 @@ b32="$(awk '/^### B32\. /{p=1;print;next} /^### B[0-9]+\. /{p=0} p' "$ROOT/USAGE
 for w in 'SENDBACK_AUTO' 'cascade: autopilot send back' 'SENDBACK_AUTO_MAX' 'bash tests/mutants.sh' 'human SENDBACK'; do
   grep -qF "$w" <<<"$b32" || { ok=0; echo "      USAGE.md §B32 does not name '$w'"; }
 done
+grep -qiE 'send-back|send back' <(sed -n '/^I15/p' "$ROOT/docs/cascade/product-e2e-gre-pipeline.md") \
+  || { ok=0; echo "      I15 does not name the autopilot send-back edge"; }
+grep -E '^7\. ' "$ROOT/AGENTS.md" | grep -qiE 'send-back|send back' || { ok=0; echo "      AGENTS.md rule 7 does not name the autopilot send-back edge"; }
+grep -E '^\| `AUTOPILOT:`' "$ROOT/docs/cascade/hop-state.md" | grep -qiE 'send-back|send back' \
+  || { ok=0; echo "      hop-state.md's AUTOPILOT rule row does not name the autopilot send-back edge"; }
 v="$(cat "$ROOT/VERSION")"
 python3 -c 'import sys; a=tuple(map(int,sys.argv[1].split("."))); sys.exit(0 if a >= (3,5,23) else 1)' "$v" \
   || { ok=0; echo "      VERSION $v is before 3.5.23"; }
-t AC7 "$ok" "barbar.md copies and USAGE.md §B32 name the two kinds; release 3.5.23 or later"
+t AC7 "$ok" "barbar.md copies, USAGE.md §B32 and the three rule texts (I15, AGENTS.md rule 7, hop-state.md) name it; release 3.5.23 or later"
+
+# ---- AC8 end to end: the real loop, the real mutants, the real pre-commit (needs t131) ---------------------------
+ok=1
+m8() {  # m8 <dir> — EXECUTE 05b a with a build that has an open survivor, the real tests/ and git hooks
+  local d="$1"; rm -rf "$d"; mkdir -p "$d/docs/cascade" "$d/tests/ac"
+  cp -R "$ROOT/.githooks" "$d/.githooks"; cp -R "$ROOT/tests/lib" "$d/tests/lib"
+  for f in loop.sh oracle.sh critique.sh diverge.sh mutants.sh switch.sh; do cp "$ROOT/tests/$f" "$d/tests/" 2>/dev/null; done
+  find "$d" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null
+  printf '.cascade/\n__pycache__/\n' > "$d/.gitignore"; envelope "$d"
+  printf '# skills\n' > "$d/docs/cascade/skill-binding.md"
+  for s in a b; do echo '# spec' > "$d/docs/cascade/05b-$s.md"; done
+  printf 'def fee(amount):\n    return 0\n' > "$d/app.py"
+  printf '#!/usr/bin/env bash\nset -e\ncd "$(dirname "$0")/../.."\npython3 -c "import app; assert app.fee(5) == 1"\n' > "$d/tests/ac/a.sh"
+  hs "$d" GENERATE 05b a "$LIST"
+  ( cd "$d" && git init -q && git symbolic-ref HEAD refs/heads/main && git add -A \
+      && git -c core.hooksPath=/dev/null commit -qm init \
+      && bash tests/oracle.sh --write --run "bash tests/ac/a.sh" --run "bash tests/mutants.sh" tests/ac/a.sh >/dev/null 2>&1 \
+      && git add -A && git -c core.hooksPath=/dev/null commit -qm pin )
+  step "$d" EXECUTE 05b a
+  printf 'def fee(amount):\n    if amount >= 100:\n        return 2\n    return 1\n' > "$d/app.py"
+  printf '# goal\n\n```\nGOAL_STAGE: 05b\nGOAL_SLICE: a\nVALIDATOR: bash tests/ac/a.sh\nVALIDATOR: bash tests/mutants.sh\n```\n' > "$d/docs/cascade/goal.md"
+  ( cd "$d" && git add -A && git -c core.hooksPath=/dev/null commit -qm build && git config core.hooksPath .githooks )
+}
+D="$TMP/ac8"; m8 "$D"
+out="$(cd "$D" && bash tests/loop.sh 2>&1)"
+grep -q '^FAIL  bash tests/mutants.sh' <<<"$out" || { ok=0; echo "      fixture: the real loop does not fail on the mutants line: $(tail -3 <<<"$out")"; }
+edge "$D" GENERATE 05b b
+[[ "$RC" -ne 0 ]] || { ok=0; echo "      the real pre-commit let EXECUTE a -> GENERATE b land with an open survivor (the gate read the after-edge hop)"; }
+edge "$D" GENERATE 05b a "cascade: autopilot send back 05b a"
+[[ "$RC" -eq 0 ]] || { ok=0; echo "      the real pre-commit refused the send-back with an open survivor: $(tail -3 <<<"$ERR")"; }
+t AC8 "$ok" "end to end: the real loop and mutants through the real pre-commit refuse the forward edge and take the send-back"
 
 [[ "$fail" -eq 0 ]] && echo "T130 AC all PASS" || { echo "T130 AC FAILED ($nfail)"; exit 1; }

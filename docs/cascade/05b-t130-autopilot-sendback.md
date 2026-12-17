@@ -1,7 +1,8 @@
 # 05b — `t130-autopilot-sendback`: autopilot sends a slice back to GENERATE when its oracle is too weak
 
-Stage 05b, slice `t130-autopilot-sendback`, kind feature. Brief: `docs/cascade/05b-briefs.md` (t130). Release 3.5.23.
-v2, after the critic (C1–C9) and the human's answers of 2026-12-17. **Depends on t131** (see Dependency).
+Stage 05b, slice `t130-autopilot-sendback`, kind feature. Brief: `docs/cascade/05b-briefs-archive.md` (t130). Release 3.5.24.
+v3, after the human send-back of 2026-12-18 (see Send-back 1). v2 was after the critic (C1–C9) and the human's answers
+of 2026-12-17. **Depends on t131** (accepted, release 3.5.23).
 
 ## Summary
 
@@ -35,8 +36,8 @@ red until t131 is in the tree.
 
 - **D1** the prompt hook MUST NOT add more than 400 bytes per prompt over release 3.5.6.
   check: `bash tests/inv/D1_context_budget.sh --grow 400`. This slice does not change the prompt hook
-  (`.claude/hooks/seam.py`). It changes one line of I15 and of AGENTS.md rule 7; the hook prints the line ranges of
-  these docs, not their text, and D1 is in the Definition of done.
+  (`.claude/hooks/seam.py`). It adds one line under I15 and one line to AGENTS.md rule 7; the hook prints the line ranges
+  of these docs, not their text, and D1 is in the Definition of done.
 
 ## The two kinds of send-back
 
@@ -79,7 +80,7 @@ These are **not** triggers. They stay as they are:
   autopilot send-back off.
 - **The rule texts change (human decision, C1).** I15, AGENTS.md rule 7 and the `AUTOPILOT:` row of hop-state.md
   allow only "the next entry on the list". R7 adds the send-back edge to each, and the human signs each edit in the
-  dialog at EXECUTE.
+  dialog at EXECUTE. In the pipeline doc and AGENTS.md the edit adds a line and removes none (Send-back 1).
 - **No new edge line.** The send-back is an advance, like the other autopilot advances: the agent takes the edge,
   does the GENERATE hop in the same reply, and ends with `STITCH NEEDED: review spec+plan for stage 05b`.
   `tests/lib/autopilot.py --status` then says `next EXECUTE 05b X`, and the Stop hook continues as it does today.
@@ -90,7 +91,9 @@ These are **not** triggers. They stay as they are:
   mutants `FAIL` line. It does not run `tests/mutants.sh` a second time. The ids are the `FAIL  survivor <id>` lines
   of that log only, so a survivor the human answered `equivalent` is never named or counted (C7).
 - **Default taken:** every refusal on the `EXECUTE X -> GENERATE X` path contains `not an autopilot send-back`, or
-  names `SENDBACK_AUTO_MAX` when the limit or `0` stops it. The limit refusal also names the survivor ids.
+  names `SENDBACK_AUTO_MAX` when the limit or `0` stops it. The limit refusal also names the survivor ids. `0` is the
+  limit with no slot: one check, one text. Two refusals keep their older text: no signed list (`autopilot is off`)
+  and an open hop off the list (t87's `not on the signed list`).
 - **Default taken (C5):** on an allowed send-back, `tests/lib/autopilot.py` prints
   `autopilot: send-back <n>/<max> for 05b <slice> — survivors <ids>` to stderr. The pre-commit hook does not show
   it, and the subject is written before the hook runs. So the agent runs the same verdict itself before it commits:
@@ -160,9 +163,12 @@ flowchart LR
 
 ### R2. The mutation base (`tests/lib/affected.py`, `tests/lib/mutants.py`)
 
-1. `affected.slice_base(root)` returns `(sha, "")` or `(None, why)`, as `hop_base`. It is `hop_base` unless the hop is
-   EXECUTE and the history has `EXECUTE X`, `GENERATE X`, `EXECUTE X` (same stage and slice) up to now; then it is
-   the commit that opened the first `EXECUTE X` of that chain.
+1. `affected.slice_base(root)` returns `(sha, "")` or `(None, why)`, as `hop_base`; it is `(None, why)` when
+   `hop_base` is. Else it is the commit that opened this hop: the oldest commit of the newest run of commits with the
+   same hop fields (first parent). `hop_base` takes the newest hop-state commit, so a signed hop-state edit inside the
+   hop (R7's `AUTOPILOT:` row) would make the diff empty (`nothing to mutate`; Send-back 1). When the history has
+   `EXECUTE X`, `GENERATE X`, `EXECUTE X` (same stage and slice) up to now, it is the commit that opened the first
+   `EXECUTE X` of that chain.
 2. `tests/lib/mutants.py` uses `slice_base` for the mutation base. The manifest is still read from the commit that
    opened this hop. Nothing else changes.
 
@@ -186,18 +192,22 @@ flowchart LR
 1. `USAGE.md` §B32 "Autopilot send-back (t130)": the table of the two kinds, the trigger, `SENDBACK_AUTO_MAX`, the
    revert and the mutation base, the dependency on t131, and the report names.
 
-### R6. Release 3.5.23
+### R6. Release 3.5.24
 
-1. `VERSION` and the three manifests: 3.5.23. A `## 3.5.23` CHANGELOG entry that names `SENDBACK_AUTO`,
-   `SENDBACK_AUTO_MAX`, `slice_base` and `cascade: autopilot send back`. `README.md`: the current release and
-   `t130 in 3.5.23`. (If t131 takes 3.5.23, this slice takes the next number; AC7 asks for 3.5.23 or later.)
+1. `VERSION` and the three manifests: 3.5.24 (t131 took 3.5.23). A `## 3.5.24` CHANGELOG entry that names
+   `SENDBACK_AUTO`, `SENDBACK_AUTO_MAX`, `slice_base` and `cascade: autopilot send back`, and writes no `<EDIT>` tag
+   text (the pre-commit reads it as a tag). `README.md`: the current release and `t130 in 3.5.24`.
 
 ### R7. The rule texts (human-signed, C1)
 
-1. I15 in `docs/cascade/product-e2e-gre-pipeline.md`, rule 7 in `AGENTS.md` and the `AUTOPILOT:` row of the agent
-   table in `docs/cascade/hop-state.md` each add, on the same line: autopilot may also take the send-back edge
-   `EXECUTE X -> GENERATE X` when the computed trigger holds, up to `SENDBACK_AUTO_MAX`. The agent proposes each
-   edit; the human signs it in the dialog. Nothing else in these files changes.
+1. Each text says: autopilot may also take the send-back edge `EXECUTE X -> GENERATE X` when the computed trigger
+   holds, up to `SENDBACK_AUTO_MAX`.
+   - `docs/cascade/product-e2e-gre-pipeline.md`: a new indented line directly under the `I15 ` line. No line changes.
+   - `AGENTS.md`: a new indented line directly under rule 7's `Exception:` line. No line changes.
+   - `docs/cascade/hop-state.md`: the `AUTOPILOT:` row of the agent table, on the same line.
+2. Reason for add-only: `tests/ac/t102_doc_disclosure.sh` AC4 (a `REGRESS:` line) allows no removed line in the
+   pipeline doc and at most 2 removed AGENTS.md lines since t102, and earlier slices used both.
+3. The agent proposes each edit; the human signs it in the dialog. Nothing else in these files changes.
 
 ## In scope this execute
 
@@ -242,22 +252,41 @@ R1 to R7. EXECUTE changes only these files:
   send-back and a close to NONE, status is `next GENERATE 05b a` (not `stale accepted`).
 - **AC5** the real `tests/mutants.sh`, with a weak oracle: on an EXECUTE after `EXECUTE a, GENERATE a`, it mutates the
   first EXECUTE's `app.py` lines and names a survivor (exit 1, never `nothing to mutate`); with no send-back it
-  mutates the hop's own build; on the next slice's EXECUTE it mutates nothing of slice `a`.
+  mutates the hop's own build, also after a later commit that changes only a non-field line of hop-state.md; on the
+  next slice's EXECUTE it mutates nothing of slice `a`.
 - **AC6** `tests/patterns.sh --root <fixture> --min 1` on two `cascade: autopilot send back …` and two
   `cascade: send back …` commits prints a `git SENDBACK_AUTO` group and a `git SENDBACK` group, and no autopilot
   subject under `git SENDBACK`.
 - **AC7** the three `barbar.md` copies name `SENDBACK_AUTO`, `cascade: autopilot send back`, `SENDBACK_AUTO_MAX` and
-  `bash tests/mutants.sh`; `USAGE.md` §B32 names those and `human SENDBACK`; the I15 line, AGENTS.md rule 7 and
-  hop-state.md's `AUTOPILOT:` row name the send-back; `VERSION` is 3.5.23 or later.
+  `bash tests/mutants.sh`; `USAGE.md` §B32 names those and `human SENDBACK`; the I15 block (its line and the
+  indented lines under it), AGENTS.md rule 7's block and hop-state.md's `AUTOPILOT:` row name the send-back; no line
+  of AGENTS.md or the pipeline doc is removed since `026bc40`; `VERSION` is 3.5.23 or later.
 - **AC8** end to end, no stubs (needs t131): a scratch repo at EXECUTE 05b a with a build that has an open survivor,
   the real `tests/`, the real goal and the real pre-commit. `tests/loop.sh` fails on the mutants line; the commit of
   `EXECUTE a -> GENERATE b` is refused; the commit of `EXECUTE a -> GENERATE a` lands.
 
 Goal `run:` lines: `bash tests/ac/t130_autopilot_sendback.sh` and `bash tests/mutants.sh`.
 
-On the tree before the slice every AC fails (`T130 AC FAILED (8)`). On a scratch clone with a prototype of R1–R3, R7
-text, stub docs and a one-line stand-in for t131 (the loop keeps the pre-edge hop for the mutants line), every AC
-passes (`T130 AC all PASS`). The prototype is not part of this hop; t131 designs its own fix.
+v2 evidence: on the tree before the slice every AC fails (`T130 AC FAILED (8)`); a prototype passed. v3 evidence
+(GENERATE, scratch clones, not part of this hop): the first build (branch `t130-build-1`) with the rule texts
+redone add-only passes the oracle, `tests/ac/t102_doc_disclosure.sh`, `tests/ac/t81_autopilot_edge_envelope.sh`
+and `bash tests/doc_parts.sh --check`. The same build with its in-place rule edits and the first build's
+`affected.py` (`d81453b`) fails AC5 and AC7.
+
+## Send-back 1 (human, 2026-12-18)
+
+The first EXECUTE (kept on branch `t130-build-1`, `2e9f2e0`) found these. No survivor id is the cause.
+
+| Finding | Change in v3 |
+|---|---|
+| AC7 needed the AGENTS.md `7. ` line and the `I15` line edited in place; `tests/ac/t102_doc_disclosure.sh` AC4 (regress) forbids removed lines there. The two frozen tests cannot both pass. | R7 is add-only for those two files; AC7 reads each rule as a block and checks no removed line since `026bc40` |
+| The signed `AUTOPILOT:` row edit (R7) became the newest hop-state commit; `hop_base` moved to it and `tests/mutants.sh` printed `nothing to mutate` | R2.1: `slice_base` starts at the commit that opened the hop; AC5 adds that case |
+| T81's red twin patches the first `clean_env(gate_env(root, before_path))` in `autopilot.py`; a new copy above it moved the twin | the build keeps that text unique (EXECUTE note, no spec change) |
+| Seven mutants survived on refusal branches with the same verdict as the path after them | the build removes those branches; Decisions names the two refusals that keep their older text |
+| t131 took 3.5.23 | R6: 3.5.24 |
+
+The re-EXECUTE starts from the commit that opens it (the send-back rewound main, I11) and may restore the first
+build's files from `t130-build-1`; the mutants judge the slice from that commit.
 
 ## Out of Scope
 

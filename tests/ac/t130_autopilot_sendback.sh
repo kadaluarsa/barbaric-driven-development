@@ -23,6 +23,8 @@
 #        signs them); release 3.5.23 or later.
 #   AC8  end to end, no stubs: with an open survivor, the real pre-commit refuses EXECUTE a -> GENERATE b and lands
 #        EXECUTE a -> GENERATE a. Needs t131 (the gate's validators read the pre-edge hop).
+#   v3 (human send-back 1, 2026-12-18): AC7 reads each rule as a block and needs add-only edits (t102 AC4); AC5 adds a
+#   hop-state edit inside the hop, which must not move the mutation base.
 # v2, after the critic (C1–C9) and the human's answers of 2026-12-17: only open survivors (`FAIL  survivor <id>`)
 # trigger and are named (C7); the count restarts when the AUTOPILOT line is re-signed (C8).
 set -uo pipefail
@@ -241,6 +243,10 @@ grep -q 'nothing to mutate' <<<"$out" && { ok=0; echo "      after a send-back: 
 D="$TMP/ac5no"; m5 "$D" 0
 out="$(cd "$D" && bash tests/mutants.sh 2>&1)"
 grep -q 'SURVIVED.*app.py:' <<<"$out" || { ok=0; echo "      without a send-back, the hop's own build is not mutated: $(tail -3 <<<"$out")"; }
+D="$TMP/ac5row"; m5 "$D" 0   # v3: a signed edit to hop-state.md inside the hop (not a hop field) keeps the base
+printf '\n| `AUTOPILOT:` | a rule row the human signed |\n' >> "$D/$HS"; ( cd "$D" && git add -A && git -c core.hooksPath=/dev/null commit -qm row )
+out="$(cd "$D" && bash tests/mutants.sh 2>&1)"
+grep -q 'SURVIVED.*app.py:' <<<"$out" || { ok=0; echo "      a hop-state edit inside the hop moved the mutation base: $(tail -3 <<<"$out")"; }
 step "$D" GENERATE 05b b
 cp "$D/tests/ac/a.sh" "$D/tests/ac/b.sh"; echo '# spec' > "$D/docs/cascade/05b-b.md"
 ( cd "$D" && bash tests/oracle.sh --write --run "bash tests/ac/b.sh" --run "bash tests/mutants.sh" tests/ac/b.sh >/dev/null 2>&1 \
@@ -248,7 +254,7 @@ cp "$D/tests/ac/a.sh" "$D/tests/ac/b.sh"; echo '# spec' > "$D/docs/cascade/05b-b
 step "$D" EXECUTE 05b b
 out="$(cd "$D" && bash tests/mutants.sh 2>&1)"
 grep -q 'nothing to mutate' <<<"$out" || { ok=0; echo "      a new slice's EXECUTE mutated another slice's lines: $(tail -3 <<<"$out")"; }
-t AC5 "$ok" "after an autopilot send-back the mutants judge the slice's first build; otherwise the hop's own lines"
+t AC5 "$ok" "after an autopilot send-back the mutants judge the slice's first build; otherwise the hop's own lines, also after a hop-state edit inside the hop"
 
 # ---- AC6 two kinds in the report ---------------------------------------------------------------------------------
 ok=1
@@ -277,15 +283,21 @@ b32="$(awk '/^### B32\. /{p=1;print;next} /^### B[0-9]+\. /{p=0} p' "$ROOT/USAGE
 for w in 'SENDBACK_AUTO' 'cascade: autopilot send back' 'SENDBACK_AUTO_MAX' 'bash tests/mutants.sh' 'human SENDBACK'; do
   grep -qF "$w" <<<"$b32" || { ok=0; echo "      USAGE.md §B32 does not name '$w'"; }
 done
-grep -qiE 'send-back|send back' <(sed -n '/^I15/p' "$ROOT/docs/cascade/product-e2e-gre-pipeline.md") \
-  || { ok=0; echo "      I15 does not name the autopilot send-back edge"; }
-grep -E '^7\. ' "$ROOT/AGENTS.md" | grep -qiE 'send-back|send back' || { ok=0; echo "      AGENTS.md rule 7 does not name the autopilot send-back edge"; }
+# v3 (send-back 1): the rule texts are add-only — t102 AC4 (a regression line) allows no removed line in the pipeline
+# doc and no more removed AGENTS.md lines. A rule is its first line plus the indented lines under it.
+block() { awk -v re="$2" '$0 ~ re {p=1; print; next} p && /^[ \t]/ {print; next} {p=0}' "$1"; }
+grep -qiE 'send-back|send back' <(block "$ROOT/docs/cascade/product-e2e-gre-pipeline.md" '^I15 ') \
+  || { ok=0; echo "      I15 (its line and the indented lines under it) does not name the autopilot send-back edge"; }
+grep -qiE 'send-back|send back' <(block "$ROOT/AGENTS.md" '^7\. ') \
+  || { ok=0; echo "      AGENTS.md rule 7 (its block) does not name the autopilot send-back edge"; }
+gone="$(git -C "$ROOT" diff --numstat 026bc40 -- AGENTS.md docs/cascade/product-e2e-gre-pipeline.md | awk '{s += $2} END {print s + 0}')"
+[[ "$gone" -eq 0 ]] || { ok=0; echo "      $gone line(s) removed from AGENTS.md or the pipeline doc since 026bc40 — the rule texts must be add-only (t102 AC4)"; }
 grep -E '^\| `AUTOPILOT:`' "$ROOT/docs/cascade/hop-state.md" | grep -qiE 'send-back|send back' \
   || { ok=0; echo "      hop-state.md's AUTOPILOT rule row does not name the autopilot send-back edge"; }
 v="$(cat "$ROOT/VERSION")"
 python3 -c 'import sys; a=tuple(map(int,sys.argv[1].split("."))); sys.exit(0 if a >= (3,5,23) else 1)' "$v" \
   || { ok=0; echo "      VERSION $v is before 3.5.23"; }
-t AC7 "$ok" "barbar.md copies, USAGE.md §B32 and the three rule texts (I15, AGENTS.md rule 7, hop-state.md) name it; release 3.5.23 or later"
+t AC7 "$ok" "barbar.md copies, USAGE.md §B32 and the three rule texts (I15, AGENTS.md rule 7 — add-only — and hop-state.md) name it; release 3.5.23 or later"
 
 # ---- AC8 end to end: the real loop, the real mutants, the real pre-commit (needs t131) ---------------------------
 ok=1

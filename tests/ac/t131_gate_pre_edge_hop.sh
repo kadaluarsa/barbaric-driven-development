@@ -10,7 +10,17 @@
 #   AC3  t81 holds: on the edge, a validator that runs another repo's mutants (that repo at NONE) still reads that
 #        repo's own hop (MUTANTS n/a), so the edge lands.
 #   AC4  a pre-split repo (hop state inside the envelope): an open survivor refuses the edge; every mutant killed lands it.
-#   AC5  release 3.5.23 or later, and USAGE.md names the variable the gate hands its validators.
+#        RED TWIN: a tests/lib whose gate_hop_file has no root check refuses the same edge.
+#   AC4  (also) the pre-split refusal names `bash tests/mutants.sh`.
+#   AC5  release 3.5.23 or later in VERSION, the three manifests and README; USAGE.md §B5 names CASCADE_GATE_HOP and
+#        still says validators run with both t81 variables unset; CHANGELOG.md names t131.
+#   AC6  the human's loop clears inherited gate variables: CASCADE_GATE_HOP=<a NONE file> CASCADE_GATE_ROOT=<repo>
+#        does not turn the mutants line green.
+#   AC7  the root check uses real paths: the gate loop run through a symlink to the repo, with a goal line that runs
+#        the mutants from the real path, still reads the pre-edge hop (FAIL on that line).
+#   AC8  a pre-edge file the loop cannot read fails closed: the loop is not n/n.
+# v2, after the critic (C1–C9): AC3 red twin (C9), AC4 names the line (C7), AC5 stronger (C8), AC6 (C2), AC7 (C6),
+# AC8 (C3).
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR \
       CASCADE_ENVELOPE CASCADE_HOPSTATE CASCADE_GATE_HOP CASCADE_GATE_ROOT CASCADE_HUMAN BDD_LOOP_LOCKED \
@@ -111,12 +121,30 @@ grep -q 'MUTANTS n/a' <<<"$o" || { ok=0; echo "      fixture: the inner repo at 
 D="$TMP/ac3"; g "$D" "$STRONG" split "cd $IN && bash tests/mutants.sh"
 edge "$D" GENERATE b
 [[ "$RC" -eq 0 ]] || { ok=0; echo "      a validator on another repo read this repo's pre-edge hop: $(tail -4 <<<"$ERR")"; }
+TW="$TMP/twin3"; rm -rf "$TW"; cp -R "$ROOT/tests/lib" "$TW"
+if python3 - "$TW/laws.py" <<'PY2'
+import sys
+p = sys.argv[1]; s = open(p).read(); old = "if f and r and os.path.realpath(r) == os.path.realpath(root):"
+if old not in s: sys.exit(1)
+open(p, "w").write(s.replace(old, "if f:", 1))
+PY2
+then
+  INT="$TMP/innert"; g "$INT" "$WEAK"; move "$INT" NONE a; rm -rf "$INT/tests/lib"; cp -R "$TW" "$INT/tests/lib"
+  ( cd "$INT" && git add -A && git -c core.hooksPath=/dev/null commit -qm twin )
+  D="$TMP/ac3t"; g "$D" "$STRONG" split "cd $INT && bash tests/mutants.sh"; rm -rf "$D/tests/lib"; cp -R "$TW" "$D/tests/lib"
+  ( cd "$D" && git add -A && git -c core.hooksPath=/dev/null commit -qm twin )
+  edge "$D" GENERATE b
+  [[ "$RC" -ne 0 ]] || { ok=0; echo "      red twin did not go red: with no root check the other repo's mutants still read their own hop"; }
+else
+  ok=0; echo "      red twin: tests/lib/laws.py has no root check line 'if f and r and os.path.realpath(r) == os.path.realpath(root):'"
+fi
 t AC3 "$ok" "the pre-edge hop reaches only this repo's readers: another repo's mutants (at NONE) stay n/a and the edge lands"
 
 # ---- AC4 a pre-split repo ------------------------------------------------------------------------------------------
 ok=1
 D="$TMP/ac4w"; g "$D" "$WEAK" presplit; edge "$D" GENERATE b
 [[ "$RC" -ne 0 ]] || { ok=0; echo "      pre-split: the real pre-commit let the edge land with an open survivor"; }
+[[ "$RC" -eq 0 ]] || grep -q 'bash tests/mutants.sh' <<<"$ERR" || { ok=0; echo "      pre-split: the refusal does not name the mutants line: $(tail -4 <<<"$ERR")"; }
 D="$TMP/ac4s"; g "$D" "$STRONG" presplit; edge "$D" GENERATE b
 [[ "$RC" -eq 0 ]] || { ok=0; echo "      pre-split: the real pre-commit refused the n/n edge: $(tail -4 <<<"$ERR")"; }
 t AC4 "$ok" "a pre-split repo: an open survivor refuses the edge; every mutant killed lands it"
@@ -126,8 +154,39 @@ ok=1
 v="$(cat "$ROOT/VERSION")"
 python3 -c 'import sys; a=tuple(map(int,sys.argv[1].split("."))); sys.exit(0 if a >= (3,5,23) else 1)' "$v" \
   || { ok=0; echo "      VERSION $v is before 3.5.23"; }
-grep -q 'CASCADE_GATE_HOP' "$ROOT/USAGE.md" || { ok=0; echo "      USAGE.md does not name CASCADE_GATE_HOP"; }
+for f in .claude-plugin/plugin.json .codex-plugin/plugin.json .claude-plugin/marketplace.json; do
+  grep -q "\"version\": \"$v\"" "$ROOT/$f" || { ok=0; echo "      $f does not carry version $v"; }
+done
+grep -q "Current release: \*\*$v\*\*" "$ROOT/README.md" || { ok=0; echo "      README.md does not name release $v"; }
+b5="$(awk '/^### B5\. /{p=1;print;next} /^### B[0-9]+\. /{p=0} p' "$ROOT/USAGE.md")"
+grep -q 'CASCADE_GATE_HOP' <<<"$b5" || { ok=0; echo "      USAGE.md §B5 does not name CASCADE_GATE_HOP"; }
+grep -q 'CASCADE_GATE_ROOT' <<<"$b5" || { ok=0; echo "      USAGE.md §B5 does not name CASCADE_GATE_ROOT"; }
+grep -q 'both variables unset' <<<"$b5" || { ok=0; echo "      USAGE.md §B5 no longer says validators run with both variables unset"; }
 grep -q 't131' "$ROOT/CHANGELOG.md" || { ok=0; echo "      CHANGELOG.md has no t131 entry"; }
-t AC5 "$ok" "release 3.5.23 or later; USAGE.md names CASCADE_GATE_HOP; CHANGELOG.md has t131"
+t AC5 "$ok" "release 3.5.23 or later everywhere; USAGE.md §B5 names both gate variables and keeps the t81 unset; CHANGELOG.md has t131"
+
+# ---- AC6 inherited gate variables do not reach the human's loop -----------------------------------------------------
+ok=1
+D="$TMP/ac6"; g "$D" "$WEAK"
+printf 'CURRENT_HOP: NONE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: a\n' > "$TMP/none.md"
+out="$(cd "$D" && CASCADE_GATE_HOP="$TMP/none.md" CASCADE_GATE_ROOT="$D" bash tests/loop.sh 2>&1)"
+grep -q '^FAIL  bash tests/mutants.sh' <<<"$out" || { ok=0; echo "      inherited gate variables turned the mutants line green: $(tail -3 <<<"$out")"; }
+t AC6 "$ok" "the loop clears inherited CASCADE_GATE_HOP/CASCADE_GATE_ROOT: a NONE file does not turn the mutants line green"
+
+# ---- AC7 real paths ------------------------------------------------------------------------------------------------
+ok=1
+D="$TMP/ac7"; g "$D" "$WEAK" split "cd $(cd -P "$TMP" && pwd -P)/ac7 && bash tests/mutants.sh"
+cp "$D/$HS" "$TMP/before7"; move "$D" GENERATE b; ln -s "$D" "$TMP/link7"
+out="$(cd "$TMP/link7" && CASCADE_HOPSTATE="$TMP/before7" bash tests/loop.sh 2>&1)"
+grep -q "^FAIL  cd .*/ac7 && bash tests/mutants.sh" <<<"$out" \
+  || { ok=0; echo "      through a symlinked root, the real-path mutants line read the after-edge hop: $(grep -E '^(PASS|FAIL)' <<<"$out" | tail -4)"; }
+t AC7 "$ok" "the root check compares real paths: a gate loop run through a symlink still gives the real-path mutants the pre-edge hop"
+
+# ---- AC8 an unreadable pre-edge file fails closed ------------------------------------------------------------------
+ok=1
+D="$TMP/ac8"; g "$D" "$WEAK"; move "$D" GENERATE b
+out="$(cd "$D" && CASCADE_HOPSTATE="$TMP/missing.md" bash tests/loop.sh 2>&1)"; rc=$?
+[[ "$rc" -ne 0 ]] && ! grep -qE '^LOOP ([0-9]+)/\1$' <<<"$out" || { ok=0; echo "      a missing pre-edge file gave a green loop: $(tail -2 <<<"$out")"; }
+t AC8 "$ok" "a pre-edge file the loop cannot read fails closed (not n/n)"
 
 [[ "$fail" -eq 0 ]] && echo "T131 AC all PASS" || { echo "T131 AC FAILED ($nfail)"; exit 1; }

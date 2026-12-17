@@ -2,6 +2,7 @@
 
 Stage 05b, slice `t131-gate-pre-edge-hop`, kind bug-fix. Brief: `docs/cascade/05b-briefs.md` (t131). Release 3.5.23.
 Found by the t130 spec critic (C2). t130's EXECUTE waits for this slice.
+v2, after the critic (C1–C9); see `docs/cascade/05b-t131-gate-pre-edge-hop-critique.md`.
 
 ## Summary
 
@@ -14,7 +15,7 @@ holds.
 | Fact | Evidence |
 |---|---|
 | The gate gives the loop the pre-edge hop | `tests/lib/autopilot.py:32-38` (`gate_env`: `CASCADE_HOPSTATE`, or `CASCADE_ENVELOPE` in a pre-split repo); `.githooks/pre-commit:231` |
-| The loop removes it for each validator | `tests/loop.sh:321-323` (t81 comment and `unset CASCADE_ENVELOPE CASCADE_HOPSTATE`) |
+| The loop removes it for each validator | `tests/loop.sh:321-323` (the unset is on `:323`; the brief says `:322`, C1) (t81 comment and `unset CASCADE_ENVELOPE CASCADE_HOPSTATE`) |
 | t81's reason: a validator that tests another repo must read that repo's files | `tests/ac/t81_autopilot_edge_envelope.sh` AC2 (a validator runs another repo's own loop on another slice) |
 | The mutants read the hop through `oracle.hop()` | `tests/lib/mutants.py:350-356`; `tests/lib/oracle.py:96-110` |
 | The hop-open commit is found through `affected.hop_now_path()` | `tests/lib/affected.py:62-89` (`hop_base`), used by `tests/lib/mutants.py:366-367` |
@@ -36,7 +37,10 @@ holds.
 | 3 | One helper, `gate_hop_file(root)` in `tests/lib/laws.py`, beside `hopstate_field`. `oracle.hop()` and `affected.hop_now_path()` call it after the t81 variables. | One rule, two readers. `laws.py` is already imported by both. |
 | 4 | The loop keeps the text `unset CASCADE_ENVELOPE CASCADE_HOPSTATE && ` on one line. | t81's AC2 red twin finds that text to remove it. |
 | 5 | `tests/lib/builders.py` `hop()` does not change. | No goal line reads it; a change there has no test (a survivor). |
-| 6 | The human's own loop does not change: with no pre-edge state, no variable is set. | The gate must give the verdict the human's loop gives on the pre-edge tree (t81). |
+| 6 | The loop always clears inherited `CASCADE_GATE_HOP` and `CASCADE_GATE_ROOT` before each validator, and sets them again only from its own pre-edge state. | Without this, a caller can set them and make the mutants read a `NONE` file: a false `LOOP n/n` (C2, I18). |
+| 7 | A pre-edge file the loop cannot read fails closed: the validator is a `FAIL`. | `oracle.hop()` returns an empty hop for an unreadable file, so the mutants would print `n/a` (C3). |
+| 8 | The shell reader (`tests/lib/cascade.sh` `cascade_hop`) and the `hopstate_field` readers (`scorecard.py`, `recall.py`, `watchdog.py`) do not change. | They are not on the EXECUTE gate's path: `critique.sh` and `diverge.sh` judge GENERATE and get `CASCADE_HOPSTATE` directly from the gate (t81 AC6); no goal line runs the others (C4). |
+| 9 | Every reader of `affected.hop_base()` now sees the pre-edge hop on the gate: `affected.sh --shards`, `oracle.py`, `scorecard.py`, `watchdog.py`, in the standing validators and in the mutants' oracle runs too. | This is the hop the human's own loop sees on the pre-edge tree; on the gate the verdict is now the same, which is t81's aim (C5). |
 
 ## Before vs after
 
@@ -69,8 +73,10 @@ flowchart LR
 ### R1. The loop (`tests/loop.sh`)
 
 For each validator, the loop saves `${CASCADE_HOPSTATE:-${CASCADE_ENVELOPE:-}}`, unsets both t81 variables as now,
-and, when the saved value is not empty, exports `CASCADE_GATE_HOP=<saved value>` and `CASCADE_GATE_ROOT=$ROOT`.
-The text `unset CASCADE_ENVELOPE CASCADE_HOPSTATE && ` stays on one line (Decision 4). Nothing else changes.
+and unsets `CASCADE_GATE_HOP` and `CASCADE_GATE_ROOT` (Decision 6). When the saved value is not empty, the loop
+exports `CASCADE_GATE_HOP=<saved value>` and `CASCADE_GATE_ROOT=$ROOT` if the file is readable; if it is not readable,
+the validator fails (Decision 7). The text `unset CASCADE_ENVELOPE CASCADE_HOPSTATE && ` stays on one line
+(Decision 4). Nothing else changes.
 
 ### R2. The readers (`tests/lib/laws.py`, `tests/lib/oracle.py`, `tests/lib/affected.py`)
 
@@ -83,8 +89,9 @@ The text `unset CASCADE_ENVELOPE CASCADE_HOPSTATE && ` stays on one line (Decisi
 
 ### R3. Docs (`USAGE.md` §B5)
 
-The t81 paragraph in §B5 adds one sentence: validators get the pre-edge hop as `CASCADE_GATE_HOP`, bound to the repo
-by `CASCADE_GATE_ROOT`, so `tests/mutants.sh` and `tests/oracle.sh` judge the hop that is ending (since 3.5.23, t131).
+The t81 paragraph in §B5 keeps "runs validators with both variables unset" and adds one sentence: validators get the
+pre-edge hop as `CASCADE_GATE_HOP`, read only by a reader whose repo root is `CASCADE_GATE_ROOT`, so
+`tests/mutants.sh` and `tests/oracle.sh` judge the hop that is ending (since 3.5.23, t131).
 
 ### R4. Release 3.5.23
 
@@ -126,14 +133,24 @@ only `fee(5) == 1` (an open survivor); a strong oracle also checks `fee(99) == 1
 - **AC3** strong oracle plus a goal line `cd <inner> && bash tests/mutants.sh`, where `<inner>` is a weak-oracle repo
   at `NONE`: the edge lands (the inner repo reads its own hop, `MUTANTS n/a`).
 - **AC4** a pre-split repo (hop lines in `envelope.md`): weak oracle, the commit is refused; strong oracle, it lands.
-- **AC5** `VERSION` is 3.5.23 or later; `USAGE.md` names `CASCADE_GATE_HOP`; `CHANGELOG.md` names t131.
+  Red twin (C9): a `tests/lib` whose `gate_hop_file` has no root check, in both repos, refuses the same edge. Before
+  the slice the twin's anchor line does not exist, so AC3 fails there.
+- **AC4** (also) the pre-split refusal names `bash tests/mutants.sh` (C7).
+- **AC5** `VERSION` is 3.5.23 or later; the three manifests carry that version and `README.md` names it as the
+  current release; `USAGE.md` §B5 names `CASCADE_GATE_HOP` and `CASCADE_GATE_ROOT` and still says "both variables
+  unset"; `CHANGELOG.md` names t131 (C8).
+- **AC6** the human's loop on the weak fixture with `CASCADE_GATE_HOP=<a NONE file>` and `CASCADE_GATE_ROOT=<repo>`
+  inherited still prints `FAIL  bash tests/mutants.sh` (C2).
+- **AC7** a gate loop (`CASCADE_HOPSTATE=<pre-edge copy>`, tree at `GENERATE b`) run through a symlink to the weak
+  fixture, with a goal line `cd <real path> && bash tests/mutants.sh`: that line is a `FAIL` (real-path compare, C6).
+- **AC8** a gate loop with `CASCADE_HOPSTATE=<a missing file>` exits non-zero and is not n/n (C3).
 
 Goal `run:` lines: `bash tests/ac/t131_gate_pre_edge_hop.sh` and `bash tests/mutants.sh`.
 
-On the tree before the slice, AC1, AC4 and AC5 fail (`T131 AC FAILED (3)`). AC2 and AC3 pass there: they guard
-against a fix that blocks good edges or leaks the hop to another repo. On a scratch clone with a prototype of R1 and
-R2 and stub docs, every AC passes (`T131 AC all PASS`), and `tests/ac/t81_autopilot_edge_envelope.sh` passes. A red
-twin of R2 without the root check fails AC3. The prototype is not part of this hop.
+On the tree before the slice, AC1, AC3, AC4, AC5 and AC7 fail (`T131 AC FAILED (5)`). AC2, AC6 and AC8 pass there:
+they guard against a fix that blocks good edges, trusts inherited variables or fails open. The AC3 red twin is in the
+oracle, so the root check is proven from the tree (C9). A scratch prototype of R1–R4 (not part of this hop, not
+committed) gave `T131 AC all PASS` and `T81 AC all PASS`; EXECUTE repeats both through the goal.
 
 ## Out of Scope
 
@@ -146,5 +163,9 @@ prompt-hook changes (D1).
 - Root binding compares real paths. A validator that tests a symlink or a copy of this same repo at the same real
   path reads the pre-edge hop too. No goal line in this repo does that.
 - A goal line that reads the hop by another route (not `oracle.hop()` or `affected.hop_now_path()`) still reads the
-  tree. `tests/lib/builders.py` is the one known case, and no goal line runs it.
+  tree: `tests/lib/builders.py`, the shell reader in `tests/lib/cascade.sh` (`critique.sh`, `diverge.sh`, `goal.sh`)
+  and the `hopstate_field` readers (`scorecard.py`, `recall.py`, `watchdog.py`). None of them is an EXECUTE goal line
+  here (Decision 8, C4).
+- A caller can still set `CASCADE_GATE_*` (or the t81 variables) when it runs `tests/mutants.sh` directly. The loop,
+  which is the gate, clears them (Decision 6).
 - The oracle uses one Python build and one comparison. It proves the route, not every mutant kind.

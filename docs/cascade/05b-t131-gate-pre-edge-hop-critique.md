@@ -20,3 +20,17 @@ Independent spec critic (fresh read-only subagent, 2026-12-17). Rows below are t
 | C7 | low | In AC4, the weak case checks only `RC -ne 0`. It does not check that the refusal names `bash tests/mutants.sh`, as AC1 does. A pre-split refusal for any other reason passes AC4w. | `tests/ac/t131_gate_pre_edge_hop.sh` AC4 block (`[[ "$RC" -ne 0 ]]` only) vs the AC1 `grep -q 'bash tests/mutants.sh' <<<"$ERR"` |
 | C8 | low | AC5 is weak. It greps `CASCADE_GATE_HOP` anywhere in `USAGE.md` (not in §B5) and `t131` anywhere in `CHANGELOG.md`. It does not check the three manifests or the README for 3.5.23. Only the t129 regress AC enforces that they agree. Also, the §B5 text "runs validators with both variables unset" must stay true next to the new sentence, and no test checks this. | `tests/ac/t131_gate_pre_edge_hop.sh` AC5; `tests/ac/t129_ci_network_retry.sh:362-375`; `USAGE.md:118-122` |
 | C9 | low | The Acceptance Criteria section says a prototype passed every AC and a red twin without the root check failed AC3. There is no command or file to repeat either check. The claim cannot be verified from the tree. | spec "Acceptance Criteria" final paragraph ("The prototype is not part of this hop") — UNEVIDENCED |
+
+## Dispositions
+
+| C# | disposition |
+|---|---|
+| C1 | fixed — the spec's fact row names `tests/loop.sh:323` and says the brief's `:322` is off by one; the shell reader is answered in C4 |
+| C2 | fixed — Decision 6 and R1: the loop always unsets inherited `CASCADE_GATE_HOP`/`CASCADE_GATE_ROOT` before each validator; AC6 proves a `NONE` file does not turn the mutants line green |
+| C3 | fixed — Decision 7 and R1: an unreadable pre-edge file makes the validator fail (fail closed); AC8 |
+| C4 | fixed — Decision 8 and Evidence limits list the shell reader and the `hopstate_field` readers and say why they are not on the EXECUTE gate's path |
+| C5 | fixed — Decision 9 lists every `hop_base()` reader that now sees the pre-edge hop; this is the human's own loop verdict on the pre-edge tree (t81's aim); the Definition of done keeps `tests/enforcement.sh` and `tests/regress.sh` |
+| C6 | fixed — AC7 runs the gate loop through a symlinked root with a real-path goal line; a plain string compare fails it |
+| C7 | fixed — AC4's weak case now also checks that the refusal names `bash tests/mutants.sh` |
+| C8 | fixed — AC5 checks the three manifests and README against `VERSION`, and §B5 for both variable names and the kept "both variables unset" |
+| C9 | fixed — the root-check red twin is now inside AC3 (runs from the tree); the prototype claim is narrowed to what EXECUTE repeats |

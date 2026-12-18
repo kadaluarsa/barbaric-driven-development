@@ -145,9 +145,14 @@
   `bash tests/inv/D1_context_budget.sh --grow 400` stays green. The frozen oracle fails on the tree before the slice.
   Out of scope: automatic signing, an LLM step, a gate that reads patterns, prompt-hook changes beyond the existing
   lesson recall (D1).
-
-
-
-
-
-
+- t132-regress-dup-mutants: [bug-fix] requested 2026-12-18. Found on EXECUTE 05b t130: one `tests/loop.sh` run
+  took 4870 s. The goal runs `bash tests/mutants.sh`, and `docs/cascade/regress.md` (t109) also has
+  `REGRESS: bash tests/mutants.sh`, so the standing `bash tests/regress.sh # standing` line runs the same mutants a
+  second time on the same tree. Each mutant re-runs the slice's AC, which can be a full end-to-end loop. Fix: when
+  `tests/regress.sh` runs inside `tests/loop.sh` and the goal has a line with the same command, skip that REGRESS line
+  and print `SKIP  in goal  <line>`, counted apart like `gate-only`. Run it as usual outside a loop (merge gate, CI)
+  and when the goal has no such line. Do not change or remove any `REGRESS:` line (human-owned). Done when: a fixture
+  goal with `bash tests/mutants.sh` and a regress file with the same line runs mutants once per loop and prints the
+  SKIP line; `tests/regress.sh` alone and `--ci` still run it; a goal without the line still runs it in regress;
+  t109 and t110 acceptance suites stay green; D1 stays green; the frozen oracle fails on the tree before the slice.
+  Out of scope: a cache of mutant verdicts, a change to `MUTANTS_MAX`, prompt-hook changes (D1).

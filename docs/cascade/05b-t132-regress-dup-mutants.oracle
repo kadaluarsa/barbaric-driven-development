@@ -1,5 +1,5 @@
 # t132-regress-dup-mutants frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
 # fails-before-fix: yes
-865508590d2ca24c75ab2a71d89a5dfac534b7aa4f947e5e53b896140b627cbd  tests/ac/t132_regress_dup_mutants.sh
+f0af68d51089e738c7d7dfc16b80fdd92ecfacbe95e300eb59c999732d841535  tests/ac/t132_regress_dup_mutants.sh
 run: bash tests/ac/t132_regress_dup_mutants.sh
 run: bash tests/mutants.sh

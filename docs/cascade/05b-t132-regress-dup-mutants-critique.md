@@ -19,3 +19,18 @@ Independent spec critic (fresh read-only subagent, 2026-12-18). Rows below are t
 | C8 | low | R2 does not say what a work-mode `--shard` run does with an in-goal skip. Either it is skipped silently, or it is written to the receipt with `mark SKIP`. If it is written, `--join` rejects the receipt, because join accepts a SKIP only on a `# gate-only` line under `--ci`. "Shards' joins" is listed as out of scope, but the behaviour of the code R2 adds is left undefined. | `tests/regress.sh:14-15`, `:83`, `:96` |
 | C9 | low | Decision 5 says "The goal's own PASS is the evidence, in the same loop receipt". The receipt holds only hop, stage and fingerprint. The PASS line exists only in the loop's stdout, which no gate keeps. | `tests/loop.sh:398` (`printf '%s %s %s\n' "$hop" "$stage" "$fp" > …/loop-receipt`) |
 | C10 | low | The oracle behaves as claimed. Run on the pre-slice tree, AC1, the work-mode part of AC3 and AC9 fail, and AC2, AC4-AC8 and the first two parts of AC3 pass. The fixtures prove which lines run, and the spec's own evidence limits admit they prove no time saving. Still, no AC checks the t78 summary shape after the change: R2 changes line 115, and t78 matches the exact string `REGRESS 1/2 (1 gate-only, not run here)`. That suite is not in the DoD's "pass unchanged" list; it is covered only through `bash tests/regress.sh`. | `bash tests/ac/t132_regress_dup_mutants.sh` (run, 10 s); `tests/ac/t78_carry_out.sh:311`; `tests/regress.sh:115` |
+
+## Dispositions
+
+| C# | disposition |
+|---|---|
+| C1 | fixed — Definition of done adds `bash tests/ac/t110_lesson_escalation.sh` |
+| C2 | fixed — Decision 4: both sides collapse spaces; AC10 checks a two-space goal line, and that this repo's regress.md holds `REGRESS: bash tests/mutants.sh` |
+| C3 | fixed — R1 puts the export and the append on new lines of their own and forbids editing the existing lines |
+| C4 | fixed — AC4 also runs with the regress line first in the goal (empty list) and inherited variables |
+| C5 | rejected — the cache and runner paths need Gradle or signed cache paths that a fast fixture does not have; Decision 2 names the single place of the append (the alone `*)` PASS branch), every other path fails safe (the line still runs in regress), and the diff review checks the place |
+| C6 | fixed — Decision 7 names `tests/lib/scorecard.py:154` and the DoD line, and why they are not gates |
+| C7 | fixed — R2 changes the `--help` range at `tests/regress.sh:35` |
+| C8 | fixed — Decision 8 and R2: a `--shard` run never skips; AC3 checks a work-mode `--shard 1/1` |
+| C9 | fixed — Decision 5 now says the evidence is the goal line's PASS in the same pass and the receipt fingerprints the tree; it lists no lines |
+| C10 | fixed — Decision 5 and R2: the summary text is unchanged with no in-goal skip; DoD adds `bash tests/ac/t78_carry_out.sh` |

@@ -13,8 +13,12 @@
 #   AC6  order: a regress line before the goal line runs everything (count 2); nothing passed yet.
 #   AC7  root binding: a goal line that runs another repo's regress.sh (--root) runs that repo's line, not a SKIP.
 #   AC8  exact command: a goal line `bash c.sh a # standing` does not skip the regress line `bash c.sh a`.
+#   AC10 spaces: a goal line `bash c.sh  a` (two spaces) skips the regress line `bash c.sh a`; this repo's regress.md
+#        has the line `REGRESS: bash tests/mutants.sh` that the 05b goal line `bash tests/mutants.sh` matches.
 #   AC9  release 3.5.25 or later in VERSION, the three manifests and README; USAGE.md §B17 names `SKIP  in goal`
 #        and says --gate and --ci never skip; CHANGELOG.md names t132.
+# v2, after the critic (C1–C10): AC3 work-mode --shard never skips (C8); AC4 also with the regress line first in the
+# goal, where the loop's list is empty (C4); AC10 (C2).
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR \
       CASCADE_ENVELOPE CASCADE_HOPSTATE CASCADE_GATE_HOP CASCADE_GATE_ROOT CASCADE_HUMAN BDD_LOOP_LOCKED \
@@ -41,7 +45,7 @@ f() {
   rm -rf "$d.out"; mkdir -p "$d.out"
   ( cd "$d" && git init -q && git symbolic-ref HEAD refs/heads/main && git add -A && git -c core.hooksPath=/dev/null commit -qm init )
 }
-cnt() { grep -cx "$2" "$1.out/count" 2>/dev/null || echo 0; }   # cnt <dir> <word>
+cnt() { local c; c="$(grep -cx "$2" "$1.out/count" 2>/dev/null)"; echo "${c:-0}"; }   # cnt <dir> <word>
 rlog() { cat "$1"/.cascade/loop/*.log 2>/dev/null; }             # every goal line's log of the last loop
 
 # AC1 — the duplicate is skipped, and only it
@@ -75,12 +79,21 @@ t AC3 "$(grep -qxF 'SKIP  in goal  bash c.sh a' <<<"$out" && echo 1 || echo 0)" 
 out="$(cd "$d" && BDD_LOOP_PASSED='bash c.sh a' bash tests/regress.sh 2>&1)"
 t AC3 "$(! grep -q 'in goal' <<<"$out" && grep -q 'REGRESS 2/2' <<<"$out" && echo 1 || echo 0)" \
   "BDD_LOOP_PASSED without BDD_LOOP_ROOT skips nothing"
+rm -f "$d.out/count"
+out="$(cd "$d" && BDD_LOOP_PASSED='bash c.sh a' BDD_LOOP_ROOT="$d" bash tests/regress.sh --shard 1/1 2>&1)"
+t AC3 "$([[ "$(cnt "$d" a)" == 1 ]] && ! grep -q 'in goal' <<<"$out" && echo 1 || echo 0)" \
+  "a work-mode --shard run skips nothing (ran $(cnt "$d" a)x)"
 
 # AC4 — the loop sets the list itself; an inherited one is not used
 d="$TMP/ac4"; f "$d" 'bash c.sh a' $'bash c.sh g\nbash tests/regress.sh # standing'
 out="$(cd "$d" && BDD_LOOP_PASSED='bash c.sh a' BDD_LOOP_ROOT="$d" bash tests/loop.sh 2>&1)"
 t AC4 "$([[ "$(cnt "$d" a)" == 1 ]] && ! rlog "$d" | grep -q 'in goal' && echo 1 || echo 0)" \
   "an inherited BDD_LOOP_PASSED does not skip bash c.sh a (ran $(cnt "$d" a)x)"
+
+d="$TMP/ac4b"; f "$d" 'bash c.sh a' $'bash tests/regress.sh # standing\nbash c.sh g'
+out="$(cd "$d" && BDD_LOOP_PASSED='bash c.sh a' BDD_LOOP_ROOT="$d" bash tests/loop.sh 2>&1)"
+t AC4 "$([[ "$(cnt "$d" a)" == 1 ]] && ! rlog "$d" | grep -q 'in goal' && echo 1 || echo 0)" \
+  "with regress first (an empty list) an inherited BDD_LOOP_PASSED still skips nothing (ran $(cnt "$d" a)x)"
 
 # AC5 — only a PASS counts
 d="$TMP/ac5"; f "$d" 'bash c.sh bad' $'bash c.sh bad\nbash tests/regress.sh # standing'
@@ -106,6 +119,14 @@ d="$TMP/ac8"; f "$d" 'bash c.sh a' $'bash c.sh a # standing\nbash tests/regress.
 out="$(cd "$d" && bash tests/loop.sh 2>&1)"
 t AC8 "$([[ "$(cnt "$d" a)" == 2 ]] && ! rlog "$d" | grep -q 'in goal' && echo 1 || echo 0)" \
   "'bash c.sh a # standing' does not skip 'bash c.sh a' (ran $(cnt "$d" a)x, want 2)"
+
+# AC10 — spaces do not matter, and the real mutants lines match
+d="$TMP/ac10"; f "$d" 'bash c.sh a' $'bash c.sh  a\nbash tests/regress.sh # standing'
+out="$(cd "$d" && bash tests/loop.sh 2>&1)"
+t AC10 "$([[ "$(cnt "$d" a)" == 1 ]] && rlog "$d" | grep -qxF 'SKIP  in goal  bash c.sh a' && echo 1 || echo 0)" \
+  "goal 'bash c.sh  a' skips regress 'bash c.sh a' (ran $(cnt "$d" a)x, want 1)"
+t AC10 "$(grep -qx 'REGRESS: bash tests/mutants.sh' "$ROOT/docs/cascade/regress.md" && echo 1 || echo 0)" \
+  "regress.md has REGRESS: bash tests/mutants.sh, the text of the 05b goal line"
 
 # AC9 — release and docs
 ver="$(tr -d '[:space:]' < "$ROOT/VERSION")"

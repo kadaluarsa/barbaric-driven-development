@@ -475,6 +475,11 @@ later hop's loop.
   regress.md nor a law` for lines of the previous slice's goal that vanished without being carried. Never a refusal;
   `goal.sh carry-out` puts them in the suite. A line once committed to the suite is never "dropped".
 - **The nightly** has a `regress` job; set its `runs-on` for platform-bound lines.
+- **No second run inside the loop (t132).** When `tests/loop.sh` runs `bash tests/regress.sh # standing`, a
+  `REGRESS:` line whose command already ran alone and passed earlier in the same loop pass is not run again: regress
+  prints `SKIP  in goal  <line>` and adds `(<m> in goal, passed earlier in this loop)` to `REGRESS k/n`. A goal that
+  runs `bash tests/mutants.sh` so runs the mutants once. `--gate` and `--ci` never skip, nor does a `--shard` run or a
+  run outside a loop: the merge gate and CI still run every line.
 - **Not guarded:** the test a line runs. A line can stay byte-identical while its test is gutted; that is product code,
   reviewed in the diff. A test that must never weaken belongs in a law.
 

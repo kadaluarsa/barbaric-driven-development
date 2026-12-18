@@ -298,6 +298,7 @@ has_test_lines=0; n_uninsp=0
 for v in "${validators[@]:-}"; do [[ "$v" =~ $test_re ]] && has_test_lines=1; done
 idx=-1; n_proven=0; n_alone=0; alone_secs=0
 declare -a fails=()   # t84: this pass's FAIL lines, for the watchdog's history
+passed=""   # t132: the lines that ran alone and passed in this pass, for tests/regress.sh (BDD_LOOP_PASSED)
 for v in "${validators[@]:-}"; do
   idx=$((idx + 1))
   [[ -z "$v" ]] && continue
@@ -323,12 +324,14 @@ for v in "${validators[@]:-}"; do
   # t131: the hop itself stays the pre-edge one for this repo's readers (oracle.hop, affected.hop_base), bound to $ROOT.
   if ( cd "$ROOT" && gate_hop="${CASCADE_HOPSTATE:-${CASCADE_ENVELOPE:-}}" && unset CASCADE_ENVELOPE CASCADE_HOPSTATE && export BDD_LOG_SRC=test \
        && unset CASCADE_GATE_HOP CASCADE_GATE_ROOT \
+       && export BDD_LOOP_PASSED="$passed" BDD_LOOP_ROOT="$ROOT" \
        && { [[ -z "$gate_hop" ]] || export CASCADE_GATE_HOP="$gate_hop" CASCADE_GATE_ROOT="$ROOT"; } && eval "$v" ) >"$log" 2>&1; then   # t103: a goal line is a test
     zt="uninspected"
     [[ "$v" =~ $test_re ]] && zt="$(python3 -B "$ROOT/tests/lib/test_count.py" "$ROOT" "$t0" "$log" "$v" 2>/dev/null || echo 'uninspected the reader failed')"
     case "$zt" in
       none*) echo "FAIL  $v"; fails+=("FAIL  $v"); echo "      | ran no tests (${zt#none })"; loop_detail "$log" ;;
       *) [[ "$zt" == uninspected* ]] && n_uninsp=$((n_uninsp + 1)); k=$((k + 1)); echo "PASS  $v"
+         passed+="$v"$'\n'
          [[ -n "${cache_key[$idx]:-}" ]] && cache_store="${cache_store}S	$v	${cache_key[$idx]}
 " ;;
     esac

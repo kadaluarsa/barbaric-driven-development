@@ -156,3 +156,6 @@ REGRESS: bash tests/ac/t129_ci_network_retry.sh
 
 ### t131-gate-pre-edge-hop
 REGRESS: bash tests/ac/t131_gate_pre_edge_hop.sh
+
+### t130-autopilot-sendback
+REGRESS: bash tests/ac/t130_autopilot_sendback.sh

@@ -31,7 +31,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gradle_runner import parse                       # noqa: E402  (sibling: tests/lib ships as one directory)
-from laws import LawsError, load as load_laws        # noqa: E402
+from laws import LawsError, gate_hop_file, load as load_laws   # noqa: E402
 from signed import BLOCK                              # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -66,7 +66,7 @@ def hop_now_path(root: str, rel: str) -> str:
         return os.environ["CASCADE_HOPSTATE"]
     if rel == ENVELOPE and os.environ.get("CASCADE_ENVELOPE"):
         return os.environ["CASCADE_ENVELOPE"]
-    return os.path.join(root, rel)
+    return gate_hop_file(root) or os.path.join(root, rel)
 
 
 def hop_base(root: str) -> tuple[str | None, str]:
@@ -87,6 +87,38 @@ def hop_base(root: str) -> tuple[str | None, str]:
     if old.returncode or hop_fields(old.stdout) != hop_fields(now):
         return None, f"the last {os.path.basename(rel)} commit {sha[:7]} opened a different hop"
     return sha, ""
+
+
+SLICE_STATES = 64   # t130: how many hop-state changes slice_base reads back
+
+
+def slice_base(root: str) -> tuple[str | None, str]:
+    """t130: the mutation base: the commit that opened this hop (the oldest commit of its hop state, where hop_base takes
+    the newest hop-state commit — a signed edit to hop-state.md inside the hop would empty the diff), unless this hop is EXECUTE X and the hop-state history (first parent, newest
+    first, from the hop-open commit) reads GENERATE X, EXECUTE X pairs of the same stage and slice before it: then the
+    commit that opened the first EXECUTE X of that chain, so the mutants judge the slice's whole build after an
+    autopilot send-back. Any other state ends the walk."""
+    base, why = hop_base(root)
+    if not base:
+        return base, why
+    rel = HOPSTATE if os.path.isfile(os.path.join(root, HOPSTATE)) else ENVELOPE
+    key = lambda f: (f.get("CURRENT_HOP", "").upper(), f.get("CURRENT_STAGE", ""), f.get("CURRENT_SLICE", ""))  # noqa: E731
+    me = key(hop_fields(git(root, "show", f"{base}:{rel}").stdout))
+    log = git(root, "log", "--first-parent", "--format=%H", base, "--", rel)   # a failed log reads as no history: base
+    runs: list[list] = []   # [state, oldest commit of that run], newest run first
+    for sha in log.stdout.split():
+        st = key(hop_fields(git(root, "show", f"{sha}:{rel}").stdout))
+        if runs and runs[-1][0] == st:
+            runs[-1][1] = sha
+            continue
+        if len(runs) >= SLICE_STATES:
+            break
+        runs.append([st, sha])
+    gen = ("GENERATE",) + me[1:]
+    first, i = runs[0][1] if runs else base, 1
+    while i + 1 < len(runs) and runs[i][0] == gen and runs[i + 1][0] == me:
+        first, i = runs[i + 1][1], i + 2
+    return first, ""   # the oldest commit of this hop's state: a signed hop-state edit inside the hop does not move it
 
 
 def ancestor(root: str, rev: str) -> tuple[bool, str]:

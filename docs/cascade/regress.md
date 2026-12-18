@@ -150,3 +150,9 @@ REGRESS: bash tests/ac/t126_brief_line_wrap.sh
 
 ### t127-suite-cost-line
 REGRESS: bash tests/ac/t127_suite_cost_line.sh
+
+### t129-ci-network-retry
+REGRESS: bash tests/ac/t129_ci_network_retry.sh
+
+### t131-gate-pre-edge-hop
+REGRESS: bash tests/ac/t131_gate_pre_edge_hop.sh

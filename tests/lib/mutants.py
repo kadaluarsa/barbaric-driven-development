@@ -5,7 +5,7 @@
                           survivor is answered, 1 otherwise. Any other hop: `MUTANTS n/a`, exit 0.
 
 A mutant is made by a script, never by an agent, from the lines this hop added since the commit that opened it
-(`affected.hop_base`): a flipped comparison or boolean, a swapped `and`/`or`, a dropped `not`, a deleted statement.
+(`affected.hop_base`; after an autopilot send-back, the slice's first EXECUTE — `affected.slice_base`, t130): a flipped comparison or boolean, a swapped `and`/`or`, a dropped `not`, a deleted statement.
 The same tree gives the same mutants, ids and verdicts for every builder. Each mutant is written in place in the real
 working tree (ignored build inputs and caches stay), one line at a time, under a lock, with the original kept in
 `<git dir>/cascade-mutants-backup/` and put back after each run, on exit, on a signal, and at the start of the next run
@@ -363,8 +363,8 @@ def main() -> int:
     judge = [r for r in runs if " ".join(r.split()) != SELF]
     if not judge:
         print("FAIL  the frozen manifest has no run: line to judge mutants with"); print("MUTANTS 0/0 killed"); return 1
-    from affected import hop_base   # noqa: PLC0415
-    base, why = hop_base(root)
+    from affected import slice_base   # noqa: PLC0415  (t130: the slice's first EXECUTE after an autopilot send-back)
+    base, why = slice_base(root)
     if not base:
         print(f"FAIL  {why}"); print("MUTANTS 0/0 killed"); return 1
     cfg = settings(root)

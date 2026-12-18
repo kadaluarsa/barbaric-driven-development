@@ -829,3 +829,60 @@
   in a row give a green `pack-self-check` with every `gradle-runner` job green; `bash tests/inv/D1_context_budget.sh
   --grow 400` stays green. The frozen oracle fails on the tree before the slice. Out of scope: the `control-line`
   workflow, a change to what the stress scripts assert, prompt-hook changes (D1).
+- t129-ci-network-retry: [bug-fix] requested 2026-12-16. Two CI failures on 2026-12-16 came from a download on a fresh
+  GitHub runner, not from the code, and each passed when the job ran again. (1) `pack-self-check` run 49771266783 at
+  `f8b842c`: the `gradle-runner` job `CONF_MS=1000 bash tests/stress/gradle_runner.sh` stopped at `curl: (22) The
+  requested URL returned error: 504` from services.gradle.org, 11 s into its Gradle download. (2) `control-line` run
+  49786044215 at `315bba2`: in `regress (3)`, `bash tests/ac/t101_goal_verdict_cache.sh` ran 9 min and failed 7 ACs
+  (`LOOP 0/3`: its fixture's `./gradlew :core:test` failed on each pass). The same line passed in the same shard at
+  `f8b842c` in 1.5 min, and in 1.2 min when the job ran again. Its fixture gets
+  `org.junit.jupiter:junit-jupiter:5.10.2` and `junit-platform-launcher` from Maven Central, and the `regress` job has
+  no Gradle cache and no warm-up (t128 gave them to `gradle-runner` only). The three Gradle downloads
+  (`control-line.yml` regress, `pack-self-check.yml` self-check and gradle-runner) use `curl -fsSL` with no retry.
+  Fix: (a) each Gradle download tries again after a failed transfer (curl retries on any error, with a delay and a
+  connect timeout) and still checks the pinned sha256; (b) the `regress` job keeps `~/.gradle/caches/modules-2` in a
+  cache per shard and, before the suite, gets t101's test dependencies with the same Gradle in up to 4 attempts. It
+  prints Gradle's last lines after a failed attempt and `WARM FAIL` after the last one, and it does nothing where
+  t101's test is absent (a product); (c) when a shard fails, the job uploads the shard's line logs
+  (`.cascade/regress/*.log`), so the next fault shows its cause. The pinned copies of these steps change with them:
+  `tests/fixtures/t121/gradle_step.txt`, `tests/fixtures/t121/gradle_runner_block.txt` and the `GRADLE` list in
+  `tests/ac/t97_self_check_gate.sh` (human decision at GENERATE). Only downloads are tried again, never a check. Done
+  when: a fixture proves that the download step tries again (a `curl` stub that fails twice, then serves the file) and
+  still refuses a wrong sha256; the warm-up tries again and stops as stated with a stub Gradle; T97, T121 and t128
+  pass with the new pins; `bash tests/lint.sh` parses the workflows; D1 stays green; the frozen oracle fails on the
+  tree before the slice; CI is green on the push. Out of scope: a change to what t101 or the stress scripts assert, a
+  retry of a check, the `eval` job, prompt-hook changes (D1).
+- t130-autopilot-sendback: [feature] requested 2026-12-17. Autopilot moves forward only. `tests/lib/autopilot.py`
+  `decide()` refuses `EXECUTE X -> GENERATE X`, so a weak oracle found on EXECUTE 05b (`bash tests/mutants.sh` with
+  open survivors, which `tests/lib/mutants.py` calls "a send-back to GENERATE") stops the run for a human. Fix: add a
+  second kind of send-back, the autopilot send-back, apart from the human send-back. (a) `decide()` allows
+  `EXECUTE 05b X -> GENERATE 05b X` under a signed list only when the computed trigger holds: every goal line except
+  `bash tests/mutants.sh` passes, and `tests/mutants.sh` names open survivors. No other signal is a trigger: a build
+  failure or a red AC stays in EXECUTE under the watchdog, and a spec or scope question stays a human decision.
+  (b) At most 2 autopilot send-backs per slice, counted from the hop-state git history; the third trigger is
+  `AUTOPILOT HALT` with the survivor ids. (c) The send-back writes `autopilot SENDBACK_AUTO "<stage> <slice> — <survivor
+  ids>"` to `decisions.log`, and its commit subject starts `cascade: autopilot send back`. The human send-back keeps
+  `human SENDBACK` and `cascade: send back`. `tests/patterns.sh` counts the two kinds apart. (d) The undo is a revert
+  commit of the hop's product changes; an unattended run never rewrites history. (e) The re-GENERATE hop gets the
+  survivors as input and strengthens the oracle only (`oracle.sh --write`), then the critique gate runs again.
+  (f) `accepted()` and `status()` keep working: a send-back of either kind is not an accept. Done when: a fixture
+  with a surviving mutant under a signed list takes the autopilot send-back, logs `SENDBACK_AUTO`, and resumes at
+  `next EXECUTE`; the third trigger halts; a red AC or a build failure does not trigger it; without a signed list the
+  edge stays the human's; a human send-back still logs `human SENDBACK`; `patterns.sh` reports the two kinds apart;
+  t87, t109 and t104 acceptance suites stay green; D1 stays green; the frozen oracle fails on the tree before the
+  slice. Out of scope: other triggers (critique, switch review, audit rows), a send-back on stage 10, a change to
+  the limit without a human-signed envelope value, prompt-hook changes (D1).
+  SEND BACK 2026-12-18 (human, EXECUTE 1): oracle AC7 needs the AGENTS.md `7. ` line and the I15 line edited in place; the t102 regression (AC4) allows no removed line in the pipeline doc and no more removed AGENTS.md lines. Re-GENERATE: AC7 accepts add-only rule texts (a new line in rule 7's block, a new I15 line). The first build is kept on branch t130-build-1 (2e9f2e0): reuse it; it also fixes slice_base (hop-open commit), the T81 twin anchor and the mutant survivors.
+- t131-gate-pre-edge-hop: [bug-fix] requested 2026-12-17. Found by the t130 spec critic (C2) and reproduced at t130
+  GENERATE. On an autopilot edge commit, the pre-commit hook runs `tests/loop.sh` with the pre-edge hop state
+  (`CASCADE_HOPSTATE`, t81), but `tests/loop.sh:322` unsets it for each validator. `tests/mutants.sh` then reads the
+  working tree, which already says the next hop (`GENERATE`), prints `MUTANTS n/a` and passes. So with an open
+  survivor (`LOOP 1/2`, `FAIL  bash tests/mutants.sh` at EXECUTE), `autopilot.py before after .` with the after-state
+  in the tree prints `autopilot: allowed edge`: a weak oracle passes the forward edge at the git layer, while
+  hop_guard (before the edit) refuses the same edge. Fix: on the autopilot gate, the validators that judge the hop
+  itself (`tests/mutants.sh`, and any other goal line that reads the hop through `tests/lib/oracle.py` `hop()` or
+  `affected.hop_base`) read the pre-edge hop, while t81's reason for the unset (an enforcement fixture's own
+  envelope) still holds. Done when: a fixture with an open survivor at EXECUTE is refused the forward edge by the real
+  pre-commit and by hop_guard alike; the same fixture with every mutant killed is allowed; t81's fixture case stays
+  green; D1 stays green; the frozen oracle fails on the tree before the slice. Out of scope: the t130 send-back edge,
+  a change to what the mutants judge, prompt-hook changes (D1).

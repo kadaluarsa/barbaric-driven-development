@@ -9,6 +9,11 @@ Then an agent may change CURRENT_HOP/STAGE/SLICE itself — but only along that 
     GENERATE entry[i]       -> EXECUTE  entry[i]        if docs/cascade/<stage>-<slice>.md exists (exactly — t59)
                                                         (and, for 05b, `tests/critique.sh` and `tests/diverge.sh` are green — t57/t58)
     EXECUTE  entry[i]       -> GENERATE entry[i+1]      if `tests/loop.sh` exits 0 right now
+    EXECUTE  05b entry[i]   -> GENERATE 05b entry[i]    the autopilot send-back (t130): `tests/loop.sh` fails, its only
+                                                        FAIL line is `bash tests/mutants.sh`, that line's log has an
+                                                        open `FAIL  survivor <id>`, and fewer than SENDBACK_AUTO_MAX
+                                                        (signed in the envelope, default 2; 0 = off) same-slice
+                                                        EXECUTE -> GENERATE moves since the AUTOPILOT line last changed
 Nothing else. Stages 10 and 11 can never be on the list. D# lines and the AUTOPILOT line stay human-owned.
 
 usage: autopilot.py <before-envelope> <after-envelope> <repo-root>   -> exit 0 = allowed transition
@@ -22,6 +27,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from laws import hopstate_path   # sibling: install.sh ships tests/lib as one directory  # noqa: E402
+from signed import BLOCK         # noqa: E402
 
 # 10 is a computed gate (tests/audit.sh is the judge), so it may be pre-signed. 11 is the human's
 # signature and merge is the human's act — neither can ever be on the list.
@@ -72,6 +78,98 @@ def failing_lines(out: str, limit: int = 5) -> str:
     keep = [l.strip() for l in out.splitlines()
             if l.startswith("FAIL") or l.startswith("LOOP REFUSED") or l.strip().startswith("BOTTLENECK")]
     return "; ".join(keep[:limit])
+SENDBACK_DEFAULT = 2   # t130: autopilot send-backs per slice per signed list
+NOT_SENDBACK = "not an autopilot send-back"
+SENDBACK_SETTING = re.compile(r"^\s*-\s*SENDBACK_AUTO_MAX:\s*(\S+)\s*$")
+SURVIVOR = re.compile(r"^FAIL  survivor ([0-9a-f]{8})\b", re.M)
+
+
+def sendback_max(root: str) -> int:
+    """t130: the last `- SENDBACK_AUTO_MAX: <n>` inside <EDIT> in the envelope, only where HEAD and the working tree
+    agree (read as MUTANTS_MAX is, t109); else the default."""
+    rel = os.path.join("docs", "cascade", "envelope.md")
+
+    def last(text: str) -> str:
+        got = ""
+        for block in BLOCK.findall(text):
+            for line in block.splitlines():
+                m = SENDBACK_SETTING.match(line)
+                if m and "{{" not in line:
+                    got = m.group(1)
+        return got
+    try:
+        now = last(open(os.path.join(root, rel), encoding="utf-8", errors="replace").read())
+    except OSError:
+        return SENDBACK_DEFAULT
+    head = subprocess.run(["git", "-C", root, "show", f"HEAD:{rel}"], capture_output=True, text=True)
+    then = last(head.stdout) if head.returncode == 0 else ""
+    return int(now) if now and now == then and now.isdigit() else SENDBACK_DEFAULT
+
+
+def sendback_moves(root: str, stage: str, slug: str) -> int:
+    """t130: the committed EXECUTE X -> GENERATE X moves of this slice since the AUTOPILOT line last changed."""
+    rel = os.path.relpath(hopstate_path(root), root)
+    try:
+        r = subprocess.run(["git", "-C", root, "log", "-p", "--reverse", "--format=tformat:@@COMMIT", f"-{HISTORY_VERSIONS}",
+                            "--", rel], capture_output=True, text=True, timeout=60)
+    except Exception:  # noqa: BLE001
+        return 0
+    states: list[tuple[str, str, str]] = []
+    cur = {"CURRENT_HOP": "", "CURRENT_STAGE": "", "CURRENT_SLICE": ""}
+    plan = None
+    for line in r.stdout.splitlines() + ["@@COMMIT"]:
+        if line == "@@COMMIT":
+            states.append((cur["CURRENT_HOP"].upper(), cur["CURRENT_STAGE"], cur["CURRENT_SLICE"]))   # a repeat makes no E->G pair
+            continue
+        m = re.match(r"^\+(CURRENT_HOP|CURRENT_STAGE|CURRENT_SLICE|AUTOPILOT):[ \t]*(.*?)[ \t]*$", line)
+        if m and m.group(1) == "AUTOPILOT":
+            if m.group(2) != plan:
+                plan, states = m.group(2), []   # a list signed again starts at 0
+        elif m:
+            cur[m.group(1)] = m.group(2)
+    me = ("EXECUTE", stage, slug)
+    return sum(1 for a, b in zip(states, states[1:]) if a == me and b == ("GENERATE", stage, slug))
+
+
+def sendback(root: str, cur: tuple[str, str], before_path: str) -> str | None:
+    """t130: None when EXECUTE cur -> GENERATE cur (cur on the signed list) is an autopilot send-back, else the reason
+    it is not. SENDBACK_AUTO_MAX 0 is the limit check with no slot."""
+    if cur[0] != "05b":
+        return f"{NOT_SENDBACK}: only a 05b slice is sent back (this is stage {cur[0]})"
+    cap = sendback_max(root)
+    minutes = loop_minutes()
+    try:
+        pre_edge = gate_env(root, before_path)   # the same hand-over as the forward gate (t81)
+        rc, out = run_gate(["bash", os.path.join(root, "tests", "loop.sh")], root, clean_env(pre_edge), minutes)
+    except Exception as exc:  # noqa: BLE001
+        return f"{NOT_SENDBACK}: could not run tests/loop.sh ({exc!r})"
+    if rc is None:
+        return f"{NOT_SENDBACK}: tests/loop.sh did not finish in {minutes} minutes (BDD_AUTOPILOT_LOOP_MINUTES)"
+    if rc == 0:
+        return f"{NOT_SENDBACK}: tests/loop.sh is n/n — the hop is accepted, not sent back"
+    lines = out.splitlines()
+    fails = [i for i, l in enumerate(lines) if l.startswith(("FAIL", "LOOP REFUSED"))]
+    if len(fails) != 1 or lines[fails[0]].split() != ["FAIL", "bash", "tests/mutants.sh"]:
+        return f"{NOT_SENDBACK}: the only failing goal line must be bash tests/mutants.sh — {failing_lines(out)}"
+    log = ""
+    for l in lines[fails[0] + 1:]:
+        if not l[:1].isspace():
+            break
+        if l.strip().startswith("log: "):
+            log = l.strip()[5:].strip()
+    path = os.path.join(root, log)
+    text = open(path, encoding="utf-8", errors="replace").read() if os.path.isfile(path) else ""   # no log: line -> the root, not a file
+    ids = list(dict.fromkeys(SURVIVOR.findall(text)))
+    if not ids:
+        return f"{NOT_SENDBACK}: the mutants FAIL has no open survivor (no log: line, or no FAIL  survivor line in its log)"
+    moves = sendback_moves(root, cur[0], cur[1])
+    if moves >= cap:   # 0 = off
+        return (f"autopilot send-back limit reached: {moves} of SENDBACK_AUTO_MAX {cap} for {cur[0]} {cur[1]} — "
+                f"survivors {', '.join(ids)}; a human decides")
+    print(f"autopilot: send-back {moves + 1}/{cap} for {cur[0]} {cur[1]} — survivors {', '.join(ids)}", file=sys.stderr)
+    return None
+
+
 NEVER_STAGES = {"11"}
 FIELD = re.compile(r"^(CURRENT_HOP|CURRENT_STAGE|CURRENT_SLICE|AUTOPILOT):[ \t]*(.*?)[ \t]*$", re.M)   # never \s: it eats newlines
 DLINE = re.compile(r"^(?:###\s*D\d+\b|D\d+\s*\||\s*(?:check|break|retired)\s*:)(?!.*\{\{).*$", re.M | re.I)   # retired: t68
@@ -202,6 +300,8 @@ def decide(before: str, after: str, root: str) -> str | None:
                 fails = [l for l in r.stdout.splitlines() if l.startswith("FAIL")]
                 red.append(f"tests/{gate} is red — " + ("; ".join(fails[:3]) or r.stdout.strip()[-300:]))
         return " | ".join(red) or None
+    if hop == "EXECUTE" and nxt == ("GENERATE",) + cur:   # t130: the autopilot send-back, checked first
+        return sendback(root, cur, sys.argv[1] if len(sys.argv) > 1 else "")
     if hop == "EXECUTE":
         if idx + 1 >= len(plan):
             return "end of the signed list — a human takes the next edge"

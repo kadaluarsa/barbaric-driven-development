@@ -62,11 +62,27 @@ When the audit is CLEAN and the list is done, halt with `AUTOPILOT HALT: list co
 back.` in an interactive session, ask with **AskUserQuestion**: *accept*, *send back* (with a one-line reason),
 or *show me the diff first*. On **accept**, take the next edge. On **send back**, write the reason into
 `docs/cascade/05b-briefs.md` under the slice, as its own indented continuation line (if the slice's brief is in
-`05b-briefs-archive.md`, write the reason under it there), record it with
+`05b-briefs-archive.md`, write the reason under it there), record it (the human kind, `human SENDBACK`) with
 `python3 tests/lib/decisions.py . human SENDBACK "<stage> <slice> — <reason>"`, and start the fix from a clean
 tree — `git rewind`/`git checkout` the hop's commit rather than stacking patches on top of it (I11). That
 recorded line is the only machine signal a send-back leaves; without it nothing downstream knows the hop was
 rejected. Never treat silence as acceptance, and never take the next edge on an unanswered question.
+
+**Autopilot send-back (t130) — the second kind of send-back.** The human send-back above (`human SENDBACK`) is a
+human verdict. The autopilot send-back has one trigger only: `bash tests/loop.sh` fails, its only `FAIL` line is
+`bash tests/mutants.sh`, and that line's `log:` file has an open `FAIL  survivor <id>` line — the frozen oracle is too
+weak. Then, on a signed list, the next edge is `EXECUTE 05b X -> GENERATE 05b X`. Write the after-state first, run
+`python3 tests/lib/autopilot.py <before> docs/cascade/hop-state.md .` and read the ids from its stderr line
+`autopilot: send-back <n>/<max> for 05b X — survivors <ids>` (the pre-commit hook gives the same verdict but does not
+show it). Record `python3 tests/lib/decisions.py . autopilot SENDBACK_AUTO "<stage> <slice> — <ids>"` and commit
+with the subject `cascade: autopilot send back <stage> <slice> — <ids>`. Do the GENERATE hop in the same reply:
+change only the oracle side (the AC test, the spec's Acceptance Criteria, `bash tests/oracle.sh --write`) and add a
+`## Send-back <n>` section to the spec, one row per survivor id and the check that kills it. The first commit of the
+next EXECUTE reverts the first build (`git checkout <the first EXECUTE's opening commit> -- <the slice's paths>`,
+subject `t<n> re-EXECUTE: revert the first build (I11)`); the mutants then judge the slice from its first EXECUTE.
+At most `SENDBACK_AUTO_MAX` (signed in the envelope, default 2, `0` = off) per slice per signed list; past it,
+`AUTOPILOT HALT` with the survivor ids. Every other red line (an AC, a law, `LOOP REFUSED`, a mutants FAIL with no
+open survivor) stays in EXECUTE.
 
 **Prefer a question to a halt.** A halt is for things a human must go and do. If what you actually need is a
 *decision* — which slice, which of two readings of a brief, whether to drop an out-of-scope row — and a human

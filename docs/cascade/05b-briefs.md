@@ -145,30 +145,14 @@
   `bash tests/inv/D1_context_budget.sh --grow 400` stays green. The frozen oracle fails on the tree before the slice.
   Out of scope: automatic signing, an LLM step, a gate that reads patterns, prompt-hook changes beyond the existing
   lesson recall (D1).
-
-
-
-
-- t129-ci-network-retry: [bug-fix] requested 2026-12-16. Two CI failures on 2026-12-16 came from a download on a fresh
-  GitHub runner, not from the code, and each passed when the job ran again. (1) `pack-self-check` run 49771266783 at
-  `f8b842c`: the `gradle-runner` job `CONF_MS=1000 bash tests/stress/gradle_runner.sh` stopped at `curl: (22) The
-  requested URL returned error: 504` from services.gradle.org, 11 s into its Gradle download. (2) `control-line` run
-  49786044215 at `315bba2`: in `regress (3)`, `bash tests/ac/t101_goal_verdict_cache.sh` ran 9 min and failed 7 ACs
-  (`LOOP 0/3`: its fixture's `./gradlew :core:test` failed on each pass). The same line passed in the same shard at
-  `f8b842c` in 1.5 min, and in 1.2 min when the job ran again. Its fixture gets
-  `org.junit.jupiter:junit-jupiter:5.10.2` and `junit-platform-launcher` from Maven Central, and the `regress` job has
-  no Gradle cache and no warm-up (t128 gave them to `gradle-runner` only). The three Gradle downloads
-  (`control-line.yml` regress, `pack-self-check.yml` self-check and gradle-runner) use `curl -fsSL` with no retry.
-  Fix: (a) each Gradle download tries again after a failed transfer (curl retries on any error, with a delay and a
-  connect timeout) and still checks the pinned sha256; (b) the `regress` job keeps `~/.gradle/caches/modules-2` in a
-  cache per shard and, before the suite, gets t101's test dependencies with the same Gradle in up to 4 attempts. It
-  prints Gradle's last lines after a failed attempt and `WARM FAIL` after the last one, and it does nothing where
-  t101's test is absent (a product); (c) when a shard fails, the job uploads the shard's line logs
-  (`.cascade/regress/*.log`), so the next fault shows its cause. The pinned copies of these steps change with them:
-  `tests/fixtures/t121/gradle_step.txt`, `tests/fixtures/t121/gradle_runner_block.txt` and the `GRADLE` list in
-  `tests/ac/t97_self_check_gate.sh` (human decision at GENERATE). Only downloads are tried again, never a check. Done
-  when: a fixture proves that the download step tries again (a `curl` stub that fails twice, then serves the file) and
-  still refuses a wrong sha256; the warm-up tries again and stops as stated with a stub Gradle; T97, T121 and t128
-  pass with the new pins; `bash tests/lint.sh` parses the workflows; D1 stays green; the frozen oracle fails on the
-  tree before the slice; CI is green on the push. Out of scope: a change to what t101 or the stress scripts assert, a
-  retry of a check, the `eval` job, prompt-hook changes (D1).
+- t132-regress-dup-mutants: [bug-fix] requested 2026-12-18. Found on EXECUTE 05b t130: one `tests/loop.sh` run
+  took 4870 s. The goal runs `bash tests/mutants.sh`, and `docs/cascade/regress.md` (t109) also has
+  `REGRESS: bash tests/mutants.sh`, so the standing `bash tests/regress.sh # standing` line runs the same mutants a
+  second time on the same tree. Each mutant re-runs the slice's AC, which can be a full end-to-end loop. Fix: when
+  `tests/regress.sh` runs inside `tests/loop.sh` and the goal has a line with the same command, skip that REGRESS line
+  and print `SKIP  in goal  <line>`, counted apart like `gate-only`. Run it as usual outside a loop (merge gate, CI)
+  and when the goal has no such line. Do not change or remove any `REGRESS:` line (human-owned). Done when: a fixture
+  goal with `bash tests/mutants.sh` and a regress file with the same line runs mutants once per loop and prints the
+  SKIP line; `tests/regress.sh` alone and `--ci` still run it; a goal without the line still runs it in regress;
+  t109 and t110 acceptance suites stay green; D1 stays green; the frozen oracle fails on the tree before the slice.
+  Out of scope: a cache of mutant verdicts, a change to `MUTANTS_MAX`, prompt-hook changes (D1).

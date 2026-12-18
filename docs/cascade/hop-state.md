@@ -27,7 +27,7 @@ counter ticking, not drift. It is kept apart from `envelope.md` so your laws kee
 ```
 CURRENT_HOP: NONE
 CURRENT_STAGE: 05b
-CURRENT_SLICE: t129-ci-network-retry
+CURRENT_SLICE: t130-autopilot-sendback
 ```
 
 `NONE` means no cascade is running. `GENERATE` writes spec, plan and (on 05b) the slice's frozen oracle; `EXECUTE` builds one named
@@ -52,6 +52,6 @@ Stage 11 and the merge can never be listed. See USAGE.md §B3.
 | Rule | Detail |
 |---|---|
 | `CURRENT_HOP` | Determines what you may do: `NONE` = idle. `GENERATE` = spec+plan only. `EXECUTE` = build only. |
-| `AUTOPILOT:` | Only advance to the next entry on the list. Never skip entries. Never add new ones. |
+| `AUTOPILOT:` | Only advance to the next entry on the list, or take the autopilot send-back edge `EXECUTE X -> GENERATE X` when its computed trigger holds, up to `SENDBACK_AUTO_MAX` (t130). Never skip entries. Never add new ones. |
 | `<EDIT>` block | Never write inside it. If `AUTOPILOT:` is still inside `<EDIT>`, the list is unsigned. |
 | Edge lines | After every hop, print `STITCH NEEDED: ...` and stop. |

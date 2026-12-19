@@ -7,9 +7,12 @@ early for a human and add a notice; it never changes a loop verdict, a receipt o
     watchdog.py <root> --record <stage> <slice> <k> <n> <fingerprint>   FAIL lines on stdin; append one history line
     watchdog.py <root> --check                                          OK | OFF | STALLED <reason>
     watchdog.py <root> --drift <spec doc>                               changed paths the plan's In scope list omits
+    watchdog.py <root> --drift-block <spec doc>                         t134: the same, for the signed scope gate
 
 History: .cascade/loop-history, local and agent-writable. Deleting it can only avoid a stop, never cause an accept.
 Every mode exits 0: a watchdog that cannot decide says OK, and the cap and the wall clock still bound the run.
+Except --drift-block (t134): with a signed DRIFT_GATE it reads the plan at the hop-open commit, the diff since
+affected.slice_base and a signed DRIFT_ALLOW, and exits 2 with `error: <why>` when it cannot judge — a gate, not a notice.
 """
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ import fnmatch
 import hashlib
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -27,11 +31,11 @@ HISTORY = os.path.join(".cascade", "loop-history")
 MAX_LINES = 2000
 FIELDS = 8
 DEFAULT_PASSES = 3
-EXEMPT = ("docs/cascade/goal.md", "docs/cascade/regress.md")
+EXEMPT = ("docs/cascade/goal.md", "docs/cascade/regress.md", "docs/cascade/hop-state.md",   # t134: the edge
+          "docs/cascade/05b-briefs.md", "docs/cascade/05b-briefs-archive.md")         # machinery writes these
 EXEMPT_PREFIX = (".cascade/",)
 TICK = re.compile(r"`([^`]+)`")
 PATHLIKE = re.compile(r"^[^\s-][^\s]*$")
-NAME_EXT = re.compile(r"^(?:[\w.-]*\w\.\w+|\.\w[\w.-]*)$")   # name.ext, or a dotfile such as .gitignore
 
 
 def clean(v: str) -> str:
@@ -120,13 +124,19 @@ def in_scope(spec: str) -> list[str] | None:
         text = open(spec, encoding="utf-8", errors="replace").read()
     except OSError:
         return None
+    return scope_entries(text)
+
+
+def scope_entries(text: str) -> list[str] | None:
+    """t134: the plan's path tokens from a spec's text: every backticked token with no whitespace that does not start
+    with `-`. A bare name (`VERSION`, a deleted `NOTES`) covers only the root path of that name."""
     m = re.search(r"^## In scope this execute[ \t]*$(.*?)(?=^#{1,2} |\Z)", text, re.M | re.S)
     if not m:
         return None
     out = []
     for tok in TICK.findall(m.group(1)):
         tok = tok.strip()
-        if PATHLIKE.match(tok) and ("/" in tok or NAME_EXT.match(tok)):
+        if PATHLIKE.match(tok):
             out.append(tok)
     return out
 
@@ -163,6 +173,66 @@ def drift(root: str, spec: str) -> list[str]:
     return out
 
 
+ENVELOPE = os.path.join("docs", "cascade", "envelope.md")
+EDIT_BLOCK = re.compile(r"<EDIT>(.*?)</EDIT>", re.S)
+DRIFT_SETTING = re.compile(r"^\s*-\s*(DRIFT_GATE|DRIFT_ALLOW):[ \t]*(.*?)\s*$")
+
+
+def _drift_settings(text: str) -> dict[str, str]:
+    got: dict[str, str] = {}
+    for block in EDIT_BLOCK.findall(text):
+        for line in block.splitlines():
+            m = DRIFT_SETTING.match(line)
+            if m and "{{" not in line:
+                got[m.group(1)] = m.group(2)
+    return got
+
+
+def drift_gate(root: str) -> tuple[bool, list[str]]:
+    """t134: (on, allow). DRIFT_GATE on at HEAD or in the working tree (on wins); DRIFT_ALLOW only where HEAD and the
+    working tree agree (it loosens, so only a signed one counts)."""
+    path = os.path.join(root, ENVELOPE)
+    now = _drift_settings(open(path, encoding="utf-8", errors="replace").read()) if os.path.isfile(path) else {}
+    r = subprocess.run(["git", "-C", root, "show", f"HEAD:{ENVELOPE}"], capture_output=True, text=True)
+    head = _drift_settings(r.stdout) if r.returncode == 0 else {}
+    on = "on" in (now.get("DRIFT_GATE"), head.get("DRIFT_GATE"))
+    allow = now.get("DRIFT_ALLOW", "")
+    return on, (allow.split() if allow and allow == head.get("DRIFT_ALLOW") else [])
+
+
+def drift_block(root: str, spec: str) -> list[str]:
+    """t134: with the gate on, the changed paths since slice_base that the plan committed at the hop-open commit does
+    not list, minus exemptions and signed DRIFT_ALLOW. Raises ValueError when it cannot judge."""
+    on, allow = drift_gate(root)
+    if not on:
+        return []
+    from affected import changed, hop_open, slice_base   # noqa: PLC0415
+    opened, why = hop_open(root)
+    if not opened:
+        raise ValueError(f"no hop-open commit ({why})")
+    base, why = slice_base(root)
+    if not base:
+        raise ValueError(f"no slice base ({why})")
+    rel = os.path.relpath(spec, root) if os.path.isabs(spec) else spec
+    r = subprocess.run(["git", "-C", root, "show", f"{opened}:{rel}"], capture_output=True, text=True)
+    if r.returncode:
+        raise ValueError(f"{rel} is not in the hop-open commit {opened[:7]}")
+    entries = scope_entries(r.stdout)
+    if entries is None:
+        return []
+    rows, why = changed(root, base)
+    if rows is None:
+        raise ValueError(f"changed paths cannot be read ({why})")
+    seen, out = set(), []
+    for path, _status in rows:
+        if (path in seen or path in EXEMPT or path.startswith(EXEMPT_PREFIX) or covered(path, entries)
+                or covered(path, allow)):
+            continue
+        seen.add(path)
+        out.append(path)
+    return out
+
+
 def main() -> int:
     a = sys.argv[1:]
     if len(a) >= 2 and a[1] == "--check":
@@ -172,6 +242,14 @@ def main() -> int:
             record(a[0], *a[2:7], sys.stdin.read().splitlines())
         except OSError:
             pass   # best-effort: a failed write never changes the verdict
+    elif len(a) == 3 and a[1] == "--drift-block":
+        try:
+            paths = drift_block(a[0], a[2])
+        except Exception as exc:   # noqa: BLE001 — a gate that cannot judge says so (t134 C4)
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        for p in paths:
+            print(p)
     elif len(a) == 3 and a[1] == "--drift":
         for p in drift(a[0], a[2]):
             print(p)

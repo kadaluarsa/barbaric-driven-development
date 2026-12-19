@@ -186,7 +186,8 @@ Plugin: `claude plugin update bdd@bdd`, then in each repo `bash "$(claude plugin
 | `ROUTE …` / `STEPS …` | workflow advice chosen by deterministic rules | follow the route within the signed hop; it grants no new scope |
 | `EFFORT recommend=… applied=unknown …` | conservative effort advice, without host-setting application | use §B19's CLI for structured evidence/profiles; `BDD_EFFORT=off` hides this advice |
 | `WATCHDOG: …` | signed autopilot has stalled on repeated failures or an unchanged tree | inspect the named failure and halt for human review |
-| `scope: …` / DRIFT log entry | changed paths fall outside the plan's scope list | review the diff; this is a notice, not a failing test |
+| `scope: …` / DRIFT log entry | changed paths fall outside the plan's scope list | review the diff; a notice, unless `DRIFT_GATE` is signed (§B34) |
+| `DRIFT REFUSED: …` / `scope gate: …` | the signed scope gate refused the accept edge: a changed path the plan does not list, or the check could not run | revert the path, send the slice back to GENERATE to list it, or sign it into `DRIFT_ALLOW` (§B34) |
 | `DSHARP THEATER D2` | D2's twin passed — its test can't fail | fix the test |
 | `CRITIQUE k/n`, k<n | a 05b spec reached its edge without a committed, fully answered critique (or without its before/after diagram and trade-offs table) | run the spec critic, commit its rows verbatim, answer each one, re-run `bash tests/critique.sh` |
 | `FAIL    critic …` (CRITIC_CROSS_MODEL on) | the critique has no single `critic: <host>/<model>` line from the rows commit, or the critic is a builder's model family, or no builder is recorded | run the critic on another family (§B33), write its line with the rows, or `bash tests/handover.sh --as <host>/<model>` |
@@ -1059,3 +1060,26 @@ Run the critic on another host, read-only, with the canonical critic brief (`doc
 Then copy its `## Brief` and `## Spec` tables verbatim under the `critic:` line and commit before answering.
 **Limit:** the `critic:` line is a claim, like `handover.sh --as`. The gate makes it explicit, committed before the
 answers and checked against the builders; it cannot prove which model wrote the rows.
+
+### B34. The scope gate (t134)
+
+On an EXECUTE accept edge the Stop hook names the changed paths the plan's `## In scope this execute` does not list
+(t84). That stays a notice unless you sign the gate. In an EDIT block of `docs/cascade/envelope.md`:
+
+    - DRIFT_GATE: on
+    - DRIFT_ALLOW: VERSION CHANGELOG.md README.md USAGE.md .claude-plugin/ .codex-plugin/
+
+- **`DRIFT_GATE: on`** at HEAD or in the working tree turns it on (on wins: an unsigned edit can tighten it, never
+  turn a committed `on` off).
+- **`DRIFT_ALLOW`** is space-separated globs (`x/` a prefix, `*` a glob, else an exact path). It loosens the gate, so
+  it counts only when HEAD and the working tree hold the same line.
+- **The plan** is the spec as committed when this EXECUTE opened, never the working tree: editing the spec during the
+  build cannot widen the scope. **The diff** runs from the slice's first build (`affected.slice_base`), so a signed
+  hop-state commit inside the hop hides nothing. A bare listed name such as `VERSION` counts as a path, also one the
+  slice deletes.
+- **Never drift:** `goal.md`, `regress.md`, `hop-state.md`, `05b-briefs.md`, `05b-briefs-archive.md`, `.cascade/`.
+
+When it refuses, the Stop hook sends the agent `DRIFT REFUSED: <n> changed path(s) the plan does not list: …` (and
+does not continue autopilot), and the autopilot edge gate refuses with `scope gate: …`. A check that cannot run (no
+hop-open commit, the spec not in it) refuses with `could not run`. The fixes: revert the path, send the slice back to
+GENERATE to list it, or add it to `DRIFT_ALLOW`. Your own signed hop-state edge is not gated: the edge is yours.

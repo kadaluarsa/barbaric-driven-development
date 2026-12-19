@@ -162,3 +162,7 @@ REGRESS: bash tests/ac/t130_autopilot_sendback.sh
 
 ### t132-regress-dup-mutants
 REGRESS: bash tests/ac/t132_regress_dup_mutants.sh
+
+### t133-cross-model-critic
+REGRESS: bash tests/ac/t133_cross_model_critic.sh
+REGRESS: bash tests/ac/t57_spec_critic.sh

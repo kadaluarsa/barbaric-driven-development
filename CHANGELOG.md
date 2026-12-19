@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.5.27 — 2026-12-19
+
+A signed scope gate refuses an accept edge with a changed path the plan does not list. (05b t134-scope-drift-gate)
+
+- **The gate.** `- DRIFT_GATE: on` in an EDIT block of the envelope (HEAD or working tree: on wins) turns the t84
+  notice into a refusal: the Stop hook sends `DRIFT REFUSED: …` and does not continue autopilot, and the autopilot
+  edge gate (`decide`) refuses with `scope gate: …`. `- DRIFT_ALLOW: <glob> …` exempts paths when it is signed (HEAD
+  and working tree agree).
+- **Hard to game.** The plan is read from the spec as committed when the EXECUTE opened (`affected.hop_open`), the
+  diff runs from `affected.slice_base`, and a check that cannot judge refuses (`could not run`).
+- **Less noise.** The plan parser reads a listed bare name such as `VERSION` as a path (also a deleted one), and `hop-state.md` and the
+  two briefs files are never drift. Both apply to the notice too.
+- **Docs.** USAGE.md §B34 and two troubleshooting rows.
+
 ## 3.5.26 — 2026-12-19
 
 The spec critic can be required to be another model family than the builder. (05b t133-cross-model-critic)

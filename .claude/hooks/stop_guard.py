@@ -179,6 +179,26 @@ def drift_note(root: str, said: str) -> str:
     return note
 
 
+def drift_block_check(root: str, said: str) -> tuple[list[str], str]:
+    """t134: (blocking paths, error) on an EXECUTE accept edge; ([], '') when the scope gate is off or does not apply."""
+    if "STITCH NEEDED: accept execute" not in said or hopstate_field(root, "CURRENT_HOP").upper() != "EXECUTE":
+        return [], ""
+    stage, slice_ = hopstate_field(root, "CURRENT_STAGE"), hopstate_field(root, "CURRENT_SLICE")
+    if stage == "10" or not slice_:
+        return [], ""
+    script = os.path.join(root, "tests", "lib", "watchdog.py")
+    if not os.path.isfile(script):
+        return [], ""
+    try:
+        r = subprocess.run([sys.executable, "-B", script, root, "--drift-block", f"docs/cascade/{stage}-{slice_}.md"],
+                           cwd=root, capture_output=True, text=True, timeout=60)
+    except Exception as exc:   # noqa: BLE001
+        return [], f"{exc!r}"
+    if r.returncode:
+        return [], (r.stderr.strip().removeprefix("error: ") or f"exit {r.returncode}")[-300:]
+    return [p for p in r.stdout.splitlines() if p.strip()], ""
+
+
 def record_builder(root: str, ev: dict) -> None:
     """t90: who ended this turn — host, model, session — into .cascade/builders. Never changes the hook's output."""
     try:
@@ -589,6 +609,17 @@ def judge() -> int:
         note = drift_note(root0, said)   # t84: before the autopilot branch, so an autopilot-taken edge reports it too
         if note:
             human.append(note)
+        paths, err = drift_block_check(root0, said)   # t134: the signed scope gate, before the autopilot branch
+        if paths or err:
+            msg = (f"DRIFT REFUSED: the scope gate could not run: {err}" if err else
+                   f"DRIFT REFUSED: {len(paths)} changed path(s) the plan does not list: {', '.join(paths)}")
+            log(root0, ACTOR, "DRIFTBLOCK", msg)
+            if ev.get("stop_hook_active"):
+                human.append(msg)
+                return emit(to_human=told())
+            return nudge(root0, msg + "\nDo not ask for the accept edge. Revert those paths, or send the slice back "
+                         "to GENERATE to list them in `## In scope this execute`, or ask the human to add them to "
+                         "DRIFT_ALLOW (USAGE.md §B34).")
         status = autopilot_status(root0)
         note = retire_note(root0, session, status)
         if note:

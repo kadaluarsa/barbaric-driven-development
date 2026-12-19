@@ -92,15 +92,12 @@ def hop_base(root: str) -> tuple[str | None, str]:
 SLICE_STATES = 64   # t130: how many hop-state changes slice_base reads back
 
 
-def slice_base(root: str) -> tuple[str | None, str]:
-    """t130: the mutation base: the commit that opened this hop (the oldest commit of its hop state, where hop_base takes
-    the newest hop-state commit — a signed edit to hop-state.md inside the hop would empty the diff), unless this hop is EXECUTE X and the hop-state history (first parent, newest
-    first, from the hop-open commit) reads GENERATE X, EXECUTE X pairs of the same stage and slice before it: then the
-    commit that opened the first EXECUTE X of that chain, so the mutants judge the slice's whole build after an
-    autopilot send-back. Any other state ends the walk."""
+def _hop_runs(root: str) -> tuple[str | None, str, tuple, list]:
+    """t130/t134: (hop_base, why, this hop's key, runs) — runs are [state, oldest commit of that run], newest first,
+    on the first-parent history of the hop-state file from hop_base."""
     base, why = hop_base(root)
     if not base:
-        return base, why
+        return base, why, (), []
     rel = HOPSTATE if os.path.isfile(os.path.join(root, HOPSTATE)) else ENVELOPE
     key = lambda f: (f.get("CURRENT_HOP", "").upper(), f.get("CURRENT_STAGE", ""), f.get("CURRENT_SLICE", ""))  # noqa: E731
     me = key(hop_fields(git(root, "show", f"{base}:{rel}").stdout))
@@ -114,6 +111,27 @@ def slice_base(root: str) -> tuple[str | None, str]:
         if len(runs) >= SLICE_STATES:
             break
         runs.append([st, sha])
+    return base, "", me, runs
+
+
+def hop_open(root: str) -> tuple[str | None, str]:
+    """t134: the commit that opened this hop state — the oldest commit of its newest run, so a signed hop-state edit
+    inside the hop does not move it. The plan a slice was accepted with is read there."""
+    base, why, _me, runs = _hop_runs(root)
+    if not base:
+        return base, why
+    return (runs[0][1] if runs else base), ""
+
+
+def slice_base(root: str) -> tuple[str | None, str]:
+    """t130: the mutation base: the commit that opened this hop (the oldest commit of its hop state, where hop_base takes
+    the newest hop-state commit — a signed edit to hop-state.md inside the hop would empty the diff), unless this hop is EXECUTE X and the hop-state history (first parent, newest
+    first, from the hop-open commit) reads GENERATE X, EXECUTE X pairs of the same stage and slice before it: then the
+    commit that opened the first EXECUTE X of that chain, so the mutants judge the slice's whole build after an
+    autopilot send-back. Any other state ends the walk."""
+    base, why, me, runs = _hop_runs(root)
+    if not base:
+        return base, why
     gen = ("GENERATE",) + me[1:]
     first, i = runs[0][1] if runs else base, 1
     while i + 1 < len(runs) and runs[i][0] == gen and runs[i + 1][0] == me:

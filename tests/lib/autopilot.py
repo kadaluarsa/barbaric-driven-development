@@ -331,6 +331,19 @@ def decide(before: str, after: str, root: str) -> str | None:
                 if r.returncode != 0:
                     fails = [l.strip() for l in r.stdout.splitlines() if l.startswith("FAIL")]
                     return "tests/switch.sh is red — the builder changed during this hop: " + ("; ".join(fails[:3]) or r.stdout.strip()[-300:])
+            if cur[0] != "10":   # t134: the signed scope gate, read against the same pre-edge hop
+                try:
+                    r = subprocess.run([sys.executable, "-B", os.path.join(root, "tests", "lib", "watchdog.py"), root,
+                                        "--drift-block", f"docs/cascade/{cur[0]}-{cur[1]}.md"], cwd=root,
+                                       env=clean_env(gate_env(root, before_path)), capture_output=True, text=True,
+                                       timeout=120)
+                except Exception as exc:  # noqa: BLE001
+                    return f"scope gate could not run ({exc!r})"
+                if r.returncode != 0:
+                    return f"scope gate could not run: {r.stderr.strip()[-300:]}"
+                paths = [p for p in r.stdout.splitlines() if p.strip()]
+                if paths:
+                    return "scope gate: changed path(s) the plan does not list: " + ", ".join(paths)
             return None
         if cur[0] == "10":
             return "tests/audit.sh is DIRTY — punch the rows it names, then re-audit"

@@ -175,6 +175,9 @@
   is refused and names it; the same edge with only `DRIFT_ALLOW` paths passes; an install without the line still only
   logs; the t84 and t130 acceptance suites stay green; D1 stays green; the frozen oracle fails on the tree before the
   slice. Out of scope: line-level or AST diff checks (magic constants, new branches), stage 10.
+  SEND BACK 2026-12-19 (human, EXECUTE 1): LOOP 7/9 — eight mutant survivors (146584d5 16b48f13 3b9f83f8 4960f131
+  4cfb0d8e 63785da0 64a04e2e 6905c3b1) on guard and error paths the oracle never exercises. Re-GENERATE: one oracle
+  check per survivor (`## Send-back 1` in the spec). The first build is kept on branch t134-build-1 (8f56152): reuse it.
 - t135-law-twin-breadth: [feature] requested 2026-12-19 (external review, claim 1, part 2). A law has one `break:`
   line (`docs/cascade/laws/context.md:8`, `tests/lib/laws.py`): one red twin proves the check can fail on one case.
   The named ceiling (AUDIT.md, "the ceiling, named") is a tier a later slice invents: the twin cannot cover it. No

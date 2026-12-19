@@ -14,6 +14,8 @@
 #   --join DIR   (t121) runs nothing: exit 0 only when DIR's receipts hold every suite line exactly once, all from one
 #           N and this commit, none FAIL, a SKIP only on a `# gate-only` line under --ci. Prints REGRESS JOIN k/n.
 # Every line it runs sees BDD_REGRESS_LINES: the lines this run executes in all its shards, one per line (t121).
+# t132: inside tests/loop.sh (work mode, no --shard, BDD_LOOP_ROOT is this root) a line the loop ran alone and passed
+#           earlier in the same pass (BDD_LOOP_PASSED) is not run again: `SKIP  in goal  <line>`. --gate/--ci never skip.
 set -uo pipefail
 export BDD_LOG_SRC=test   # t103: a regression line's decisions are test events
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
@@ -32,7 +34,7 @@ while [[ $# -gt 0 ]]; do
         echo "tests/regress.sh: --shard wants I/N with 1 <= I <= N, not '${2:-}'" >&2; exit 64
       fi ;;
     --join) [[ -n "${2:-}" ]] || { echo "tests/regress.sh: --join wants a directory" >&2; exit 64; }; JOIN="$2"; shift 2 ;;
-    -h|--help) sed -n '2,17p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "usage: tests/regress.sh [--root DIR] [--gate] [--ci] [--shard I/N | --join DIR]" >&2; exit 64 ;;
   esac
 done
@@ -86,7 +88,14 @@ mark() { [[ -z "$receipt" ]] || printf '%s\t%s\n' "$1" "$2" >> "$receipt"; }
 test_re='^(\./gradlew|gradlew|gradle|xcodebuild)[[:space:]]'
 has_test_lines=0; uninsp=0
 for l in "${lines[@]:-}"; do [[ "$l" =~ $test_re ]] && has_test_lines=1; done
-k=0; n=0; skipped=0; i=-1; p=-1
+# t132: the goal lines this loop pass already proved on this tree, spaces collapsed like regress_lines.norm.
+done_here=""
+if [[ "$MODE" == work && -z "$SN" && -n "${BDD_LOOP_ROOT:-}" && "$(cd "$BDD_LOOP_ROOT" 2>/dev/null && pwd -P)" == "$(cd "$ROOT" && pwd -P)" ]]; then
+  while IFS= read -r x; do
+    [[ -n "$x" ]] && done_here+="$(printf '%s' "$x" | tr -s ' \t' '  ' | sed 's/^ //; s/ $//')"$'\n'
+  done <<<"${BDD_LOOP_PASSED:-}"
+fi
+k=0; n=0; skipped=0; ingoal=0; i=-1; p=-1
 for l in "${lines[@]:-}"; do
   p=$((p + 1))
   [[ -z "$l" ]] && continue
@@ -95,6 +104,9 @@ for l in "${lines[@]:-}"; do
   if [[ "$CI" -eq 1 && "$l" =~ [[:space:]]#[[:space:]]*gate-only[[:space:]]*$ ]]; then
     mark SKIP "$l"
     echo "SKIP  gate-only  $l"; skipped=$((skipped + 1)); continue
+  fi
+  if [[ -n "$done_here" ]] && grep -qxF -- "$l" <<<"$done_here"; then
+    echo "SKIP  in goal  $l"; ingoal=$((ingoal + 1)); continue
   fi
   n=$((n + 1))
   log=/dev/null; [[ -n "$LOGDIR" ]] && log="$LOGDIR/$i.log"
@@ -112,5 +124,6 @@ for l in "${lines[@]:-}"; do
 done
 
 note=""; [[ "$has_test_lines" -eq 1 && "$uninsp" -gt 0 ]] && note=" ($uninsp not inspected)"
+[[ "$ingoal" -gt 0 ]] && note=" ($ingoal in goal, passed earlier in this loop)$note"
 if [[ "$skipped" -gt 0 ]]; then echo "REGRESS $k/$n ($skipped gate-only, not run here)$note"; else echo "REGRESS $k/$n$note"; fi
 [[ "$k" -eq "$n" ]]

@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.5.25 — 2026-12-18
+
+A 05b loop runs the mutants once, not two times. (05b t132-regress-dup-mutants)
+
+- **The skip.** `tests/loop.sh` gives each validator `BDD_LOOP_PASSED` (the goal lines that ran alone and passed
+  earlier in this pass) and `BDD_LOOP_ROOT`. Inside the loop, `tests/regress.sh` does not run a `REGRESS:` line with
+  the same command (runs of spaces ignored) and prints `SKIP  in goal  <line>`. The skip is in neither k nor n, and the
+  summary adds `(<m> in goal, passed earlier in this loop)`. On EXECUTE t130 the goal and the t109 regress line both
+  ran `bash tests/mutants.sh`, and that took most of a 4870 s loop.
+- **Where it never skips.** `--gate` (the merge gate), `--ci`, any `--shard` run, a run for another root and a plain
+  run with no loop around it run every line. The loop sets both variables itself, so an inherited value never reaches
+  a validator. Only a line that ran alone and passed counts: a cached PASS, a Gradle-runner PASS and a line that ran
+  no tests still run in regress.
+
 ## 3.5.24 — 2026-12-17
 
 Autopilot can send a slice back to GENERATE when its oracle is too weak: the autopilot send-back, next to the human

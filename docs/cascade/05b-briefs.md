@@ -156,3 +156,79 @@
   SKIP line; `tests/regress.sh` alone and `--ci` still run it; a goal without the line still runs it in regress;
   t109 and t110 acceptance suites stay green; D1 stays green; the frozen oracle fails on the tree before the slice.
   Out of scope: a cache of mutant verdicts, a change to `MUTANTS_MAX`, prompt-hook changes (D1).
+- t133-cross-model-critic: [feature] requested 2026-12-19 (external review, claim 4). The spec critic (t57) is a
+  fresh subagent of the same model that wrote the spec. A fresh context removes the author's assumptions, not the
+  model's: the t57 spec says so itself (`docs/cascade/05b-t57-spec-critic.md:77`), and every critique file so far
+  says "fresh read-only subagent" with no model named. `tests/switch.sh` (t90) asks for a second review only when the
+  builder changed mid-hop, never by default. Fix: (a) a critique file names its critic on one line,
+  `critic: <host>/<model>`; (b) `tests/critique.sh` compares that model with the builders of this GENERATE hop
+  (`tests/lib/builders.py`, `.cascade/builders`) and fails when they are the same model, or when the line is missing;
+  (c) a human-signed `- CRITIC_SAME_MODEL: ok <reason>` inside `<EDIT>` in `envelope.md` turns the check off for an
+  install that has one model only, and the gate then prints `CRITIQUE same model (signed)`; (d) USAGE.md names one
+  portable way to run the critic on another host (for example `codex exec` with the brief, spec, plan and the
+  critic prompt). Honest limit, said in the spec: the `critic:` line is a claim, as the `claimed` line of
+  `handover.sh --as` is; the gate makes the claim explicit and checkable against the builders, it cannot prove it.
+  Done when: a fixture critique with `critic:` equal to the hop's builder model fails; a different model passes; a
+  missing line fails; the signed waiver passes with its own line; the t57 and t90 acceptance suites stay green; D1
+  stays green; the frozen oracle fails on the tree before the slice. Out of scope: calling a model from a script,
+  network calls, scoring the critic's findings, the switch review.
+- t134-scope-drift-gate: [feature] requested 2026-12-19 (external review, claim 1, part 1). On an EXECUTE accept edge
+  `stop_guard.py` `drift_note` (lines 166-179) logs the changed paths the plan does not list and lets the edge pass:
+  a notice, never a verdict. `.cascade/decisions.log` holds 31 DRIFT lines. Most name release bookkeeping
+  (`VERSION`, `CHANGELOG.md`, `.claude-plugin/*.json`, `.codex-plugin/plugin.json`), and t132 was accepted with
+  `VERSION` unlisted. So the signal is too noisy to block on, and a real out-of-scope product edit looks the same as a
+  version bump. Fix: (a) a human-signed `- DRIFT_ALLOW: <glob> …` line inside `<EDIT>` in `envelope.md` names the paths
+  every slice may change without listing them (the release files above); (b) after that filter, an unlisted path on
+  an EXECUTE accept edge is refused by `stop_guard.py` with the path names, the same way a missing loop receipt is
+  refused, and under autopilot it is an `AUTOPILOT HALT`; (c) the agent clears it by listing the path in the plan's
+  file list (a GENERATE change, so a send-back) or by reverting it. No `DRIFT_ALLOW` line keeps today's notice
+  (I18: no install gets a new refusal it did not sign). Done when: a fixture accept edge with an unlisted product path
+  is refused and names it; the same edge with only `DRIFT_ALLOW` paths passes; an install without the line still only
+  logs; the t84 and t130 acceptance suites stay green; D1 stays green; the frozen oracle fails on the tree before the
+  slice. Out of scope: line-level or AST diff checks (magic constants, new branches), stage 10.
+- t135-law-twin-breadth: [feature] requested 2026-12-19 (external review, claim 1, part 2). A law has one `break:`
+  line (`docs/cascade/laws/context.md:8`, `tests/lib/laws.py`): one red twin proves the check can fail on one case.
+  The named ceiling (AUDIT.md, "the ceiling, named") is a tier a later slice invents: the twin cannot cover it. No
+  script in `tests/` asks for a law to be tested over many inputs. Fix: (a) a law may have more than one `break:`
+  line; each one must fail for the law to be GREEN, and `tests/dsharp_strength.sh` prints `GREEN (twins k/k)`; (b) a
+  law may declare `cases: <n>` with a check that is a property test (USAGE.md shows the shape for pytest-hypothesis,
+  jqwik and a bash loop over generated inputs); `dsharp_strength.sh` does not run a generator, it only reports the
+  declared case count with the verdict; (c) `tests/lint.sh` names a law that has one `break:` and no `cases:` as a
+  note, never a failure. A law with one `break:` stays GREEN as today (I18). Done when: a fixture law with two twins
+  where one passes is THEATER and names that twin; two failing twins are GREEN with `twins 2/2`; a one-twin law is
+  unchanged; the lint note prints; the t56, t66, t67 and t68 acceptance suites stay green; D1 stays green; the frozen
+  oracle fails on the tree before the slice. Out of scope: running fuzzers in the pack, changing an existing law.
+- t136-strict-paths: [feature] requested 2026-12-19 (external review, claim 2). Autopilot is signed per slice, so the
+  human picks which slices skip edge review, but nothing looks at what a slice touched. A slice listed for autopilot
+  can change a hook, a law shard or a CI workflow and advance with no human on the edge. Fix: (a) a human-signed
+  `- STRICT_PATHS: <glob> …` line inside `<EDIT>` in `envelope.md` (USAGE.md suggests `.githooks/**`,
+  `.claude/hooks/**`, `.github/workflows/**`, `docs/cascade/laws/**`, `tests/inv/**`, and a product's billing, auth
+  or migration paths); (b) when the diff of an EXECUTE hop touches a strict path, autopilot does not take the accept
+  edge: it prints `AUTOPILOT HALT: strict path <path> — a human takes this edge`; (c) the tier is computed from the
+  diff by a script, never chosen by the agent; (d) a manual hop is unchanged. This only adds a human edge, it removes
+  none (I18). Done when: a fixture autopilot run whose diff touches a strict path halts and names it; a diff outside
+  the list advances; no line means no change; the t81, t87 and t130 acceptance suites stay green; D1 stays green; the
+  frozen oracle fails on the tree before the slice. Out of scope: a lighter route for low-risk slices (fewer gates).
+- t137-lesson-retire: [feature] requested 2026-12-19 (external review, claim 3). t110 marks a lesson `ESCALATE` and
+  `--propose` drafts a brief for a check, but nothing connects the shipped check back to the lesson: the prompt line
+  stays in recall (`seam.py` `lessons_line`) after a check already refuses the event, and costs D1 bytes on every hop
+  of its scope. Fix: (a) a lesson may carry `| check: <command>`, added by the human when the check ships; (b)
+  `tests/patterns.sh` runs nothing but marks such a lesson `COMPILED` when the command exists in the tree (a test file
+  or script path), and `--recall` leaves `COMPILED` lessons out; (c) `--propose` prints `RETIRE L<n>` for each
+  `COMPILED` lesson with no event after its check's first commit, so the human can delete the line. The script never
+  edits `lessons.md` (B24). Done when: a fixture lesson with `check:` pointing at a file is `COMPILED` and absent from
+  recall; a missing file keeps it in recall; `RETIRE` prints; the t104, t106, t107 and t110 suites stay green; D1
+  stays green (recall output can only shrink); the frozen oracle fails on the tree before the slice. Out of scope:
+  writing the check, automatic deletion.
+- t138-pr-law-check: [feature] requested 2026-12-19 (external review, claim 5). On a product install, laws run on
+  every PR only through the farm and the merge gate the human runs; the shipped `control-line.yml` does not run
+  `tests/dsharp_strength.sh`, and `nightly.yml` runs all laws once a day (line 65). A PR that turns a law RED can be
+  merged in the GitHub UI before the nightly run sees it, unless branch protection is set by hand. Fix: (a) the
+  shipped `control-line.yml` runs `tests/dsharp_strength.sh` for the laws `tests/affected.sh --shards` names for the
+  PR's diff (all laws when the envelope or a shard changed); a RED, THEATER or UNPROVEN law fails the job; (b)
+  USAGE.md names this job as the required status check for branch protection; (c) the nightly run stays as the full
+  sweep. The 10-audit file stays agent-proposed: `audit.sh` already scores it from the tree (I7). Done when: a fixture
+  PR diff that breaks a law it touches fails the job; a diff that touches no law runs none; an envelope change runs
+  all; `tests/drift.sh` manifest is updated; the t66, t121 and t125 suites stay green; D1 stays green; the frozen
+  oracle fails on the tree before the slice. Out of scope: I11 and I12 (part of I12 cannot be decided by a script),
+  GitHub settings themselves.

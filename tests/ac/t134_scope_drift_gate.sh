@@ -1,20 +1,28 @@
 #!/usr/bin/env bash
 # AC tests for 05b t134-scope-drift-gate (frozen oracle, t89). With `- DRIFT_GATE: on` in an EDIT block of the
-# envelope (HEAD or working tree: on wins), an EXECUTE accept edge with a changed path the plan's
-# `## In scope this execute` does not list is refused: by the Stop hook (`DRIFT REFUSED`, DRIFTBLOCK logged, before the
-# autopilot branch) and by the autopilot edge gate (`scope gate`). A committed, signed `- DRIFT_ALLOW: <glob> …`
-# (HEAD and working tree agree) exempts paths. hop-state.md and the two briefs files are never drift.
-#   AC1  on, no list: DRIFT REFUSED names lib/b.txt; decisions.log has DRIFTBLOCK
-#   AC2  on + signed DRIFT_ALLOW: lib/b.txt (AC2b lib/): no refusal
-#   AC3  no setting: no refusal; the t84 notice still names lib/b.txt
-#   AC4  on only in the working tree (AC4b on at HEAD, removed in the working tree): refused
-#   AC5  on + DRIFT_ALLOW only in the working tree: refused
-#   AC6  on + a signed list: refused, not continued
-#   AC7  on + a signed list: autopilot.py refuses EXECUTE a -> GENERATE b naming `scope gate` and lib/b.txt; allows it
-#        once lib/b.txt is reverted
-#   AC8  only hop-state.md and the briefs files changed: no refusal, the notice names none of them
-#   AC9  on, a plan with no In scope section: no refusal
+# envelope (HEAD or working tree: on wins), an EXECUTE accept edge with a changed path that the plan's
+# `## In scope this execute` (as committed when the EXECUTE opened) does not list is refused: by the Stop hook
+# (`DRIFT REFUSED` to the agent, DRIFTBLOCK logged, no autopilot continue) and by the autopilot edge gate
+# (`scope gate`). A committed, signed `- DRIFT_ALLOW: <glob> …` exempts paths. hop-state.md and the two briefs files are
+# never drift; a listed `VERSION` is in scope.
+#   AC1  on: refused, names lib/b.txt only; DRIFTBLOCK and DRIFT logged
+#   AC2  signed DRIFT_ALLOW lib/b.txt (b: lib/, c: lib/*.txt) passes; d: lib/*.md refused; e: lib/c.txt still refused
+#   AC3  no setting: passes; the notice names lib/b.txt
+#   AC4  on only in the working tree (b: on at HEAD, removed in the working tree): refused
+#   AC5  DRIFT_ALLOW only in the working tree: refused, names lib/b.txt
+#   AC6  a signed list: refused, not continued (b: with stop_hook_active too)
+#   AC7  autopilot.py refuses EXECUTE a -> GENERATE b (`scope gate`, lib/b.txt); b: reverted, allowed; c: allowed by a
+#        signed DRIFT_ALLOW
+#   AC8  only hop-state.md and the briefs files changed: passes, none named
+#   AC9  a plan committed with no In scope section: passes; b: removed in the working tree only, c: removed in a
+#        commit inside the hop: refused
+#   AC11 a listed VERSION is not drift
+#   AC12 a signed hop-state commit inside the hop does not hide an earlier commit
+#   AC13 the spec is not in the hop-open commit: refused, `could not run`
 #   AC10 release 3.5.27 or later; USAGE.md has DRIFT_GATE, DRIFT_ALLOW, DRIFT REFUSED; CHANGELOG names t134
+# v2, after the critic (C1–C10, codex/gpt-6.3-astra): agent vs human text from the hook's JSON and a loop that must
+# pass (C8); AC2c–AC2e, AC7c (C9); AC5 names the product path (C7); AC6b (C6); AC9b, AC9c (C3); AC11 (C1); AC12 (C5);
+# AC13 (C4); AC1 also needs the DRIFT notice (C10).
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR \
       CASCADE_ENVELOPE CASCADE_HOPSTATE CASCADE_HUMAN BDD_LOOP_LOCKED BDD_WATCHDOG_PASSES BDD_AUTOPILOT_MINUTES \
@@ -28,101 +36,159 @@ t() { if [[ "$2" -eq 1 ]]; then echo "PASS  $1  $3"; else echo "FAIL  $1  $3"; f
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 HOOKS="$ROOT/.claude/hooks"
 ACCEPT="STITCH NEEDED: accept execute for stage 05b, or send back."
+PLAN='# spec\n\n## In scope this execute\n\n- [ ] `lib/a.txt`\n- [ ] `VERSION`\n\n## Out of scope\n\n- `lib/b.txt`\n'
 
-envelope() {  # envelope <file> <setting lines…> — the t84 envelope plus one EDIT block
+envelope() {  # envelope <file> <setting lines…>
   local f="$1"; shift
   { printf '# envelope\n\n## Laws\n\nnone\n\n## Settings\n\n<EDIT>\n'
     local l; for l in "$@"; do printf '%s\n' "$l"; done
     printf '</EDIT>\n'; } > "$f"
 }
-# mk <dir> <list|nolist> <committed setting lines…> — EXECUTE 05b a, committed; then lib/a.txt and lib/b.txt change
+# mk <dir> <list|nolist|nospec|oldspec> <committed setting lines…> — EXECUTE 05b a committed; then lib/a.txt, VERSION and
+# lib/b.txt change (uncommitted). nospec: the spec is written after the hop-open commit; oldspec: no In scope list.
 mk() {
   local d="$1" kind="$2"; shift 2
   rm -rf "$d"; mkdir -p "$d/docs/cascade" "$d/tests" "$d/lib"
   cp "$ROOT/tests/loop.sh" "$d/tests/"; cp -R "$ROOT/tests/lib" "$d/tests/lib"
   find "$d" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null
-  printf '.cascade/\n' > "$d/.gitignore"; echo a > "$d/lib/a.txt"; echo b > "$d/lib/b.txt"
+  printf '.cascade/\n' > "$d/.gitignore"; echo a > "$d/lib/a.txt"; echo b > "$d/lib/b.txt"; echo 1.0.0 > "$d/VERSION"
   envelope "$d/docs/cascade/envelope.md" "$@"
   local ap=""; [[ "$kind" == list ]] && ap="AUTOPILOT: 05b a, 05b b"
   printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: a\n\n<EDIT>\n%s\n</EDIT>\n' "$ap" > "$d/docs/cascade/hop-state.md"
   printf '# goal\n\n```\nGOAL_STAGE: 05b\nGOAL_SLICE: a\nVALIDATOR: true\n```\n' > "$d/docs/cascade/goal.md"
-  printf '# spec\n\n## In scope this execute\n\n- [ ] `lib/a.txt`\n\n## Out of scope\n\n- `lib/b.txt`\n' > "$d/docs/cascade/05b-a.md"
+  case "$kind" in
+    nospec) ;;
+    oldspec) printf '# spec\n\nno plan list\n' > "$d/docs/cascade/05b-a.md" ;;
+    *) printf "$PLAN" > "$d/docs/cascade/05b-a.md" ;;
+  esac
   printf '# briefs\n' > "$d/docs/cascade/05b-briefs.md"; printf '# archive\n' > "$d/docs/cascade/05b-briefs-archive.md"
   git -C "$d" init -q && git -C "$d" add -A && git -C "$d" commit -qm init
-  echo changed >> "$d/lib/a.txt"; echo changed >> "$d/lib/b.txt"
+  [[ "$kind" == nospec ]] && printf "$PLAN" > "$d/docs/cascade/05b-a.md"
+  echo changed >> "$d/lib/a.txt"; echo changed >> "$d/lib/b.txt"; echo 1.0.1 > "$d/VERSION"
 }
-loop() { (cd "$1" && bash tests/loop.sh >/dev/null 2>&1); }
-stop() {  # stop <dir> <message> — the Stop hook's JSON output
-  python3 - "$1" "$2" <<'PY' | (cd "$1" && python3 -B "$HOOKS/stop_guard.py")
+loop() { (cd "$1" && bash tests/loop.sh >"$TMP/loop.out" 2>&1) || { echo "    loop failed in $1:"; tail -5 "$TMP/loop.out"; fail=1; }; }
+OUT="$TMP/stop.json"
+stop() {  # stop <dir> [active] — the Stop hook's JSON on the accept edge, saved to $OUT
+  python3 - "$1" "$ACCEPT" "${2:-}" <<'PY' | (cd "$1" && python3 -B "$HOOKS/stop_guard.py") > "$OUT"
 import json, sys, uuid
 u = uuid.uuid4().hex
 print(json.dumps({"cwd": sys.argv[1], "session_id": "s" + u, "prompt_id": "p" + u,
-                  "last_assistant_message": sys.argv[2], "stop_hook_active": False}))
+                  "last_assistant_message": sys.argv[2], "stop_hook_active": sys.argv[3] == "active"}))
 PY
 }
-refused() { [[ "$1" == *"DRIFT REFUSED"* ]]; }
-yes() { "$@" && echo 1 || echo 0; }
+field() {  # field agent|human|all
+  python3 - "$OUT" "$1" <<'PY'
+import json, sys
+raw = open(sys.argv[1]).read().strip()
+d = json.loads(raw) if raw else {}
+agent = (d.get("hookSpecificOutput") or {}).get("additionalContext", "") or d.get("reason", "")
+human = d.get("systemMessage", "")
+print({"agent": agent, "human": human, "all": raw}[sys.argv[2]])
+PY
+}
+refused() { field agent | grep -qF 'DRIFT REFUSED'; }
+passes() { ! field all | grep -qF 'DRIFT REFUSED'; }
+names() { field agent | grep -qF -- "$1"; }
+yn() { if "$@"; then echo 1; else echo 0; fi; }
+show() { echo "    $(field all | cut -c1-400)"; }
 
 # AC1
-D="$TMP/ac1"; mk "$D" nolist '- DRIFT_GATE: on'; loop "$D"; s="$(stop "$D" "$ACCEPT")"
-t AC1 "$( refused "$s" && [[ "$s" == *"lib/b.txt"* ]] && grep -q 'DRIFTBLOCK' "$D/.cascade/decisions.log" 2>/dev/null && echo 1 || echo 0)" \
-  "on: DRIFT REFUSED names lib/b.txt; decisions.log has DRIFTBLOCK"
-[[ "$s" == *"lib/a.txt"* ]] && t AC1b 0 "the refusal must not name the in-scope lib/a.txt" || t AC1b 1 "the refusal does not name the in-scope lib/a.txt"
+D="$TMP/ac1"; mk "$D" nolist '- DRIFT_GATE: on'; loop "$D"; stop "$D"
+ok=0; refused && names lib/b.txt && ! names lib/a.txt && ! names VERSION \
+  && grep -q 'DRIFTBLOCK' "$D/.cascade/decisions.log" && grep -q ' DRIFT ' "$D/.cascade/decisions.log" && ok=1
+[[ $ok -eq 1 ]] || show
+t AC1 "$ok" "on: refused naming lib/b.txt only; DRIFTBLOCK and DRIFT logged"
 
-# AC2 / AC2b
-D="$TMP/ac2"; mk "$D" nolist '- DRIFT_GATE: on' '- DRIFT_ALLOW: lib/b.txt VERSION'; loop "$D"; s="$(stop "$D" "$ACCEPT")"
-t AC2 "$( ! refused "$s" && echo 1 || echo 0)" "on + signed DRIFT_ALLOW: lib/b.txt: no refusal"
-D="$TMP/ac2b"; mk "$D" nolist '- DRIFT_GATE: on' '- DRIFT_ALLOW: lib/'; loop "$D"; s="$(stop "$D" "$ACCEPT")"
-t AC2b "$( ! refused "$s" && echo 1 || echo 0)" "on + signed DRIFT_ALLOW: lib/ (a prefix): no refusal"
+# AC2 family
+D="$TMP/ac2"; mk "$D" nolist '- DRIFT_GATE: on' '- DRIFT_ALLOW: lib/b.txt'; loop "$D"; stop "$D"
+t AC2 "$(yn passes)" "signed DRIFT_ALLOW lib/b.txt: passes"
+D="$TMP/ac2b"; mk "$D" nolist '- DRIFT_GATE: on' '- DRIFT_ALLOW: lib/'; loop "$D"; stop "$D"
+t AC2b "$(yn passes)" "signed DRIFT_ALLOW lib/ (prefix): passes"
+D="$TMP/ac2c"; mk "$D" nolist '- DRIFT_GATE: on' '- DRIFT_ALLOW: lib/*.txt'; loop "$D"; stop "$D"
+t AC2c "$(yn passes)" "signed DRIFT_ALLOW lib/*.txt (glob): passes"
+D="$TMP/ac2d"; mk "$D" nolist '- DRIFT_GATE: on' '- DRIFT_ALLOW: lib/*.md'; loop "$D"; stop "$D"
+ok=0; refused && names lib/b.txt && ok=1; [[ $ok -eq 1 ]] || show
+t AC2d "$ok" "signed DRIFT_ALLOW lib/*.md (no match): refused naming lib/b.txt"
+D="$TMP/ac2e"; mk "$D" nolist '- DRIFT_GATE: on' '- DRIFT_ALLOW: lib/b.txt'; echo c > "$D/lib/c.txt"; loop "$D"; stop "$D"
+ok=0; refused && names lib/c.txt && ! names lib/b.txt && ok=1; [[ $ok -eq 1 ]] || show
+t AC2e "$ok" "DRIFT_ALLOW lib/b.txt with lib/c.txt also changed: refused naming lib/c.txt, not lib/b.txt"
 
 # AC3
-D="$TMP/ac3"; mk "$D" nolist; loop "$D"; s="$(stop "$D" "$ACCEPT")"
-t AC3 "$( ! refused "$s" && [[ "$s" == *"scope: 1 changed path(s) the plan does not list: lib/b.txt"* ]] && echo 1 || echo 0)" \
-  "no setting: no refusal; the t84 notice still names lib/b.txt"
+D="$TMP/ac3"; mk "$D" nolist; loop "$D"; stop "$D"
+ok=0; passes && field human | grep -qF 'lib/b.txt' && ok=1; [[ $ok -eq 1 ]] || show
+t AC3 "$ok" "no setting: passes; the human's notice names lib/b.txt"
 
 # AC4 / AC4b
-D="$TMP/ac4"; mk "$D" nolist; envelope "$D/docs/cascade/envelope.md" '- DRIFT_GATE: on'; loop "$D"; s="$(stop "$D" "$ACCEPT")"
-t AC4 "$( refused "$s" && echo 1 || echo 0)" "on only in the working tree: refused (on wins)"
-D="$TMP/ac4b"; mk "$D" nolist '- DRIFT_GATE: on'; envelope "$D/docs/cascade/envelope.md"; loop "$D"; s="$(stop "$D" "$ACCEPT")"
-t AC4b "$( refused "$s" && echo 1 || echo 0)" "on at HEAD, removed in the working tree: refused"
+D="$TMP/ac4"; mk "$D" nolist; envelope "$D/docs/cascade/envelope.md" '- DRIFT_GATE: on'; loop "$D"; stop "$D"
+t AC4 "$(yn refused)" "on only in the working tree: refused"
+D="$TMP/ac4b"; mk "$D" nolist '- DRIFT_GATE: on'; envelope "$D/docs/cascade/envelope.md"; loop "$D"; stop "$D"
+t AC4b "$(yn refused)" "on at HEAD, removed in the working tree: refused"
 
 # AC5
 D="$TMP/ac5"; mk "$D" nolist '- DRIFT_GATE: on'
-envelope "$D/docs/cascade/envelope.md" '- DRIFT_GATE: on' '- DRIFT_ALLOW: lib/b.txt'; loop "$D"; s="$(stop "$D" "$ACCEPT")"
-t AC5 "$( refused "$s" && echo 1 || echo 0)" "an unsigned (working tree only) DRIFT_ALLOW is ignored: refused"
+envelope "$D/docs/cascade/envelope.md" '- DRIFT_GATE: on' '- DRIFT_ALLOW: lib/b.txt'; loop "$D"; stop "$D"
+ok=0; refused && names lib/b.txt && ok=1; [[ $ok -eq 1 ]] || show
+t AC5 "$ok" "DRIFT_ALLOW only in the working tree: refused naming lib/b.txt"
 
-# AC6
-D="$TMP/ac6"; mk "$D" list '- DRIFT_GATE: on'; loop "$D"; s="$(stop "$D" "$ACCEPT")"
-t AC6 "$( refused "$s" && [[ "$s" != *"signed edges remain"* ]] && echo 1 || echo 0)" \
-  "on + a signed list: refused, autopilot does not continue"
+# AC6 / AC6b
+D="$TMP/ac6"; mk "$D" list '- DRIFT_GATE: on'; loop "$D"; stop "$D"
+ok=0; refused && ! field all | grep -qF 'signed edges remain' && ok=1; [[ $ok -eq 1 ]] || show
+t AC6 "$ok" "a signed list: refused, not continued"
+stop "$D" active
+ok=0; ! field all | grep -qF 'signed edges remain' && field human | grep -qF 'DRIFT REFUSED' && ok=1; [[ $ok -eq 1 ]] || show
+t AC6b "$ok" "stop_hook_active with a signed list: not continued; the human is told DRIFT REFUSED"
 
 # AC7 — the autopilot edge gate
-D="$TMP/ac7"; mk "$D" list '- DRIFT_GATE: on'; loop "$D"
-cp "$D/docs/cascade/hop-state.md" "$TMP/before7"
-sed -e 's/^CURRENT_HOP: EXECUTE$/CURRENT_HOP: GENERATE/' -e 's/^CURRENT_SLICE: a$/CURRENT_SLICE: b/' "$TMP/before7" > "$TMP/after7"
-cp "$TMP/after7" "$D/docs/cascade/hop-state.md"
-o="$(cd "$D" && python3 -B tests/lib/autopilot.py "$TMP/before7" "$TMP/after7" "$D" 2>&1)"; rc=$?
-t AC7 "$([[ $rc -eq 1 && "$o" == *"scope gate"* && "$o" == *"lib/b.txt"* ]] && echo 1 || echo 0)" \
-  "autopilot EXECUTE a -> GENERATE b refuses: scope gate, lib/b.txt"
-[[ $rc -eq 1 && "$o" == *"scope gate"* ]] || echo "    $o"
-cp "$TMP/before7" "$D/docs/cascade/hop-state.md"; git -C "$D" checkout -q -- lib/b.txt; loop "$D"
-cp "$TMP/after7" "$D/docs/cascade/hop-state.md"
-o="$(cd "$D" && python3 -B tests/lib/autopilot.py "$TMP/before7" "$TMP/after7" "$D" 2>&1)"; rc=$?
-t AC7b "$([[ $rc -eq 0 ]] && echo 1 || echo 0)" "with lib/b.txt reverted the autopilot edge is allowed"
-[[ $rc -eq 0 ]] || echo "    $o"
+edge() {  # edge <dir> — run autopilot.py for EXECUTE a -> GENERATE b; sets rc and o
+  cp "$1/docs/cascade/hop-state.md" "$TMP/before"
+  sed -e 's/^CURRENT_HOP: EXECUTE$/CURRENT_HOP: GENERATE/' -e 's/^CURRENT_SLICE: a$/CURRENT_SLICE: b/' "$TMP/before" > "$TMP/after"
+  cp "$TMP/after" "$1/docs/cascade/hop-state.md"
+  o="$(cd "$1" && python3 -B tests/lib/autopilot.py "$TMP/before" "$TMP/after" "$1" 2>&1)"; rc=$?
+  cp "$TMP/before" "$1/docs/cascade/hop-state.md"
+}
+D="$TMP/ac7"; mk "$D" list '- DRIFT_GATE: on'; loop "$D"; edge "$D"
+ok=0; [[ $rc -eq 1 && "$o" == *"scope gate"* && "$o" == *"lib/b.txt"* ]] && ok=1; [[ $ok -eq 1 ]] || echo "    $o"
+t AC7 "$ok" "autopilot EXECUTE a -> GENERATE b refused: scope gate, lib/b.txt"
+git -C "$D" checkout -q -- lib/b.txt; loop "$D"; edge "$D"
+t AC7b "$([[ $rc -eq 0 ]] && echo 1 || { echo "    $o" >&2; echo 0; })" "lib/b.txt reverted: the autopilot edge is allowed"
+D="$TMP/ac7c"; mk "$D" list '- DRIFT_GATE: on' '- DRIFT_ALLOW: lib/b.txt'; loop "$D"; edge "$D"
+t AC7c "$([[ $rc -eq 0 ]] && echo 1 || { echo "    $o" >&2; echo 0; })" "a signed DRIFT_ALLOW lib/b.txt: the autopilot edge is allowed"
 
-# AC8 — files the edge machinery writes are never drift
-D="$TMP/ac8"; mk "$D" nolist '- DRIFT_GATE: on'; git -C "$D" checkout -q -- lib/b.txt
+# AC8
+D="$TMP/ac8"; mk "$D" nolist '- DRIFT_GATE: on'; git -C "$D" checkout -q -- lib VERSION
 echo '<!-- note -->' >> "$D/docs/cascade/hop-state.md"
 echo '- x' >> "$D/docs/cascade/05b-briefs.md"; echo '- x' >> "$D/docs/cascade/05b-briefs-archive.md"
-loop "$D"; s="$(stop "$D" "$ACCEPT")"
-t AC8 "$( ! refused "$s" && [[ "$s" != *"hop-state.md"* && "$s" != *"05b-briefs"* ]] && echo 1 || echo 0)" \
-  "hop-state.md and the briefs files: no refusal, the notice names none of them"
+loop "$D"; stop "$D"
+ok=0; passes && ! field all | grep -qE 'hop-state\.md|05b-briefs' && ok=1; [[ $ok -eq 1 ]] || show
+t AC8 "$ok" "only hop-state.md and the briefs files changed: passes, none named"
 
-# AC9
-D="$TMP/ac9"; mk "$D" nolist '- DRIFT_GATE: on'; printf '# spec\n\nno plan list\n' > "$D/docs/cascade/05b-a.md"
-loop "$D"; s="$(stop "$D" "$ACCEPT")"
-t AC9 "$( ! refused "$s" && echo 1 || echo 0)" "on, no In scope section: no refusal"
+# AC9 family
+D="$TMP/ac9"; mk "$D" oldspec '- DRIFT_GATE: on'
+loop "$D"; stop "$D"
+t AC9 "$(yn passes)" "a plan committed with no In scope section: passes"
+D="$TMP/ac9b"; mk "$D" nolist '- DRIFT_GATE: on'; printf '# spec\n\nno plan list\n' > "$D/docs/cascade/05b-a.md"; loop "$D"; stop "$D"
+t AC9b "$(yn refused)" "the section removed in the working tree only: refused"
+D="$TMP/ac9c"; mk "$D" nolist '- DRIFT_GATE: on'; printf '# spec\n\nno plan list\n' > "$D/docs/cascade/05b-a.md"
+git -C "$D" add docs/cascade/05b-a.md && git -C "$D" commit -qm "drop the list"; loop "$D"; stop "$D"
+t AC9c "$(yn refused)" "the section removed in a commit inside the hop: refused"
+
+# AC11 — a listed VERSION is in scope
+D="$TMP/ac11"; mk "$D" nolist; git -C "$D" checkout -q -- lib; loop "$D"; stop "$D"
+ok=0; ! field all | grep -qF 'VERSION' && ok=1; [[ $ok -eq 1 ]] || show
+t AC11 "$ok" "a listed VERSION is not named in the notice"
+
+# AC12 — a signed hop-state commit inside the hop
+D="$TMP/ac12"; mk "$D" nolist '- DRIFT_GATE: on'
+git -C "$D" add lib VERSION && git -C "$D" commit -qm build
+echo '<!-- signed -->' >> "$D/docs/cascade/hop-state.md"; git -C "$D" commit -qam "hop-state note"
+loop "$D"; stop "$D"
+ok=0; refused && names lib/b.txt && ok=1; [[ $ok -eq 1 ]] || show
+t AC12 "$ok" "a signed hop-state commit inside the hop does not hide lib/b.txt"
+
+# AC13 — the spec is not in the hop-open commit
+D="$TMP/ac13"; mk "$D" nospec '- DRIFT_GATE: on'; loop "$D"; stop "$D"
+ok=0; refused && field agent | grep -qF 'could not run' && ok=1; [[ $ok -eq 1 ]] || show
+t AC13 "$ok" "the spec is not in the hop-open commit: refused, could not run"
 
 # AC10
 ver="$(tr -d '[:space:]' < "$ROOT/VERSION")"

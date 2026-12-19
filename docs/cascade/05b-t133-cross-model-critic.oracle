@@ -1,0 +1,4 @@
+# t133-cross-model-critic frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+b9b41c306438b4ed81d72e8da5d86fb9f35c246f855a74d65d035f04f7ad4e6f  tests/ac/t133_cross_model_critic.sh
+run: bash tests/ac/t133_cross_model_critic.sh
+run: bash tests/mutants.sh

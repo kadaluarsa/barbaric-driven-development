@@ -1,4 +1,4 @@
 # t134-scope-drift-gate frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
-dd688ef3d05c84e5fee50a9d03a54548e32848e9a219d0d7579a5965b995dfae  tests/ac/t134_scope_drift_gate.sh
+b4e921a8cfb6aa6d61adfc687c63e3c155b1329837bc41cbd7602f8c7e11418c  tests/ac/t134_scope_drift_gate.sh
 run: bash tests/ac/t134_scope_drift_gate.sh
 run: bash tests/mutants.sh

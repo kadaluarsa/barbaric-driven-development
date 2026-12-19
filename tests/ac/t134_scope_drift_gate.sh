@@ -20,6 +20,14 @@
 #   AC12 a signed hop-state commit inside the hop does not hide an earlier commit
 #   AC13 the spec is not in the hop-open commit: refused, `could not run`
 #   AC10 release 3.5.27 or later; USAGE.md has DRIFT_GATE, DRIFT_ALLOW, DRIFT REFUSED; CHANGELOG names t134
+# Send-back 1 (LOOP 7/9, eight mutant survivors on guard and error paths):
+#   AC7d  autopilot: the scope gate cannot run: refused, names why (6905c3b1)
+#   AC13b the spec is not in the hop-open commit: --drift-block exits 2; the CLI and the agent name why (4960f131)
+#   AC14  no hop base: slice_base and hop_open return None with a reason (146584d5)
+#   AC15  the changed-paths query fails: --drift-block exits 2, the error names it (16b48f13, 4960f131)
+#   AC16  EXECUTE 10 (b: no slice) with an unlisted path: not refused (3b9f83f8, 63785da0)
+#   AC17  a reply that is not the accept edge: not refused (64a04e2e)
+#   AC18  a listed bare root file the slice deletes is in scope (4cfb0d8e; Decision 3 amended)
 # v2, after the critic (C1–C10, codex/gpt-6.3-astra): agent vs human text from the hook's JSON and a loop that must
 # pass (C8); AC2c–AC2e, AC7c (C9); AC5 names the product path (C7); AC6b (C6); AC9b, AC9c (C3); AC11 (C1); AC12 (C5);
 # AC13 (C4); AC1 also needs the DRIFT notice (C10).
@@ -61,6 +69,7 @@ mk() {
     oldspec) printf '# spec\n\nno plan list\n' > "$d/docs/cascade/05b-a.md" ;;
     *) printf "$PLAN" > "$d/docs/cascade/05b-a.md" ;;
   esac
+  [[ -n "${SEED:-}" ]] && echo seed > "$d/$SEED"   # SEED=<name>: a root file in the hop-open commit
   printf '# briefs\n' > "$d/docs/cascade/05b-briefs.md"; printf '# archive\n' > "$d/docs/cascade/05b-briefs-archive.md"
   git -C "$d" init -q && git -C "$d" add -A && git -C "$d" commit -qm init
   [[ "$kind" == nospec ]] && printf "$PLAN" > "$d/docs/cascade/05b-a.md"
@@ -189,6 +198,46 @@ t AC12 "$ok" "a signed hop-state commit inside the hop does not hide lib/b.txt"
 D="$TMP/ac13"; mk "$D" nospec '- DRIFT_GATE: on'; loop "$D"; stop "$D"
 ok=0; refused && field agent | grep -qF 'could not run' && ok=1; [[ $ok -eq 1 ]] || show
 t AC13 "$ok" "the spec is not in the hop-open commit: refused, could not run"
+
+# Send-back 1
+sedit() { sed "$1" "$2" > "$2.tmp" && mv "$2.tmp" "$2"; }   # portable in-place edit (GNU and BSD sed)
+gate() {  # gate <dir> — the CLI on the slice's spec; sets rc and err
+  err="$(cd "$1" && python3 -B tests/lib/watchdog.py "$1" --drift-block docs/cascade/05b-a.md 2>&1 >/dev/null)"; rc=$?
+}
+# AC14 — slice_base says why it has no base
+D="$TMP/ac14"; mk "$D" nolist '- DRIFT_GATE: on'; git -C "$D" rm -q --cached docs/cascade/hop-state.md; git -C "$D" commit -qm "untrack hop-state"
+o="$(cd "$D" && python3 -B -c 'import sys; sys.path.insert(0, "tests/lib"); from affected import slice_base, hop_open; b, w = slice_base("."); h, v = hop_open("."); print(b is None and bool(w) and h is None and bool(v), w)')"
+ok=0; [[ "$o" == True* ]] && ok=1; [[ $ok -eq 1 ]] || echo "    $o"
+t AC14 "$ok" "no hop base: slice_base and hop_open return None and say why"
+# AC15 — the changed-paths query fails
+D="$TMP/ac15"; mk "$D" nolist '- DRIFT_GATE: on'; echo junk > "$D/.git/index"; gate "$D"
+ok=0; [[ $rc -eq 2 && "$err" == "error: changed paths cannot be read (git diff failed"* ]] && ok=1; [[ $ok -eq 1 ]] || echo "    rc=$rc $err"
+t AC15 "$ok" "the changed-paths query fails: --drift-block exits 2, error names it"
+# AC13b — the reason reaches the CLI and the agent
+D="$TMP/ac13b"; mk "$D" nospec '- DRIFT_GATE: on'; gate "$D"
+ok=0; [[ $rc -eq 2 && "$err" == "error: docs/cascade/05b-a.md is not in the hop-open commit"* ]] && ok=1; [[ $ok -eq 1 ]] || echo "    rc=$rc $err"
+loop "$D"; stop "$D"; field agent | grep -qF 'docs/cascade/05b-a.md is not in the hop-open commit' || { ok=0; show; }
+t AC13b "$ok" "the spec is not in the hop-open commit: exit 2; the CLI and the agent name why"
+# AC16 — stage 10 is never gated
+D="$TMP/ac16"; mk "$D" nolist '- DRIFT_GATE: on'
+sedit 's/^CURRENT_STAGE: 05b$/CURRENT_STAGE: 10/' "$D/docs/cascade/hop-state.md"; git -C "$D" commit -qm "stage 10" -- docs/cascade/hop-state.md
+stop "$D"; t AC16 "$(yn passes)" "EXECUTE 10 with a changed unlisted path: not refused"
+# AC16b — no slice is never gated
+D="$TMP/ac16b"; mk "$D" nolist '- DRIFT_GATE: on'
+sedit 's/^CURRENT_SLICE: a$/CURRENT_SLICE: /' "$D/docs/cascade/hop-state.md"; git -C "$D" commit -qm "no slice" -- docs/cascade/hop-state.md
+stop "$D"; t AC16b "$(yn passes)" "EXECUTE 05b with no slice: not refused"
+# AC17 — only the accept edge is gated
+D="$TMP/ac17"; mk "$D" nolist '- DRIFT_GATE: on'; loop "$D"; ACCEPT="Done. STITCH NEEDED: review spec+plan for stage 05b." stop "$D"
+t AC17 "$(yn passes)" "a reply that is not the accept edge: not refused"
+# AC7d — the autopilot gate refuses when the scope gate cannot run
+D="$TMP/ac7d"; mk "$D" list '- DRIFT_GATE: on'; git -C "$D" checkout -q -- lib/b.txt
+git -C "$D" rm -q --cached docs/cascade/05b-a.md; git -C "$D" commit -q --amend -m init; loop "$D"; edge "$D"
+ok=0; [[ $rc -eq 1 && "$o" == *"scope gate could not run"* && "$o" == *"not in the hop-open commit"* ]] && ok=1; [[ $ok -eq 1 ]] || echo "    $o"
+t AC7d "$ok" "autopilot: the scope gate cannot run: refused, names why"
+# AC18 — a listed bare root file the slice deletes is in scope
+D="$TMP/ac18"; SEED=NOTES PLAN='# spec\n\n## In scope this execute\n\n- [ ] `lib/a.txt`\n- [ ] `VERSION`\n- [ ] `NOTES` (deleted)\n' mk "$D" nolist '- DRIFT_GATE: on'
+git -C "$D" checkout -q -- lib/b.txt; rm "$D/NOTES"; loop "$D"; stop "$D"
+t AC18 "$(yn passes)" "a listed bare root file the slice deletes: not refused"
 
 # AC10
 ver="$(tr -d '[:space:]' < "$ROOT/VERSION")"

@@ -3,6 +3,8 @@
 Stage 05b, slice `t134-scope-drift-gate`, kind feature. Brief: `docs/cascade/05b-briefs.md` (t134). Release 3.5.27.
 Source: an external review of the pack (2026-12-19), claim 1 ("creative compliance"), part 1.
 v2 answers the spec critic (C1–C10, `codex/gpt-6.3-astra`) in `docs/cascade/05b-t134-scope-drift-gate-critique.md`.
+v3 is send-back 1 (human, 2026-12-19): eight mutant survivors; see `## Send-back 1`. It amends Decision 3 and adds
+AC7d, AC13b, AC14–AC18.
 
 ## Summary
 
@@ -40,7 +42,7 @@ the files the edge machinery itself writes.
 |---|---|---|
 | 1 | The gate is on when `- DRIFT_GATE: on` is the last such line inside an EDIT block in `docs/cascade/envelope.md` at HEAD **or** in the working tree (not a line with `{{`, never from the environment). | The t133 rule: an unsigned edit can make the gate stricter, never turn a committed `on` off. No line: no new refusal (I18). C2: the brief made a `DRIFT_ALLOW` line the switch; then an unsigned removal of the allow line would turn the gate off. A separate on-wins switch keeps loosening and tightening apart. |
 | 2 | `- DRIFT_ALLOW: <glob> <glob> …` (space-separated) inside an EDIT block counts only when HEAD and the working tree give the same text (the `MUTANTS_MAX` rule). Otherwise the allow list is empty. A glob matches as the plan's entries do (`watchdog.covered`): `x/` is a prefix, `*` is `fnmatch`, else an exact path. | An allow list loosens the gate, so only a committed, signed one counts. |
-| 3 | The plan parser also takes a backticked token with no `/` and no extension when it names a file or directory that exists at the root (for example `VERSION`). This changes the notice too. | C1: `VERSION` is in every release slice's list, and the parser drops it today; that is most of the "noise" the brief names. |
+| 3 | The plan parser takes every backticked token that has no whitespace and does not start with `-` (`PATHLIKE`), also one with no `/` and no extension (for example `VERSION`, `NOTES`), whether or not it exists. Such a token covers only the exact root path of that name. This changes the notice too. | C1: `VERSION` is in every release slice's list, and the parser drops it today; that is most of the "noise" the brief names. Send-back 1 (`4cfb0d8e`): v2 kept a bare token only when it exists at the root, so a listed root file that the slice deletes was refused. A bare token can only cover a path of the same name, which the plan named, so the exists check adds no safety. |
 | 4 | The built-in exemptions add `docs/cascade/hop-state.md`, `docs/cascade/05b-briefs.md` and `docs/cascade/05b-briefs-archive.md`, for the notice and the gate. | The edge machinery writes them, never the slice: the autopilot edge changes `hop-state.md` before its gate runs, and `goal.sh reset` moves briefs (t102). |
 | 5 | For the gate (not the notice) the plan is the spec's `## In scope this execute` as committed at the commit that opened this EXECUTE state (`affected.hop_open`: the oldest commit of the newest run of the current hop state), never the working tree. The diff base is `affected.slice_base` (t130). | C3: an edit to the spec during EXECUTE cannot widen or remove the scope. C5: a signed hop-state edit inside the hop does not hide earlier commits. After an autopilot send-back, the plan is the one that opened the new EXECUTE (it may list more), and the base is the first build of the chain. |
 | 6 | When the gate is on, `tests/lib/watchdog.py <root> --drift-block <spec>` prints the blocking paths (the drift list minus `DRIFT_ALLOW` matches), one per line, exit 0. It exits 2 with `error: <why>` on stderr when it cannot judge: no hop base, the spec is not in the open commit, or the changed-paths query fails. A spec in the open commit with no `## In scope this execute` gives no paths, exit 0. Gate off: no output, exit 0. | C4: a check that cannot run must not read as clean. An old spec with no list (t84 AC8d) is a known answer, not an error. |
@@ -87,8 +89,8 @@ flowchart LR
 ### R2. `tests/lib/watchdog.py`
 
 - Add the three paths of Decision 4 to `EXEMPT`.
-- In `in_scope`, also keep a `PATHLIKE` token with no `/` and no extension when `os.path.exists(<root>/<token>)`
-  (Decision 3). `in_scope` gets the root (a new keyword argument; existing callers pass it).
+- In `in_scope`, keep every `PATHLIKE` token (Decision 3): the condition is `PATHLIKE.match(tok)` only. Remove
+  `NAME_EXT` if nothing else uses it.
 - Add `drift_gate(root) -> tuple[bool, list[str]]` (Decisions 1, 2) and `drift_block(root, spec)` (Decisions 5, 6):
   the plan from `git show <hop_open>:<spec>`, the changed paths since `slice_base`, the exemptions, the allow list.
   It raises a `ValueError(<why>)` for the error cases of Decision 6.
@@ -173,12 +175,45 @@ gets `STITCH NEEDED: accept execute for stage 05b, or send back.` "Refused" mean
 - **AC11** no setting: the notice does not name `VERSION` (listed in the plan) (C1).
 - **AC12** on: `lib/b.txt` committed, then a signed hop-state commit that keeps the hop: refused, naming `lib/b.txt`
   (C5).
-- **AC13** on, the spec is not in the commit that opened the hop: refused, with `could not run`.
+- **AC13** on, the spec is not in the commit that opened the hop: refused, with `could not run`. **AC13b** the same
+  fixture: `watchdog.py <root> --drift-block <spec>` exits 2 with `error: docs/cascade/05b-a.md is not in the hop-open
+  commit` on stderr, and the agent's text names that reason.
+- **AC14** a repo whose hop-state file is not committed: `affected.slice_base` and `affected.hop_open` return `None`
+  with a reason that is not empty.
+- **AC15** on, a corrupt git index: `--drift-block` exits 2 with `error: changed paths cannot be read (git diff
+  failed` on stderr.
+- **AC16** on, EXECUTE 10 with slice `a` and an unlisted changed path: not refused. **AC16b** EXECUTE 05b with an
+  empty slice: not refused.
+- **AC17** on, an unlisted changed path, a reply that is not the accept edge: not refused.
+- **AC7d** on + a signed list, the spec not in the hop-open commit: `tests/lib/autopilot.py` exits 1 with `scope gate
+  could not run` and `not in the hop-open commit`.
+- **AC18** on, the plan lists `NOTES` (a root file in the hop-open commit) and the slice deletes it: not refused.
 - **AC10** release 3.5.27 or later in `VERSION`, the three manifests and README; USAGE.md has `DRIFT_GATE`,
   `DRIFT_ALLOW` and `DRIFT REFUSED`; CHANGELOG.md names t134.
 
-AC2, AC2b, AC2c, AC3, AC7b, AC7c and AC9 pass before the slice (guards: nothing refuses today). Every other AC fails
-before the slice. A scratch prototype of R1 to R4 (not committed) passed every AC except AC10.
+AC2, AC2b, AC2c, AC3, AC7b, AC7c, AC9, AC16, AC16b, AC17 and AC18 pass before the slice (guards: nothing refuses
+today). Every other AC fails before the slice. A scratch prototype of R1 to R4 (not committed) passed every AC except AC10.
+
+## Send-back 1
+
+The human sent EXECUTE 1 back (2026-12-19, LOOP 7/9): eight mutant survivors on guard and error paths that the oracle
+never reached. The first build is kept on branch `t134-build-1` (`8f56152`); main was rewound to `b13b4f9`. Each new
+check was run against that build (pass) and against the build with the one mutant applied (fail), in a scratch
+worktree.
+
+| Survivor | Mutant | The check that kills it |
+|---|---|---|
+| `146584d5` | `tests/lib/affected.py:134` delete `return base, why` (in `slice_base`) | AC14: the reason is empty |
+| `16b48f13` | `tests/lib/watchdog.py:227` delete `raise ValueError("changed paths cannot be read …")` | AC15: the error is a `TypeError` text, not `changed paths cannot be read` |
+| `3b9f83f8` | `.claude/hooks/stop_guard.py:187` `or` → `and` (`stage == "10" or not slice_`) | AC16, AC16b: refused |
+| `4960f131` | `tests/lib/watchdog.py:251` delete the `error:` print | AC13b, AC15, AC7d: the reason is missing |
+| `4cfb0d8e` | `tests/lib/watchdog.py:140` `and` → `or` (the plan parser) | Decision 3 amended: the condition is `PATHLIKE` only, so the mutated operator is gone; AC18 pins the behaviour |
+| `63785da0` | `.claude/hooks/stop_guard.py:188` delete `return [], ""` (stage 10 / no slice) | AC16, AC16b: refused |
+| `64a04e2e` | `.claude/hooks/stop_guard.py:185` delete `return [], ""` (not the accept edge) | AC17: refused |
+| `6905c3b1` | `tests/lib/autopilot.py:343` delete `return "scope gate could not run: …"` | AC7d: the edge is allowed |
+
+With Decision 3 applied to the kept build, every AC passes, and t84, t81 and t130 stay green. The re-EXECUTE reuses
+`t134-build-1` and changes only the parser line (R2).
 
 ## Out of Scope
 

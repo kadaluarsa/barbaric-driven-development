@@ -168,10 +168,8 @@ def cross_model_on(root: str) -> bool:
                 if m and "{{" not in line:
                     got = m.group(1)
         return got
-    try:
-        now = last(open(os.path.join(root, ENVELOPE), encoding="utf-8", errors="replace").read())
-    except OSError:
-        now = ""
+    path = os.path.join(root, ENVELOPE)
+    now = last(open(path, encoding="utf-8", errors="replace").read()) if os.path.isfile(path) else ""
     rc, head = git(root, "show", f"HEAD:{ENVELOPE}")
     return now == "on" or (rc == 0 and last(head) == "on")
 
@@ -196,10 +194,9 @@ def family(model: str) -> str:
 def cross_model(root: str, crit: str, first: str | None, results: list[tuple[bool, str]]) -> None:
     """t133: a critic of another model family than every builder of this hop — counted only when the human signed
     `- CRITIC_CROSS_MODEL: on`; otherwise one NOTE line, never a check. Never passes on an error."""
-    err = ""
     try:
         import builders as _builders   # noqa: PLC0415  (sibling: tests/lib ships as one directory)
-        hop_builders: list[str] | None = _builders.builders(root)
+        hop_builders, err = _builders.builders(root), ""
     except Exception as e:   # noqa: BLE001
         hop_builders, err = None, f"{type(e).__name__}: {e}"
     line, who = critic_of(crit)

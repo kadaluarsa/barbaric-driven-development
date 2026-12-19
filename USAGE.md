@@ -189,6 +189,7 @@ Plugin: `claude plugin update bdd@bdd`, then in each repo `bash "$(claude plugin
 | `scope: …` / DRIFT log entry | changed paths fall outside the plan's scope list | review the diff; this is a notice, not a failing test |
 | `DSHARP THEATER D2` | D2's twin passed — its test can't fail | fix the test |
 | `CRITIQUE k/n`, k<n | a 05b spec reached its edge without a committed, fully answered critique (or without its before/after diagram and trade-offs table) | run the spec critic, commit its rows verbatim, answer each one, re-run `bash tests/critique.sh` |
+| `FAIL    critic …` (CRITIC_CROSS_MODEL on) | the critique has no single `critic: <host>/<model>` line from the rows commit, or the critic is a builder's model family, or no builder is recorded | run the critic on another family (§B33), write its line with the rows, or `bash tests/handover.sh --as <host>/<model>` |
 | `CRITIQUE n/a` | not a GENERATE 05b hop | nothing |
 | `DIVERGE k/n — waiting on your choice` | a `[diverge]` slice's options are ready | read them, name one; approve the dialog |
 | `DIVERGE k/n`, k<n | a `[diverge]` slice's options are incomplete, copied, rewritten, or the pick is unsigned/uncommitted | fix what the FAIL line names; the pick is always yours |
@@ -1025,3 +1026,36 @@ There are two kinds of send-back. The human send-back does not change.
   still read at the commit that opened this hop.
 - **Needs t131** (3.5.23): the gate's validators read the pre-edge hop, so the trigger fires through the real
   pre-commit.
+
+### B33. A critic from another model family (t133)
+
+A fresh critic (t57) clears the author's assumptions, not the model's: a critic of the builder's own model family shares
+its blind spots. Every critique now names its critic on exactly one line above `## Brief`, written in the same commit
+as the critic's rows:
+
+    critic: codex/gpt-6.3-astra
+
+**The requirement is yours to switch on.** Sign `- CRITIC_CROSS_MODEL: on` in the EDIT block of
+`docs/cascade/envelope.md`. `on` at HEAD or in the working tree wins, so an unsigned edit can tighten the gate but never
+turn a committed `on` off. When on, `bash tests/critique.sh` adds one counted check and fails with one of:
+
+- `critic: <host>/<model> line is missing or malformed` — none, two or more, or no `/`.
+- `critic: line is not in the rows commit` — added or changed after the rows were committed.
+- `critic … has no model family` — the model is `unknown` or empty.
+- `no builder with a model family is recorded for this hop` — run `bash tests/handover.sh --as <host>/<model>`.
+- `critic family <f> is a builder's family` — the family is the model id in lower case up to its first `-`
+  (`claude-opus-5-5` and `claude-sonnet-5-5` are both `claude`; `gpt-5-codex` is `gpt`).
+- `builders cannot be read` — it never passes on an error.
+
+Unsigned, it prints one `NOTE    critic: …; builders: …` line and adds no check, so `CRITIQUE k/n` is unchanged.
+The builders are the hop's `.cascade/builders` lines (t90). **The critic does not record itself**: it is read-only and
+never runs `handover.sh`; a critic that records itself fails the check (a false refusal, never a false pass).
+
+Run the critic on another host, read-only, with the canonical critic brief (`docs/cascade/product-e2e-gre-pipeline.md`,
+"Spec critic"):
+
+    codex exec --sandbox read-only -o /tmp/critic.md "You are an independent critic. … Slice: <slug> …"
+
+Then copy its `## Brief` and `## Spec` tables verbatim under the `critic:` line and commit before answering.
+**Limit:** the `critic:` line is a claim, like `handover.sh --as`. The gate makes it explicit, committed before the
+answers and checked against the builders; it cannot prove which model wrote the rows.

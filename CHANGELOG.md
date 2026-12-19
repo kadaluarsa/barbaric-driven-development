@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.5.26 — 2026-12-19
+
+The spec critic can be required to be another model family than the builder. (05b t133-cross-model-critic)
+
+- **The record.** A critique names its critic on one line above `## Brief`, `critic: <host>/<model>`, in the same
+  commit as the critic's rows. Unsigned, `tests/critique.sh` prints it in a `NOTE` line with the hop's builders and
+  adds no check.
+- **The requirement.** With `- CRITIC_CROSS_MODEL: on` signed in the envelope's EDIT block (at HEAD or in the
+  working tree: on wins), the gate adds one check: exactly one `critic:` line, unchanged since the rows commit, whose
+  model family (the id up to its first `-`) is no family of this hop's builders (`.cascade/builders`, t90). Each
+  failure names its cause; an unreadable builders module fails closed.
+- **Docs.** USAGE.md §B33 runs the critic on another host (`codex exec --sandbox read-only`). This slice's own critic
+  was `codex/gpt-6.3-astra`.
+
 ## 3.5.25 — 2026-12-18
 
 A 05b loop runs the mutants once, not two times. (05b t132-regress-dup-mutants)

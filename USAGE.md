@@ -1083,3 +1083,39 @@ When it refuses, the Stop hook sends the agent `DRIFT REFUSED: <n> changed path(
 does not continue autopilot), and the autopilot edge gate refuses with `scope gate: …`. A check that cannot run (no
 hop-open commit, the spec not in it) refuses with `could not run`. The fixes: revert the path, send the slice back to
 GENERATE to list it, or add it to `DRIFT_ALLOW`. Your own signed hop-state edge is not gated: the edge is yours.
+
+### B35. Many red twins and a case count (t135)
+
+One red twin proves a check can fail on one input. It does not prove the check catches the next tier a slice adds.
+A law may now hold more than one `break:` line, one per bug its check must catch:
+
+    ### D7 — balance MUST NOT go negative
+    check:  bash tests/inv/D7_balance.sh
+    break:  TIER=standard OVERDRAFT=1 bash tests/inv/D7_balance.sh
+    break:  TIER=vip OVERDRAFT=1 bash tests/inv/D7_balance.sh
+    cases:  1000
+
+- **Every twin must fail.** `tests/dsharp_strength.sh` runs the twins in file order, after the check passes, each with
+  stdin from `/dev/null`. The first one that passes stops the run: `THEATER   D7  <law>  — red twin 2 of 2 passed,
+  validator cannot fail: <that twin>`. All fail: `GREEN     D7  <law>  (twins 2/2)`. A one-twin law prints what it
+  printed before.
+- **`cases: <n>`** says the check is a property test over `n` generated inputs. The verdict shows it:
+  `(twins 2/2, cases 1000)`, or `(cases 1000)` for one twin. It must be a whole number above 0, else a `WARNING` and a
+  metadata error. The pack reports the number; it never runs a generator and cannot see how many inputs the test
+  really makes. `cases:` is human-owned, like `break:`.
+- **Every reader sees every twin**: the verdict cache key, the goal-cache key, the nightly `--part`/`--join` hash, the
+  law-to-file map, the retirement guard, and the pre-commit hook (a new `tests/inv/` file is the law's own when any of
+  its twins names it). `laws.py --declared` still prints twin 1; `--twins` prints `id|k|twin` for every twin,
+  `--cases` prints `id|n`, `--notes` the laws with one twin and no `cases:`. The Gradle harness proves one-twin laws
+  only; a law with more twins is scored by its own commands.
+- **The lint note.** `tests/lint.sh` prints `NOTE    <id>  <law> — one red twin and no cases:: one failing input
+  (USAGE.md §B35)` for such a law. It never fails the lint.
+
+Shapes of a property-test check (each prints its own count; `cases:` repeats it for the reader):
+
+- pytest with hypothesis: `@settings(max_examples=1000) @given(st.integers())` on the test, check
+  `python3 -m pytest tests/inv/test_D7.py -q`.
+- jqwik on the JVM: `@Property(tries = 1000)`, check `./gradlew test --tests 'shop.BalanceProperties'`.
+- bash: a loop over generated inputs, `for i in $(seq 1000); do ./bin/balance "$((RANDOM - 16384))" || exit 1; done`.
+
+More twins prove the check catches more known bugs. A tier no one wrote a twin for is still the ceiling (AUDIT.md).

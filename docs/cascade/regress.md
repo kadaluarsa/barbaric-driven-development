@@ -166,3 +166,6 @@ REGRESS: bash tests/ac/t132_regress_dup_mutants.sh
 ### t133-cross-model-critic
 REGRESS: bash tests/ac/t133_cross_model_critic.sh
 REGRESS: bash tests/ac/t57_spec_critic.sh
+
+### t134-scope-drift-gate
+REGRESS: bash tests/ac/t134_scope_drift_gate.sh

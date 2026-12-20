@@ -212,7 +212,7 @@ def file_parts(root: str, law: dict) -> list[tuple[str, bool]]:
         p = p[2:] if p.startswith("./") else p.lstrip("/")
         if p:
             out.append((p, os.path.isdir(os.path.join(root, p))))
-    for cmd in ((law.get("check") or ""), (law.get("break") or "")):
+    for cmd in [law.get("check") or ""] + (law.get("breaks") or [law.get("break") or ""]):   # t135: every twin
         try:
             toks = shlex.split(cmd)
         except ValueError:

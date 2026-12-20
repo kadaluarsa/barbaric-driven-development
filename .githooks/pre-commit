@@ -112,14 +112,15 @@ while IFS= read -r f; do
   if [[ "$laws_read" -eq 0 ]]; then
     # Every declared law in either form, envelope and shards (t67). Laws that cannot be read (a duplicate id)
     # count every id as declared, so the file is blocked rather than waved through.
-    laws_out="$(python3 -B "$ROOT/tests/lib/laws.py" "$ROOT/docs/cascade/envelope.md" --declared --shards "$ROOT/docs/cascade/laws" 2>/dev/null)" \
-      || laws_unreadable=1
+    laws_out="$(python3 -B "$ROOT/tests/lib/laws.py" "$ROOT/docs/cascade/envelope.md" --declared --shards "$ROOT/docs/cascade/laws" 2>/dev/null \
+      && python3 -B "$ROOT/tests/lib/laws.py" "$ROOT/docs/cascade/envelope.md" --twins --shards "$ROOT/docs/cascade/laws" 2>/dev/null)" \
+      || laws_unreadable=1   # t135: --twins adds id|k|twin for every red twin, so a twin's own file is named too
     laws_read=1
   fi
   why=""
   for id in "${ids[@]}"; do
     if [[ "$laws_unreadable" -eq 1 ]]; then law="${id}|(laws unreadable)"
-    else law="$(grep -E "^${id}\|" <<<"$laws_out" | head -1 || true)"; fi
+    else law="$(grep -E "^${id}\|" <<<"$laws_out" | tr '\n' ' ' || true)"; fi
     [[ -n "$law" ]] || continue                       # an id no law declares: a new law's test
     named=0
     read -ra toks <<<"${law//|/ }"

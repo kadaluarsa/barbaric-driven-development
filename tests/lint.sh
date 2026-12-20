@@ -120,4 +120,10 @@ bash "$ROOT/tests/lib/workflow_yaml.sh" "$ROOT" || fail=1
 # would hide the end of the brief (its Done when, Out of scope and send-back notes).
 python3 -B "$ROOT/tests/lib/briefs.py" "$ROOT" lines || fail=1
 
+# t135: a law with one red twin and no cases: proves its check can fail on one input. A note, never a failure.
+python3 -B "$ROOT/tests/lib/laws.py" "$ROOT/docs/cascade/envelope.md" --notes --shards "$ROOT/docs/cascade/laws" 2>/dev/null \
+  | while IFS='|' read -r nid nlaw nwhy; do
+      [[ -n "$nid" ]] && echo "NOTE    $nid  $nlaw — $nwhy: one failing input (USAGE.md §B35)"
+    done
+
 [[ "$fail" -eq 0 ]] && echo "LINT clean" || { echo "LINT red"; exit 1; }

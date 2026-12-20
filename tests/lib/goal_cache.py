@@ -102,7 +102,7 @@ def law_keys(root: str, envelope: str, cdir: str, lines: list[str]) -> dict[str,
     for i, law in enumerate(laws):
         check = (law.get("check") or "").strip()
         if check in lines and check not in want:
-            want[check] = [ "L", str(i), str(law.get("id") or ""), check, (law.get("break") or "").strip(),
+            want[check] = [ "L", str(i), str(law.get("id") or ""), check, "\x1e".join(law.get("breaks") or [(law.get("break") or "").strip()]),
                             (law.get("path") or "").strip()]
     if not want:
         return {}

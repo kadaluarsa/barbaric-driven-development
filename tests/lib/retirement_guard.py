@@ -127,6 +127,9 @@ def verdict(root: str, rev: str, law: dict, tmp: str) -> str:
         return "RED"
     if ok(law["break"]):
         return "THEATER"
+    for twin in (law.get("breaks") or [])[1:]:   # t135: every later red twin must fail too
+        if ok(twin):
+            return "THEATER"
     return "GREEN"
 
 

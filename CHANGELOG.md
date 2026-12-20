@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.5.28 — 2026-12-20
+
+A law may hold many red twins and a declared case count. (05b t135-law-twin-breadth)
+
+- **Many twins.** Every `break:` line of a law is a red twin. Every one must fail for GREEN (`(twins n/n)`); the first
+  that passes is THEATER and is named (`red twin k of n passed`). A one-twin law prints what it printed before.
+- **`cases: <n>`** (human-owned) reports a property test's input count in the verdict; a value that is not a whole
+  number above 0 is a metadata error.
+- **Every reader sees every twin:** the verdict cache and goal-cache keys, the nightly join hash, the law-to-file map,
+  the retirement guard and the pre-commit hook. The Gradle harness proves one-twin laws only.
+- **Lint note.** `tests/lint.sh` prints a NOTE, never a failure, for a law with one twin and no `cases:` (USAGE.md §B35).
+
 ## 3.5.27 — 2026-12-19
 
 A signed scope gate refuses an accept edge with a changed path the plan does not list. (05b t134-scope-drift-gate)

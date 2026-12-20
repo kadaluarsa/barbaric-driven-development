@@ -1,6 +1,7 @@
 # 05b — `t135-law-twin-breadth`: a law may have many red twins and a declared case count
 
 Stage 05b, slice `t135-law-twin-breadth`, kind feature. Brief: `docs/cascade/05b-briefs.md` (t135). Release 3.5.28.
+Spec v2: answers the critique C1–C10 (`docs/cascade/05b-t135-law-twin-breadth-critique.md`).
 Source: an external review of the pack (2026-12-19), claim 1 ("creative compliance"), part 2.
 
 ## Summary
@@ -23,6 +24,9 @@ with one twin and no `cases:`. It never fails for it. A law with one twin prints
 | A nightly part stores only the status; the join rebuilds the verdict line from it | `tests/dsharp_strength.sh` (`--part` writes `res.<i>`, `--join` reads `head -1`) |
 | `break:` and `retired:` lines are human-owned; reason/path/tier are not | `tests/lib/laws.py:38` (`PROTECTED`) |
 | The ceiling is named, not tested | `AUDIT.md:198-202` |
+| Three more readers decide with the break, not only report it: the retirement guard scores a law with `law["break"]`; the goal cache keys a law with it; the pre-commit hook allows a new `tests/inv/` file only when the law's `--declared` line names it | `tests/lib/retirement_guard.py:130`; `tests/lib/goal_cache.py:107`; `.githooks/pre-commit:115-131` |
+| A nightly join compares a hash of the `--declared` output only | `tests/dsharp_strength.sh` (`LAWS_SHA`, `scored other laws than these`) |
+| t68's red twin edits the exact text `if ok(law["break"]):` / `return "THEATER"` in the retirement guard | `tests/ac/t68_law_retirement.sh:195` |
 | t56 is red before this slice: its fixture expects `DSHARP 3/4`, but `--root` also counts this repo's shard law D1 | `bash tests/ac/t56_dsharp_parallel.sh` on `5f35364`: FAIL AC1, FAIL AC6 (all-green set) |
 
 ## Domain Laws in Force
@@ -43,11 +47,15 @@ with one twin and no `cases:`. It never fails for it. A law with one twin prints
 | 5 | `cases:` must be a whole number above 0. Any other value prints `WARNING   <id>  cases: "<value>" is not a whole number above 0` and counts as a metadata error (the exit is 1, as for a bad `reason:`). `cases:` is reported, never checked against the test. | A declared count that is not a number is a wrong claim about the law. The pack does not run fuzzers (Out of Scope). |
 | 6 | `cases:` is a human-owned line: `PROTECTED` gets `cases`. | It is a claim about how strong the law is, like `break:`. |
 | 7 | The cache key, the named files and the env names of a law read every twin. `dsharp_strength.sh` passes the twins joined with the RS byte (`\x1e`) in the break column of its key rows; `verdict_cache.py` splits on it for `named_files`. With one twin the column is the same as today, so stored keys stay valid. | A changed twin must never reuse a stored GREEN. Today a change to a twin that is not the last one is not seen. |
+| 7b | The nightly `laws` hash (`LAWS_SHA`) is the hash of the `--declared`, `--twins` and `--cases` outputs together. A join after a change to any twin or `cases:` prints `FATAL     join: … scored other laws than these`. | C3: a part scored with other twins is not this run. |
 | 8 | The Gradle harness gets only one-twin laws. A law with more twins is scored by its own commands. | The harness proves one twin from one build; it would call a law GREEN with a passing second twin. |
 | 9 | A nightly part writes the index of the passing twin on a second line of a THEATER result; the join reads it. | The joined report must print the same THEATER line as a full run (t69: same bytes for the same verdicts). |
 | 10 | `affected.file_parts` reads every twin. | A file that only twin 2 names is a file the law depends on. |
 | 11 | `tests/lint.sh` prints `NOTE    <id>  <law> — one red twin and no cases:: one failing input (USAGE.md §B35)` for each `--notes` line. It never sets the lint to red. | The brief: a note, never a failure. No install gets a new refusal (I18). |
-| 12 | `goal_cache.law_keys` is not changed. Its key for a multi-twin law then differs from the scorer's key, so a goal line equal to that law's check always misses the cache. A miss runs the line; it never reuses a verdict. | The safe direction; one less file to change. |
+| 12 | `goal_cache.law_keys` passes the twins joined with RS in its break column, as the scorer does (Decision 7). With one twin the column is the same as today. | C6: the goal cache compares its key with its own stored PASS, so a key that does not read twin 2 never misses when twin 2 changes. |
+| 13 | `retirement_guard.verdict` scores every twin: the `law["break"]` run stays as it is, then twins 2 to n run; the first that passes is THEATER. | C2: the guard must not call a law GREEN that the scorer calls THEATER. t68's red twin edits the twin-1 text, so it stays. |
+| 14 | `.githooks/pre-commit` reads `--twins` with `--declared`, and matches the new file against every line of the law's id. A new `tests/inv/` file that only twin k names is the law's own file. A file that no command of the law names is still refused. | C7: today the last twin names its file; with twin 1 in `--declared`, a file of twin 2 or 3 would be refused. This keeps the written rule ("a new file … that its commands do not name"), and refuses no more and no less. |
+| 15 | A law that the Gradle harness proves GREEN gets its line from `res_for`, so `cases:` shows there too. | C9: the harness path wrote a plain GREEN line. |
 
 ## Before vs after
 
@@ -63,10 +71,11 @@ flowchart LR
   L[law: check + break 1 + break 2 + cases: 500] --> P[laws.py: break = break 1, breaks = both, cases = 500]
   P --> C{check passes?}
   C -->|no| R[RED, as today]
-  C -->|yes| T[run break 1, then break 2]
-  T -->|one exits 0| TH[THEATER — red twin k of 2 passed: that twin]
+  C -->|yes| T[run break 1, then break 2, in order]
+  T -->|break k exits 0: stop, the next twins do not run| TH[THEATER — red twin k of 2 passed: that twin]
   T -->|all fail| G[GREEN  twins 2/2, cases 500]
-  P --> K[cache key, named files, law-to-file map: every twin]
+  P --> K[cache key, goal-cache key, nightly laws hash, named files, law-to-file map: every twin]
+  P --> RG[retirement guard and pre-commit hook: every twin]
   P --> N[lint NOTE when one twin and no cases:]
 ```
 
@@ -93,8 +102,9 @@ flowchart LR
 - Read every twin (`--twins`) and every `cases:` (`--cases`) after the `--declared` read. bash 3.2: no associative
   arrays.
 - `score_one` runs every twin (Decision 3); `res_for` prints the lines of Decision 4.
-- The key rows give the joined twins (Decision 7). The harness rows leave out a law with more than one twin
-  (Decision 8). `--part` and `--join` carry the twin index (Decision 9).
+- The key rows give the joined twins (Decision 7). `LAWS_SHA` reads every twin and `cases:` (Decision 7b). The
+  harness rows leave out a law with more than one twin (Decision 8); a harness GREEN prints through `res_for`
+  (Decision 15). `--part` and `--join` carry the twin index (Decision 9).
 - The `cases:` check of Decision 5, for every law.
 - Update the header comment.
 
@@ -110,6 +120,12 @@ flowchart LR
 ### R5. `tests/lint.sh`
 
 - The note of Decision 11, before the final verdict.
+
+### R5b. The readers that decide
+
+- `tests/lib/goal_cache.py` `law_keys`: the joined twins (Decision 12).
+- `tests/lib/retirement_guard.py` `verdict`: every twin; keep the twin-1 lines as they are (Decision 13).
+- `.githooks/pre-commit`: `--twins` with `--declared`, every line of the id (Decision 14).
 
 ### R6. Docs
 
@@ -128,7 +144,8 @@ flowchart LR
 ## In scope this execute
 
 R1 to R7. EXECUTE changes only these files: `tests/lib/laws.py`, `tests/dsharp_strength.sh`,
-`tests/lib/verdict_cache.py`, `tests/lib/affected.py`, `tests/lint.sh`, `USAGE.md`, `AUDIT.md`, `VERSION`,
+`tests/lib/verdict_cache.py`, `tests/lib/affected.py`, `tests/lib/goal_cache.py`, `tests/lib/retirement_guard.py`,
+`.githooks/pre-commit`, `tests/lint.sh`, `USAGE.md`, `AUDIT.md`, `VERSION`,
 `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `README.md`,
 `CHANGELOG.md`, `docs/cascade/goal.md`, `docs/cascade/regress.md` (`tests/goal.sh reset`). GENERATE wrote this spec,
 its critique, the oracle manifest and `tests/ac/t135_law_twin_breadth.sh`. No law, law shard or `tests/inv/` file
@@ -155,43 +172,58 @@ changes.
 
 Each fixture is a scratch git repo with the real `tests/dsharp_strength.sh` and `tests/lib`, and one law
 `D1 — the law` in an EDIT block of `docs/cascade/envelope.md`. The check is `bash tests/inv/chk.sh` (exit 0). The
-twins are `bash tests/inv/b1.sh` and `bash tests/inv/b2.sh` (exit 1); `B1=0 …` and `B2=0 …` make them pass. The cache
-is off unless an AC says on.
+twins are `bash tests/inv/b1.sh`, `b2.sh` and `b3.sh` (exit 1); `B1=0 …`, `B2=0 …` and `B3=0 …` make them pass. Each
+twin script writes its name to a log outside the repo when it runs, so an AC sees which twins ran and in what order.
+The cache is off unless an AC says on.
 
-- **AC1** twins `b1`, `B2=0 b2`: `THEATER   D1  the law`, `red twin 2 of 2`, names `B2=0 bash tests/inv/b2.sh` and
-  not `bash tests/inv/b1.sh`; `DSHARP 0/1`; exit not 0. **AC1b** twins `B1=0 b1`, `b2`: THEATER, `red twin 1 of 2`,
-  names twin 1.
-- **AC2** twins `b1`, `b2`: the line `GREEN     D1  the law  (twins 2/2)`; `DSHARP 1/1`; exit 0.
+- **AC1** twins `b1`, `b2`, `B3=0 b3`: `THEATER   D1  the law`, `red twin 3 of 3`, names `B3=0 bash tests/inv/b3.sh`
+  and not twin 1 or 2; the log is `b1 b2 b3`; `DSHARP 0/1`; exit not 0. **AC1b** twins `B1=0 b1`, `b2`, `b3`: THEATER,
+  `red twin 1 of 3`, names twin 1; the log is `b1` only (the scorer stops).
+- **AC2** twins `b1`, `b2`, `b3`: the line `GREEN     D1  the law  (twins 3/3)`; the log is `b1 b2 b3`; `DSHARP 1/1`;
+  exit 0.
 - **AC3** one twin: the line `GREEN     D1  the law` and `DSHARP 1/1`; no `twins`, no `cases`; exit 0.
 - **AC4** two twins and `cases:  500`: `GREEN     D1  the law  (twins 2/2, cases 500)`. **AC4b** one twin and
   `cases:  500`: `GREEN     D1  the law  (cases 500)`. **AC4c** `cases:  lots`: a line that starts
   `WARNING   D1  cases: "lots"`; exit not 0.
 - **AC5** check `bash tests/inv/bad.sh` (exit 1), two twins: `RED       D1  the law  — validator failed: bash
-  tests/inv/bad.sh`.
-- **AC6** cache on, twins `b1`, `b2`: the second run prints `GREEN     D1  the law  (cached)`; twin 1 changed to
-  `B1=0 …`: THEATER, and no `(cached)`.
+  tests/inv/bad.sh`; the log is empty (no twin runs).
+- **AC6** cache on, twins `b1`, `b2`, `b3`: the second run prints `GREEN     D1  the law  (cached)`; twin 2 changed to
+  `B2=0 …`: THEATER `red twin 2 of 3`, and no `(cached)`.
 - **AC7** `laws.py --declared` prints exactly `D1|the law|bash tests/inv/chk.sh|bash tests/inv/b1.sh|||`; `--twins`
   prints `D1|1|bash tests/inv/b1.sh` and `D1|2|bash tests/inv/b2.sh`; `--protected` prints the `cases:  500` line.
-- **AC8** laws D1 (one twin), D2 (two twins), D3 (one twin, `cases: 50`): `--notes` names D1 only. In this repo,
-  `bash tests/lint.sh` exits 0 with `LINT clean`, and prints a `NOTE` line for every id that `--notes` names here.
+- **AC8** envelope laws D1 (one twin), D2 (two twins), D3 (one twin, `cases: 50`) and shard laws D4 (one twin), D5
+  (one twin, `cases: 9`): `--notes --shards` names D1 and D4 only. In this repo, `bash tests/lint.sh` exits 0 with
+  `LINT clean`, and prints a `NOTE` line for every id that `--notes --shards` names here, and that is at least one
+  (this repo's D1).
 - **AC9** twins `b1`, `B2=0 b2`, plan `0 D1 0`: `--part` then `--join` print the THEATER line of the full run.
+  **AC9b** twins `b1`, `b2`, `b3`: `--part`, then twin 2 changed to `B2=0 …`, then `--join`: `scored other laws than
+  these`; exit not 0.
 - **AC10** a `tests/lib/law_harness.py` stub that calls every law it gets GREEN; D1 with twins `b1`, `B2=0 b2` and
-  D2 with one twin `B1=0 b1`: D1 is THEATER, and the line `GREEN     D2  one twin` (the stub's GREEN) prints.
+  D2 with one twin `B1=0 b1` and `cases:  5`: D1 is THEATER, and the line `GREEN     D2  one twin  (cases 5)` (the
+  stub's GREEN) prints.
 - **AC11** twins `b1`, `python3 src/two.py`, `b2`: `affected.file_parts` names `src/two.py`.
 - **AC12** release 3.5.28 or later in `VERSION`, the three manifests and README. **AC12b** USAGE.md has `cases:`,
   `twins`, `hypothesis` and `jqwik`; CHANGELOG.md names t135.
+- **AC13** `retirement_guard.verdict(".", "HEAD", law)`: twins `b1`, `B2=0 b2`, `b3` give THEATER; `b1`, `b2`, `b3`
+  give GREEN.
+- **AC14** `goal_cache.law_keys` for the line `bash tests/inv/chk.sh`, twins `b1`, `b2`, `b3`: a 64-hex key; twin 2
+  changed to `B2=0 …`: another 64-hex key.
+- **AC15** the real `.githooks/pre-commit` in a fixture with no hop: twins `b1`, `bash tests/inv/D1_two.sh`, `b3`. A
+  new staged `tests/inv/D1_two.sh` commits; then a new `tests/inv/D1_other.sh` is refused.
 
 AC3 and AC5 pass before the slice (guards: a one-twin law and a red check do not change). Every other AC fails before
-the slice. A scratch prototype of R1 to R5 (not committed) passed every AC except AC12 and AC12b, and kept t65, t66,
-t67, t68 and t69 green and t56 at its two failures.
+the slice; AC13 to AC15 fail on `a291d37` for the reason they name (the guard says GREEN, the key does not change, the
+hook refuses `D1_two.sh`). A three-twin fixture changes twin 2, never the last twin, because today's parser keeps the
+last one. A scratch prototype of R1 to R5b (not committed) passed every AC except AC12 and AC12b, and kept t65, t66,
+t67, t68 and t69 green.
 
 ## Out of Scope
 
 - Running a generator or a fuzzer in the pack; checking that `cases:` matches the test.
 - Changing a law, a law shard or a `tests/inv/` file (D1 keeps its one twin).
 - Repairing t56's fixture (Ask 1).
-- `goal_cache.py` (Decision 12), `law_harness.py` itself, `nightly_plan.py`, and the 15 other `laws.py` readers that
-  only report.
+- `law_harness.py` itself, `nightly_plan.py`, and the other `laws.py` readers that only report (they read `--declared`
+  or `d["break"]`, which keep twin 1).
 
 ## Evidence limits
 
@@ -205,3 +237,7 @@ t67, t68 and t69 green and t56 at its two failures.
 1. t56 is red on main before this slice (AC1 and the all-green AC6: its fixture does not expect this repo's shard
    law D1). Fix it in a later slice, or sign a change to `tests/ac/t56_dsharp_parallel.sh` now? This slice keeps it
    at the same two failures.
+   (Critique C1: the brief says t56 stays green; this spec keeps it at its pre-slice state, which needs your word.)
+2. The slice changes `.githooks/pre-commit` (Decision 14, critique C7). It refuses no more and no less than the written
+   rule: a new `tests/inv/` file is the law's own when one of its commands names it. Without it, a file that twin 2
+   names is refused after this slice. Send back if you want the hook kept and twin files left to a signature.

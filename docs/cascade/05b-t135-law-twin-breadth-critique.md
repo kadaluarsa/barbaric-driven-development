@@ -27,3 +27,17 @@ The problem is real. The current parser silently drops earlier twins, and the do
 | C10 | medium | AC8 can pass without a lint note if `--notes` mistakenly excludes shards. Its synthetic fixture tests envelope laws only, while the real-repository assertion iterates over the same potentially empty parser output. D1 is the repository’s only active law and lives in a shard. | `tests/ac/t135_law_twin_breadth.sh:107-116`, `docs/cascade/laws/context.md:6-8`, `docs/cascade/05b-t135-law-twin-breadth.md:30-33` |
 
 The oracle’s SHA-256 matches its manifest. I independently confirmed the parser’s last-twin behavior. Runtime verification of the oracle and t56 was blocked by the sandbox approval failure, so their reported baseline results remain independently unverified.
+## Dispositions
+
+| C# | DISPOSITION |
+|---|---|
+| C1 | human — the brief says t56 stays green; t56 is red on main before this slice (its fixture counts this repo's shard law D1). Spec v2 keeps it at its two pre-slice failures and asks: fix t56 in a later slice, or sign a change to `tests/ac/t56_dsharp_parallel.sh` now? (spec, Ask 1) |
+| C2 | fixed — Decision 13, R5b: `retirement_guard.verdict` runs twins 2 to n after the twin-1 run (whose text t68's red twin pins). AC13: twin 2 of 3 passes → THEATER; all fail → GREEN. Fails on main (GREEN). |
+| C3 | fixed — Decision 7b: `LAWS_SHA` hashes `--declared`, `--twins` and `--cases` together. AC9b: twin 2 of 3 changed between `--part` and `--join` → `scored other laws than these`, exit 1. |
+| C4 | fixed — AC6 now uses three twins and changes twin 2 (neither the first, which `--declared` keeps, nor the last, which today's parser keeps): THEATER `red twin 2 of 3`, not `(cached)`. Files named only by a twin: a file no law names is in the global part of every key (`verdict_cache.py` `glob_paths`), so it cannot reuse a stale GREEN; env names come from the whole joined break string (`env_part`), which AC6 proves carries twin 2. |
+| C5 | fixed — AC1, AC1b and AC2 use three twins: `red twin 3 of 3`, `red twin 1 of 3`, `(twins 3/3)`. |
+| C6 | fixed — Decision 12 reversed: `goal_cache.law_keys` passes the RS-joined twins (R5b). AC14: twin 2 of 3 changed → a different 64-hex key. Same key on main. |
+| C7 | fixed — Decision 14, R5b: the pre-commit hook reads `--twins` with `--declared` and matches every line of the id. AC15 runs the real hook: a new file named only by twin 2 of 3 commits; a file no command names is refused. On main the first is refused. The hook change is raised to the human (spec, Ask 2). |
+| C8 | fixed — each twin script logs its name; AC1 and AC2 assert the order `b1 b2 b3`, AC1b asserts only `b1` ran (early stop), AC5 asserts no twin ran. The after diagram shows the early stop. |
+| C9 | fixed — Decision 15: a harness GREEN prints through `res_for`. AC10's one-twin law has `cases: 5` and expects `GREEN     D2  one twin  (cases 5)`. |
+| C10 | fixed — AC8 puts D4 (noted) and D5 (cases) in a shard and calls `--notes --shards`; the repo assertion uses `--shards` and needs at least one noted id (this repo's D1 is a shard law). |

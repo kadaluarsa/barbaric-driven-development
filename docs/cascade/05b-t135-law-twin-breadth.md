@@ -2,6 +2,8 @@
 
 Stage 05b, slice `t135-law-twin-breadth`, kind feature. Brief: `docs/cascade/05b-briefs.md` (t135). Release 3.5.28.
 Spec v2: answers the critique C1–C10 (`docs/cascade/05b-t135-law-twin-breadth-critique.md`).
+v3 is send-back 1 (human, 2026-12-20): eight mutant survivors; see `## Send-back 1`. It adds AC7b and AC9c and
+widens AC11. No decision changes.
 Source: an external review of the pack (2026-12-19), claim 1 ("creative compliance"), part 2.
 
 ## Summary
@@ -191,17 +193,21 @@ The cache is off unless an AC says on.
   `B2=0 …`: THEATER `red twin 2 of 3`, and no `(cached)`.
 - **AC7** `laws.py --declared` prints exactly `D1|the law|bash tests/inv/chk.sh|bash tests/inv/b1.sh|||`; `--twins`
   prints `D1|1|bash tests/inv/b1.sh` and `D1|2|bash tests/inv/b2.sh`; `--protected` prints the `cases:  500` line.
+  **AC7b** the one-line form: `D9 | legacy | bash tests/inv/chk.sh | bash tests/inv/b2.sh` and `D8 | … | TODO`:
+  `--twins` prints `D1|1|bash tests/inv/b1.sh` and `D9|1|bash tests/inv/b2.sh`, and nothing for D8.
 - **AC8** envelope laws D1 (one twin), D2 (two twins), D3 (one twin, `cases: 50`) and shard laws D4 (one twin), D5
   (one twin, `cases: 9`): `--notes --shards` names D1 and D4 only. In this repo, `bash tests/lint.sh` exits 0 with
   `LINT clean`, and prints a `NOTE` line for every id that `--notes --shards` names here, and that is at least one
   (this repo's D1).
 - **AC9** twins `b1`, `B2=0 b2`, plan `0 D1 0`: `--part` then `--join` print the THEATER line of the full run.
   **AC9b** twins `b1`, `b2`, `b3`: `--part`, then twin 2 changed to `B2=0 …`, then `--join`: `scored other laws than
-  these`; exit not 0.
+  these`; exit not 0. **AC9c** `--part` with the plan `0 D1 0`, `--join` with the same plan and one blank line more:
+  `was scored from another plan`; exit not 0.
 - **AC10** a `tests/lib/law_harness.py` stub that calls every law it gets GREEN; D1 with twins `b1`, `B2=0 b2` and
   D2 with one twin `B1=0 b1` and `cases:  5`: D1 is THEATER, and the line `GREEN     D2  one twin  (cases 5)` (the
   stub's GREEN) prints.
-- **AC11** twins `b1`, `python3 src/two.py`, `b2`: `affected.file_parts` names `src/two.py`.
+- **AC11** twins `b1`, `python3 src/two.py`, `b2`: `affected.file_parts` names `src/two.py` and `tests/inv/chk.sh`
+  (the check's file).
 - **AC12** release 3.5.28 or later in `VERSION`, the three manifests and README. **AC12b** USAGE.md has `cases:`,
   `twins`, `hypothesis` and `jqwik`; CHANGELOG.md names t135.
 - **AC13** `retirement_guard.verdict(".", "HEAD", law)`: twins `b1`, `B2=0 b2`, `b3` give THEATER; `b1`, `b2`, `b3`
@@ -216,6 +222,26 @@ the slice; AC13 to AC15 fail on `a291d37` for the reason they name (the guard sa
 hook refuses `D1_two.sh`). A three-twin fixture changes twin 2, never the last twin, because today's parser keeps the
 last one. A scratch prototype of R1 to R5b (not committed) passed every AC except AC12 and AC12b, and kept t65, t66,
 t67, t68 and t69 green.
+
+## Send-back 1
+
+The human sent EXECUTE 1 back (2026-12-20, LOOP 9/11): `MUTANTS 32/40 killed`. The same survivors failed
+`tests/regress.sh` too (`docs/cascade/regress.md:100` runs `tests/mutants.sh`), so the autopilot send-back trigger
+(only `tests/mutants.sh` red) did not hold. The first build is kept on branch `t135-build-1` (`1d6072c`); main was
+rewound to `e174043`. Each new check was run against that build (pass) and against the build with the one mutant
+applied (fail), in a scratch worktree.
+
+| Survivor | Mutant | Answer |
+|---|---|---|
+| `48aed304` | `tests/lib/laws.py:78` `not _blank(parts[2])` → `_blank(…)` (the one-line form's twins) | AC7b: D9's twin is missing, D8's `TODO` is a twin |
+| `6d5e146c` | `tests/lib/laws.py:78` `len(parts) > 2` → `<= 2` | AC7b: D9's twin is missing |
+| `8c61e361` | `tests/lib/affected.py:215` `or` → `and` (`law.get("check") or ""`, and the `breaks` fallback) | AC11: `tests/inv/chk.sh` or `src/two.py` is missing (both operators checked) |
+| `644ae008` | `tests/dsharp_strength.sh:182` `== full` → `!= full` (the plan hash; t135 touched the line for `LAWS_SHA`) | AC9c: the join takes another plan |
+| `40d44762`, `1ff1ca25`, `696a6025` | `tests/lib/laws.py:213/218/223` delete `return 0` after `--twins`, `--cases`, `--notes` | equivalent: the final loop prints nothing for these modes and returns 0 (run: same output, same exit). Human-signed rows in `docs/cascade/05b-t135-law-twin-breadth-mutants.md` |
+| `57fc3ed7` | `tests/dsharp_strength.sh:96` `\|\| true` → `&& true` inside `done < <(…)` | equivalent: bash never reads a process substitution's status. Signed row, same file |
+
+EXECUTE 2 starts from `t135-build-1`; the build does not change. `docs/cascade/05b-t135-law-twin-breadth-mutants.md`
+is GENERATE's file (human-signed), not EXECUTE's.
 
 ## Out of Scope
 

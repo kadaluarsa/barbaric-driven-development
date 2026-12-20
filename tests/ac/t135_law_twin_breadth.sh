@@ -17,10 +17,12 @@
 #   AC8  laws.py --notes names a one-twin law with no cases: only, in the envelope and in a shard; tests/lint.sh
 #        prints a NOTE for each law --notes names in this repo (at least one) and stays clean
 #   AC9  --part/--join of a two-twin THEATER law prints the same THEATER line as a full run
+#   AC7b the one-line form `D9 | law | check | break`: --twins prints its one twin; a TODO break is no twin
 #   AC9b a part scored, then twin 2 of 3 changed: the join refuses ("scored other laws than these")
+#   AC9c a part scored from one plan, joined with another (a blank line more): the join refuses ("another plan")
 #   AC10 a Gradle-harness stub that proves every law it gets GREEN: a two-twin law with a passing twin is still THEATER;
 #        the one-twin law it proves keeps its cases: in the line
-#   AC11 affected.file_parts names a file that only twin 2 of 3 names
+#   AC11 affected.file_parts names a file that only twin 2 of 3 names, and the file the check names
 #   AC12 release 3.5.28 or later; USAGE.md has `cases:`, `twins`, hypothesis and jqwik; CHANGELOG names t135
 #   AC13 retirement_guard.verdict: twin 2 of 3 passes: THEATER; all three fail: GREEN
 #   AC14 goal_cache.law_keys: the key of a law's check changes when twin 2 of 3 changes
@@ -117,6 +119,12 @@ ok=0
   && [[ "$(lp --twins)" == "D1|1|$T1"$'\n'"D1|2|$T2" ]] && lp --protected | grep -qx 'cases:  500' && ok=1
 [[ $ok -eq 1 ]] || { echo "    declared: $(lp --declared)"; echo "    twins: $(lp --twins | tr '\n' ' ')"; echo "    protected: $(lp --protected | tr '\n' ' ')"; }
 t AC7 "$ok" "laws.py: --declared keeps twin 1; --twins lists both; --protected has cases:"
+# AC7b — the legacy one-line form (send-back 1: 48aed304, 6d5e146c)
+D="$TMP/ac7b"; mk "$D" "check:  bash tests/inv/chk.sh" "break:  $T1" "" "D9 | legacy | bash tests/inv/chk.sh | $T2" \
+  "D8 | legacy no twin | bash tests/inv/chk.sh | TODO"
+ok=0; [[ "$(lp --twins)" == "D1|1|$T1"$'\n'"D9|1|$T2" ]] && ok=1
+[[ $ok -eq 1 ]] || echo "    twins: $(lp --twins | tr '\n' ' ')"
+t AC7b "$ok" "the one-line form: --twins prints its twin; a TODO break is no twin"
 
 # AC8 — the lint note
 D="$TMP/ac8"; mk "$D" "check:  bash tests/inv/chk.sh" "break:  $T1" "" "### D2 — two twins" "check:  bash tests/inv/chk.sh" \
@@ -150,6 +158,12 @@ sed "s|^break:  $T2\$|break:  $P2|" "$D/docs/cascade/envelope.md" > "$TMP/env" &
 ds "$D" --join "$TMP/plan" "$TMP/p9b"
 ok=0; [[ $prc -eq 0 ]] && has "scored other laws than these" && [[ $rc -ne 0 ]] && ok=1
 [[ $ok -eq 1 ]] || show; t AC9b "$ok" "twin 2 of 3 changed between --part and --join: the join refuses"
+# AC9c — a join from another plan (send-back 1: 644ae008)
+D="$TMP/ac9c"; mk "$D" "check:  bash tests/inv/chk.sh" "break:  $T1" "break:  $T2"
+printf '0\tD1\t0\n\n' > "$TMP/plan2"
+ds "$D" --part "$TMP/plan" 0 --out "$TMP/p9c"; prc=$rc; ds "$D" --join "$TMP/plan2" "$TMP/p9c"
+ok=0; [[ $prc -eq 0 ]] && has "was scored from another plan" && [[ $rc -ne 0 ]] && ok=1
+[[ $ok -eq 1 ]] || show; t AC9c "$ok" "a part joined with another plan: the join refuses"
 
 # AC10 — the one-twin Gradle harness never proves a two-twin law
 D="$TMP/ac10"; mk "$D" "check:  bash tests/inv/chk.sh" "break:  $T1" "break:  $P2" "" "### D2 — one twin" \
@@ -164,8 +178,8 @@ t AC10 "$ok" "harness stub: the two-twin law is still THEATER; the one-twin law 
 D="$TMP/ac11"; mk "$D" "check:  bash tests/inv/chk.sh" "break:  $T1" "break:  python3 src/two.py" "break:  $T2"
 o="$(cd "$D" && python3 -B -c 'import sys; sys.path.insert(0, "tests/lib"); import laws, affected
 d = laws.load("docs/cascade/envelope.md")[0]; print(" ".join(p for p, _ in affected.file_parts(".", d)))' 2>&1)"
-ok=0; [[ " $o " == *" src/two.py "* ]] && ok=1; [[ $ok -eq 1 ]] || echo "    $o"
-t AC11 "$ok" "affected.file_parts names src/two.py, named only by twin 2 of 3"
+ok=0; [[ " $o " == *" src/two.py "* && " $o " == *" tests/inv/chk.sh "* ]] && ok=1; [[ $ok -eq 1 ]] || echo "    $o"
+t AC11 "$ok" "affected.file_parts names src/two.py (only twin 2 of 3) and tests/inv/chk.sh (the check)"
 
 # AC12
 ver="$(tr -d '[:space:]' < "$ROOT/VERSION")"

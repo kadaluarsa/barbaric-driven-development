@@ -241,3 +241,8 @@ t67, t68 and t69 green.
 2. The slice changes `.githooks/pre-commit` (Decision 14, critique C7). It refuses no more and no less than the written
    rule: a new `tests/inv/` file is the law's own when one of its commands names it. Without it, a file that twin 2
    names is refused after this slice. Send back if you want the hook kept and twin files left to a signature.
+
+## Answers (human, 2026-12-20)
+
+1. t56: fix it in a later slice. This slice keeps it at its two pre-slice failures.
+2. The `.githooks/pre-commit` change (Decision 14): approved.

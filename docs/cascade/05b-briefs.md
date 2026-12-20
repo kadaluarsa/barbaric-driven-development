@@ -190,6 +190,10 @@
   where one passes is THEATER and names that twin; two failing twins are GREEN with `twins 2/2`; a one-twin law is
   unchanged; the lint note prints; the t56, t66, t67 and t68 acceptance suites stay green; D1 stays green; the frozen
   oracle fails on the tree before the slice. Out of scope: running fuzzers in the pack, changing an existing law.
+  SEND BACK 2026-12-20 (human, EXECUTE 1): LOOP 9/11 — eight mutant survivors (48aed304 6d5e146c 1ff1ca25 40d44762
+  696a6025 8c61e361 57fc3ed7 644ae008): the one-line law form, the exit codes of --twins/--cases/--notes, a file only
+  the check names, a join from another plan. Re-GENERATE: one oracle check per survivor (`## Send-back 1` in the
+  spec). The first build is kept on branch t135-build-1 (1d6072c): reuse it.
 - t136-strict-paths: [feature] requested 2026-12-19 (external review, claim 2). Autopilot is signed per slice, so the
   human picks which slices skip edge review, but nothing looks at what a slice touched. A slice listed for autopilot
   can change a hook, a law shard or a CI workflow and advance with no human on the edge. Fix: (a) a human-signed

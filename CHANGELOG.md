@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.5.29 — 2026-12-21
+
+A signed list of strict paths: autopilot never takes an accept edge whose diff touches one. (05b t136-strict-paths)
+
+- **The line.** `- STRICT_PATHS: <glob> …` in an EDIT block of the envelope (HEAD and working tree count together;
+  it only adds a human edge). USAGE.md §B36 suggests `.githooks/** .claude/hooks/** .github/workflows/**
+  docs/cascade/laws/** tests/inv/**`.
+- **The halt.** On an EXECUTE accept edge with a signed list, a changed strict path stops the run: the Stop hook
+  tells the human `AUTOPILOT HALT: strict path <path> — a human takes this edge` and logs `STRICT`; the edge gate
+  refuses the agent's hop-state edit. Every stage, 10 too.
+- **From the diff, not the agent.** `tests/lib/watchdog.py --strict` reads the working tree, the index and the
+  untracked files since the slice base, NUL-separated; a check that cannot judge halts (`could not be checked`):
+  an unreadable HEAD or envelope, a failed first-parent hop-state walk, a missing `watchdog.py`.
+
 ## 3.5.28 — 2026-12-20
 
 A law may hold many red twins and a declared case count. (05b t135-law-twin-breadth)

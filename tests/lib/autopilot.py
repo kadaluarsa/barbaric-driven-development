@@ -344,12 +344,30 @@ def decide(before: str, after: str, root: str) -> str | None:
                 paths = [p for p in r.stdout.splitlines() if p.strip()]
                 if paths:
                     return "scope gate: changed path(s) the plan does not list: " + ", ".join(paths)
+            why = strict_edge(root, before_path)   # t136: a signed strict path is a human's edge, on every stage
+            if why:
+                return why
             return None
         if cur[0] == "10":
             return "tests/audit.sh is DIRTY — punch the rows it names, then re-audit"
         why = failing_lines(out)
         return "tests/loop.sh is not n/n — the hop is not done" + (f": {why} (logs in .cascade/loop/)" if why else "")
     return f"unknown hop {hop!r}"
+
+
+def strict_edge(root: str, before_path: str) -> str | None:
+    """t136: None when no changed path is a signed STRICT_PATHS path, else the halt reason. Computed by
+    watchdog.py --strict from the diff, never chosen by the agent; a check that cannot run refuses."""
+    try:
+        r = subprocess.run([sys.executable, "-B", os.path.join(root, "tests", "lib", "watchdog.py"), root, "--strict"],
+                           cwd=root, env=clean_env(gate_env(root, before_path)), capture_output=True, text=True,
+                           timeout=120)
+    except Exception as exc:  # noqa: BLE001
+        return f"strict paths could not be checked ({exc!r})"
+    if r.returncode != 0:
+        return f"strict paths could not be checked: {r.stderr.strip()[-300:]}"
+    paths = [p for p in r.stdout.splitlines() if p.strip()]
+    return f"strict path {', '.join(paths)} — a human takes this edge" if paths else None
 
 
 def status(root: str) -> str:

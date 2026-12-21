@@ -179,6 +179,22 @@ def drift_note(root: str, said: str) -> str:
     return note
 
 
+def strict_check(root: str, said: str) -> tuple[list[str], str]:
+    """t136: (strict paths, error) on an EXECUTE accept edge; ([], '') when no STRICT_PATHS line is signed or this is
+    not the accept edge."""
+    if "STITCH NEEDED: accept execute" not in said or hopstate_field(root, "CURRENT_HOP").upper() != "EXECUTE":
+        return [], ""
+    script = os.path.join(root, "tests", "lib", "watchdog.py")   # missing: a check that cannot run (send-back 1)
+    try:
+        r = subprocess.run([sys.executable, "-B", script, root, "--strict"], cwd=root, capture_output=True, text=True,
+                           timeout=60)
+    except Exception as exc:   # noqa: BLE001
+        return [], f"{exc!r}"
+    if r.returncode:
+        return [], (r.stderr.strip().removeprefix("error: ") or f"exit {r.returncode}")[-300:]
+    return [p for p in r.stdout.splitlines() if p.strip()], ""
+
+
 def drift_block_check(root: str, said: str) -> tuple[list[str], str]:
     """t134: (blocking paths, error) on an EXECUTE accept edge; ([], '') when the scope gate is off or does not apply."""
     if "STITCH NEEDED: accept execute" not in said or hopstate_field(root, "CURRENT_HOP").upper() != "EXECUTE":
@@ -621,6 +637,17 @@ def judge() -> int:
                          "to GENERATE to list them in `## In scope this execute`, or ask the human to add them to "
                          "DRIFT_ALLOW (USAGE.md §B34).")
         status = autopilot_status(root0)
+        strict, err = strict_check(root0, said) if status.startswith("next") else ([], "")
+        if strict or err:   # t136: a signed strict path: autopilot does not take this accept edge
+            msg = (f"{HALT}: strict paths could not be checked: {err}" if err else
+                   f"{HALT}: strict path {', '.join(strict)} — a human takes this edge")
+            log(root0, ACTOR, "STRICT", msg)
+            human.append(msg)
+            if ev.get("stop_hook_active"):
+                return emit(to_human=told())
+            return emit("STRICT PATH (t136): autopilot does not take this accept edge. End the reply with the halt "
+                        f"'{msg}' and its instruction block (BOTTLENECK, WHAT TO DO, IF YOU DISAGREE, RESUME WITH, "
+                        "DONE SO FAR). The human takes the edge (USAGE.md §B36).", told())
         note = retire_note(root0, session, status)
         if note:
             human.append(note)

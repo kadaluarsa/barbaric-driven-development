@@ -1119,3 +1119,29 @@ Shapes of a property-test check (each prints its own count; `cases:` repeats it 
 - bash: a loop over generated inputs, `for i in $(seq 1000); do ./bin/balance "$((RANDOM - 16384))" || exit 1; done`.
 
 More twins prove the check catches more known bugs. A tier no one wrote a twin for is still the ceiling (AUDIT.md).
+
+### B36. Strict paths (t136)
+
+A signed AUTOPILOT list lets the agent take each listed slice's accept edge alone. Some paths should never go
+through with no human on the edge. Name them in an EDIT block of `docs/cascade/envelope.md`:
+
+    - STRICT_PATHS: .githooks/** .claude/hooks/** .github/workflows/** docs/cascade/laws/** tests/inv/**
+
+Add your product's billing, auth and migration paths (`src/billing/` , `db/migrations/**`). The pack signs no line
+for you.
+
+- **The globs** are t134's: `x/` a prefix, `*` an `fnmatch` glob (it crosses `/`, so `.githooks/**` is every file
+  under `.githooks/`), else an exact path. Many lines add up. A line with `{{` is a template and does not count.
+- **HEAD and the working tree count together.** A strict path only adds a human edge, so an unsigned edit can add
+  one and never remove a signed one.
+- **The paths come from the diff**, never from the agent: `tests/lib/watchdog.py <root> --strict` reads, since the
+  commit that opened the slice's EXECUTE chain, the working tree, the index and the untracked files (NUL-separated,
+  renames at both paths), minus the edge machinery's files (hop-state, goal, regress, the briefs, `.cascade/`).
+- **On an EXECUTE accept edge with a signed list**, a changed strict path stops the run. The Stop hook does not
+  continue and tells you `AUTOPILOT HALT: strict path <path> — a human takes this edge` (logged `STRICT`); the edge
+  gate refuses the agent's hop-state edit with `strict path <path> — a human takes this edge`. Every stage, 10 too.
+- **A check that cannot judge** (no slice base, an unreadable HEAD or history, a failed diff) halts the same way:
+  `strict paths could not be checked: <why>`.
+- **What does not change:** no line; a manual hop (you are on its edge already); the send-back edge; GENERATE edges.
+
+You take the halted edge yourself: read the diff of the strict path, then approve the next hop-state edit.

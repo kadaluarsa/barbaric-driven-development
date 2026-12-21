@@ -169,3 +169,10 @@ REGRESS: bash tests/ac/t57_spec_critic.sh
 
 ### t134-scope-drift-gate
 REGRESS: bash tests/ac/t134_scope_drift_gate.sh
+
+### t135-law-twin-breadth
+REGRESS: bash tests/ac/t135_law_twin_breadth.sh
+REGRESS: bash tests/ac/t65_verdict_cache.sh
+REGRESS: bash tests/ac/t66_affected_laws.sh
+REGRESS: bash tests/ac/t68_law_retirement.sh
+REGRESS: bash tests/ac/t69_gradle_tuning.sh

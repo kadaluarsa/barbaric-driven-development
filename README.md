@@ -63,8 +63,8 @@ the old `bdd` script cannot update itself; after that, `bdd upgrade` keeps it cu
 ([Canvas review](USAGE.md#b30-optional-connected-canvas-review-evidence-editing--capture-t111t116)).
 
 Each T# is mapped to its implementation and acceptance test in [`CONTROL-LINE.md`](CONTROL-LINE.md); later slices name
-their acceptance test directly. Current release: **3.5.28**. Releases: t96 in 3.5.1, t99 in 3.5.2, t101 in 3.5.3, t102 in 3.5.4,
-t103 in 3.5.5, t104 in 3.5.6, t106 in 3.5.7, t107 in 3.5.8, t105 in 3.5.9, t108 in 3.5.10, t109 in 3.5.11, t110 in 3.5.12, t111–t117 in 3.5.13, t118 in 3.5.14, t119 in 3.5.15, t120 in 3.5.16, t121 in 3.5.17, t125 in 3.5.18, t128 in 3.5.19, t126 in 3.5.20, t127 in 3.5.21, t129 in 3.5.22, t131 in 3.5.23, t130 in 3.5.24 and t132 in 3.5.25, t133 in 3.5.26, t134 in 3.5.27, t135 in 3.5.28, all in [`CHANGELOG.md`](CHANGELOG.md).
+their acceptance test directly. Current release: **3.5.29**. Releases: t96 in 3.5.1, t99 in 3.5.2, t101 in 3.5.3, t102 in 3.5.4,
+t103 in 3.5.5, t104 in 3.5.6, t106 in 3.5.7, t107 in 3.5.8, t105 in 3.5.9, t108 in 3.5.10, t109 in 3.5.11, t110 in 3.5.12, t111–t117 in 3.5.13, t118 in 3.5.14, t119 in 3.5.15, t120 in 3.5.16, t121 in 3.5.17, t125 in 3.5.18, t128 in 3.5.19, t126 in 3.5.20, t127 in 3.5.21, t129 in 3.5.22, t131 in 3.5.23, t130 in 3.5.24 and t132 in 3.5.25, t133 in 3.5.26, t134 in 3.5.27, t135 in 3.5.28, t136 in 3.5.29, all in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Measured, not asserted
 

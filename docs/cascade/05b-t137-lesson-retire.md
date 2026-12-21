@@ -46,22 +46,26 @@ the human can delete the line. The script runs no check and never edits `lessons
 
 ## Before vs after
 
+Before:
+
 ```mermaid
 flowchart LR
-  subgraph before
-    L1[LESSON L2 ... do: X] --> R1[recall: L2 X on every hop of its scope]
-    C1[a check ships] -.no link.-> R1
-  end
-  subgraph after
-    L2[LESSON L2 ... do: X / check: bash tests/ac/tN.sh] --> P{tests/ac/tN.sh a regular file at HEAD?}
-    P -->|yes| K[COMPILED: out of recall, no ESCALATE, no BRIEF]
-    P -->|no, or git cannot tell| N[as before; the report adds: check: path not in the tree]
-    K --> E{log readable, 3+ scope hops since the check: field was signed?}
-    E -->|no| S0[no RETIRE: no evidence]
-    E -->|yes| Q{an event in scope since then?}
-    Q -->|no| RT[--propose: RETIRE L2 — the human may delete the line]
-    Q -->|yes| S[stays COMPILED, no RETIRE]
-  end
+  L1[LESSON L2 ... do: X] --> R1[recall: L2 X on every hop of its scope]
+  C1[a check ships] -.no link.-> R1
+```
+
+After:
+
+```mermaid
+flowchart LR
+  L2[LESSON L2 ... do: X / check: bash tests/ac/tN.sh] --> P{tests/ac/tN.sh a regular file at HEAD?}
+  P -->|yes| K[COMPILED: out of recall, no ESCALATE, no BRIEF]
+  P -->|no, or git cannot tell| N[as before; the report adds: check: path not in the tree]
+  K --> E{log readable, 3+ scope hops since the check: field was signed?}
+  E -->|no| S0[no RETIRE: no evidence]
+  E -->|yes| Q{an event in scope since then?}
+  Q -->|no| RT[--propose: RETIRE L2 — the human may delete the line]
+  Q -->|yes| S[stays COMPILED, no RETIRE]
 ```
 
 ## Benefits and trade-offs

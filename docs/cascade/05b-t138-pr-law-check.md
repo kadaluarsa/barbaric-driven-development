@@ -41,6 +41,15 @@ flowchart LR
   N[nightly, once a day] --> ALL[every law, unchanged]
 ```
 
+## Benefits and trade-offs
+
+| Benefit | Trade-off |
+|---|---|
+| A PR that makes a law RED fails a CI check before a human can merge it in the GitHub UI. | One more CI job per PR. A PR that changes a law file, or a file no law maps, runs every law. |
+| A PR that reaches no law runs no law command, so docs-only PRs stay fast. | The narrow set is only as good as the t66 selector; this slice does not change its rules. |
+| The narrow run reuses the nightly part scorer (t69), so a law has the same verdict in both. | The narrow run does not do the metadata check; the full set does (Decision 5). |
+| USAGE names one status check for branch protection. | The pack cannot set branch protection; the human must. |
+
 ## Decisions
 
 1. **One new script, `tests/pr_laws.sh`.** Usage: `tests/pr_laws.sh [--root DIR] --base REV`. A missing `--base`,

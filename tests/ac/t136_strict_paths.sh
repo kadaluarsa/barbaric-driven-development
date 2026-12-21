@@ -20,8 +20,17 @@
 #        checked`; b: hop-state.md in no commit (no hop base): `no slice base`
 #   AC10 STRICT_PATHS docs/cascade/** and only the edge machinery's files changed (hop-state, goal): allowed
 #   AC11 two strict paths changed: the reason names both
-#   AC12 release 3.5.29 or later; USAGE.md has STRICT_PATHS, `.githooks/**` and `a human takes this edge`; CHANGELOG
-#        names t136
+#   AC12 release 3.5.29 or later in VERSION, the manifests' "version" and README's "Current release"; b: USAGE.md has
+#        `### B36. Strict paths (t136)`, STRICT_PATHS, `.githooks/**` and the halt; CHANGELOG's 3.5.29 entry names t136
+# v2, after the critic (C1–C8, codex/gpt-6.3-astra):
+#   AC4b a template line ({{) and a line outside the EDIT block do not count (C6)
+#   AC5c HEAD and the working tree each name a different changed path: both are named (C6)
+#   AC7  also: the hook exits 0 and its output is empty or valid JSON (C7)
+#   AC8b an untracked file under a strict glob, with a space and a non-ASCII letter in its name: named (C2, C6)
+#   AC8c the strict path changed in EXECUTE 1, then a send-back and EXECUTE 2: still refused (C6)
+#   AC9c the edge gate itself: the check cannot run: refused, `strict paths could not be checked` (C4)
+#   AC13 a staged change to a strict path that the working tree hides: refused (C1)
+#   AC15 EXECUTE 10 with a signed list: the Stop hook halts on a strict path too (C5)
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR \
       CASCADE_ENVELOPE CASCADE_HOPSTATE CASCADE_HUMAN BDD_LOOP_LOCKED BDD_WATCHDOG_PASSES BDD_AUTOPILOT_MINUTES \
@@ -71,6 +80,7 @@ u = uuid.uuid4().hex
 print(json.dumps({"cwd": sys.argv[1], "session_id": "s" + u, "prompt_id": "p" + u,
                   "last_assistant_message": sys.argv[2], "stop_hook_active": sys.argv[3] == "active"}))
 PY
+  hrc=${PIPESTATUS[1]}
 }
 field() {  # field agent|human|all
   python3 - "$OUT" "$1" <<'PY'
@@ -117,6 +127,10 @@ D="$TMP/ac4"; mk "$D" list; loop "$D"; stop "$D"
 ok=0; continued && ok=1; [[ $ok -eq 1 ]] || show
 edge "$D"; [[ $rc -eq 0 ]] || { ok=0; echo "    rc=$rc $o"; }
 t AC4 "$ok" "no STRICT_PATHS line: continues, allowed, no STRICT text"
+D="$TMP/ac4b"; mk "$D" list '- STRICT_PATHS: {{paths}} .githooks/**'
+printf '\n- STRICT_PATHS: .githooks/**\n' >> "$D/docs/cascade/envelope.md"; git -C "$D" commit -qam outside
+echo '# changed' >> "$D/.githooks/pre-commit"; loop "$D"; edge "$D"
+t AC4b "$([[ $rc -eq 0 ]] && echo 1 || { echo "    rc=$rc $o" >&2; echo 0; })" "a {{ template line and a line outside the EDIT block: allowed"
 
 # AC5
 D="$TMP/ac5"; mk "$D" list; envelope "$D/docs/cascade/envelope.md" '- STRICT_PATHS: .githooks/**'; loop "$D"; edge "$D"
@@ -125,6 +139,12 @@ t AC5 "$ok" "the line only in the working tree: refused"
 D="$TMP/ac5b"; mk "$D" list '- STRICT_PATHS: .githooks/**'; envelope "$D/docs/cascade/envelope.md"; loop "$D"; edge "$D"
 ok=0; refused "$REASON" && ok=1; [[ $ok -eq 1 ]] || echo "    rc=$rc $o"
 t AC5b "$ok" "the line at HEAD, removed in the working tree: refused"
+D="$TMP/ac5c"; mk "$D" list '- STRICT_PATHS: lib/a.txt'
+envelope "$D/docs/cascade/envelope.md" '- STRICT_PATHS: lib/a.txt' '- STRICT_PATHS: .githooks/**'; loop "$D"; edge "$D"
+ok=0; refused "lib/a.txt" && [[ "$o" == *".githooks/pre-commit"* ]] && ok=1; [[ $ok -eq 1 ]] || echo "    rc=$rc $o"
+D="$TMP/ac5d"; mk "$D" list '- STRICT_PATHS: .githooks/**'; envelope "$D/docs/cascade/envelope.md" '- STRICT_PATHS: lib/a.txt'
+loop "$D"; edge "$D"; refused "lib/a.txt" && [[ "$o" == *".githooks/pre-commit"* ]] || { ok=0; echo "    rc=$rc $o"; }
+t AC5c "$ok" "HEAD and the working tree name different changed paths: both are named"
 
 # AC6
 D="$TMP/ac6"; NOGH=1 mk "$D" list '- STRICT_PATHS: lib/'; loop "$D"; edge "$D"
@@ -140,13 +160,24 @@ t AC6c "$([[ $rc -eq 0 ]] && echo 1 || { echo "    rc=$rc $o" >&2; echo 0; })" "
 
 # AC7
 D="$TMP/ac7"; mk "$D" nolist '- STRICT_PATHS: .githooks/**'; loop "$D"; stop "$D"
-ok=0; ! field all | grep -qE 'STRICT|AUTOPILOT HALT' && ok=1; [[ $ok -eq 1 ]] || show
+ok=0; [[ $hrc -eq 0 ]] && python3 -c 'import json,sys; r=open(sys.argv[1]).read().strip(); r and json.loads(r)' "$OUT" \
+  && ! field all | grep -qE 'STRICT|AUTOPILOT HALT' && ok=1; [[ $ok -eq 1 ]] || { echo "    hook rc=$hrc"; show; }
 t AC7 "$ok" "no signed list (a manual hop): no STRICT and no halt on the accept edge"
 
 # AC8
 D="$TMP/ac8"; mk "$D" list '- STRICT_PATHS: .githooks/**'; git -C "$D" add -A; git -C "$D" commit -qm build; loop "$D"; edge "$D"
 ok=0; refused "$REASON" && ok=1; [[ $ok -eq 1 ]] || echo "    rc=$rc $o"
 t AC8 "$ok" "the strict path changed in a commit inside the hop: refused"
+D="$TMP/ac8b"; NOGH=1 mk "$D" list '- STRICT_PATHS: .githooks/**'; printf 'x\n' > "$D/.githooks/pré commit"; loop "$D"; edge "$D"
+ok=0; refused "strict path .githooks/pré commit — a human takes this edge" && ok=1; [[ $ok -eq 1 ]] || echo "    rc=$rc $o"
+t AC8b "$ok" "an untracked file with a space and a non-ASCII letter under .githooks/**: named as it is"
+D="$TMP/ac8c"; mk "$D" list '- STRICT_PATHS: .githooks/**'; git -C "$D" add -A; git -C "$D" commit -qm build1
+sed -i.bak 's/^CURRENT_HOP: EXECUTE$/CURRENT_HOP: GENERATE/' "$D/docs/cascade/hop-state.md"; rm -f "$D/docs/cascade/hop-state.md.bak"
+git -C "$D" commit -qam sendback
+sed -i.bak 's/^CURRENT_HOP: GENERATE$/CURRENT_HOP: EXECUTE/' "$D/docs/cascade/hop-state.md"; rm -f "$D/docs/cascade/hop-state.md.bak"
+git -C "$D" commit -qam execute2; echo more >> "$D/lib/a.txt"; loop "$D"; edge "$D"
+ok=0; refused "$REASON" && ok=1; [[ $ok -eq 1 ]] || echo "    rc=$rc $o"
+t AC8c "$ok" "changed in EXECUTE 1, then a send-back and EXECUTE 2: still refused"
 
 # AC9
 D="$TMP/ac9"; mk "$D" list '- STRICT_PATHS: .githooks/**'; loop "$D"; printf 'garbage' > "$D/.git/index"
@@ -163,6 +194,13 @@ printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: a\n' > "$D/docs
 w="$(cd "$D" && python3 -B tests/lib/watchdog.py "$D" --strict 2>&1)"; wrc=$?
 ok=0; [[ $wrc -eq 2 && "$w" == *"no slice base"* ]] && ok=1; [[ $ok -eq 1 ]] || echo "    rc=$wrc $w"
 t AC9b "$ok" "no hop base: --strict exits 2, no slice base"
+D="$TMP/ac9c"; mk "$D" list '- STRICT_PATHS: .githooks/**'; loop "$D"
+mv "$D/.git/HEAD" "$D/.git/HEAD.x"
+o="$(cd "$D" && python3 -B -c 'import sys; sys.path.insert(0, "tests/lib"); import autopilot
+print(autopilot.strict_edge(sys.argv[1], ""))' "$D" 2>&1)"
+mv "$D/.git/HEAD.x" "$D/.git/HEAD"
+ok=0; [[ "$o" == *"strict paths could not be checked"* ]] && ok=1; [[ $ok -eq 1 ]] || echo "    $o"
+t AC9c "$ok" "the edge gate's strict check cannot run: strict paths could not be checked"
 
 # AC10
 D="$TMP/ac10"; NOGH=1 mk "$D" list '- STRICT_PATHS: docs/cascade/**'; git -C "$D" checkout -q -- lib
@@ -177,18 +215,34 @@ ok=0; refused "strict path " && [[ "$o" == *".githooks/pre-commit"* && "$o" == *
 [[ $ok -eq 1 ]] || echo "    rc=$rc $o"
 t AC11 "$ok" "two strict paths changed: the reason names both"
 
+# AC13 — a staged change the working tree hides
+D="$TMP/ac13"; mk "$D" list '- STRICT_PATHS: .githooks/**'; git -C "$D" add .githooks/pre-commit
+git -C "$D" show HEAD:.githooks/pre-commit > "$D/.githooks/pre-commit"; loop "$D"; edge "$D"
+ok=0; refused "$REASON" && ok=1; [[ $ok -eq 1 ]] || echo "    rc=$rc $o"
+t AC13 "$ok" "a staged change to a strict path that the working tree hides: refused"
+
+# AC15 — stage 10 too
+D="$TMP/ac15"; mk "$D" list '- STRICT_PATHS: .githooks/**'
+printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 10\nCURRENT_SLICE: audit\n\n<EDIT>\nAUTOPILOT: 10 audit, 05b b\n</EDIT>\n' > "$D/docs/cascade/hop-state.md"
+git -C "$D" add docs/cascade/hop-state.md; git -C "$D" commit -qm stage10
+ACCEPT="STITCH NEEDED: accept execute for stage 10, or send back." stop "$D"
+ok=0; field human | grep -qF "AUTOPILOT HALT: $REASON" && ! field agent | grep -qF 'AUTOPILOT: signed edges remain' && ok=1
+[[ $ok -eq 1 ]] || show
+t AC15 "$ok" "EXECUTE 10 with a signed list: the Stop hook halts on a strict path"
+
 # AC12
 ver="$(tr -d '[:space:]' < "$ROOT/VERSION")"
 newer() { python3 -c 'import sys; a=[int(x) for x in sys.argv[1].split(".")]; sys.exit(0 if a >= [3,5,29] else 1)' "$1" 2>/dev/null; }
 ok=1; newer "$ver" || ok=0
 for m in .claude-plugin/plugin.json .codex-plugin/plugin.json .claude-plugin/marketplace.json; do
-  grep -qF "\"$ver\"" "$ROOT/$m" || ok=0
+  grep -qE "\"version\": *\"$ver\"" "$ROOT/$m" || ok=0
 done
-grep -qF "**$ver**" "$ROOT/README.md" || ok=0
+grep -qF "Current release: **$ver**" "$ROOT/README.md" || ok=0
 t AC12 "$ok" "release $ver >= 3.5.29 in VERSION, the three manifests and README"
 ok=0
-grep -qF 'STRICT_PATHS' "$ROOT/USAGE.md" && grep -qF '.githooks/**' "$ROOT/USAGE.md" \
-  && grep -qF 'a human takes this edge' "$ROOT/USAGE.md" && grep -q 't136' "$ROOT/CHANGELOG.md" && ok=1
+sec="$(sed -n '/^### B36\. Strict paths (t136)/,/^### B37/p' "$ROOT/USAGE.md")"
+ent="$(sed -n '/^## 3\.5\.29 /,/^## 3\.5\.28 /p' "$ROOT/CHANGELOG.md")"
+[[ "$sec" == *STRICT_PATHS* && "$sec" == *'.githooks/**'* && "$sec" == *'a human takes this edge'* && "$ent" == *t136* ]] && ok=1
 t AC12b "$ok" "USAGE.md names STRICT_PATHS, .githooks/** and the halt; CHANGELOG.md names t136"
 
 exit "$fail"

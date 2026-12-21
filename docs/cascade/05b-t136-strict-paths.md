@@ -2,6 +2,7 @@
 
 Stage 05b, slice `t136-strict-paths`, kind feature. Brief: `docs/cascade/05b-briefs.md` (t136). Release 3.5.29.
 Source: an external review of the pack (2026-12-19), claim 2.
+Spec v2: answers the critique C1–C8 (`docs/cascade/05b-t136-strict-paths-critique.md`).
 
 ## Summary
 
@@ -34,11 +35,12 @@ does not choose them. A manual hop does not change. The slice only adds a human 
 | 1 | The line is `- STRICT_PATHS: <glob> <glob> …` inside an EDIT block of `docs/cascade/envelope.md`. Many lines add up. A line with `{{` is a template and does not count. | The same form as t134's `DRIFT_GATE` and `DRIFT_ALLOW`. |
 | 2 | The globs of HEAD and of the working tree count together. | A strict path only adds a human edge. An unsigned edit can make the gate stricter; it can never remove a signed path. |
 | 3 | Globs use t134's `covered`: an entry that ends in `/` is a prefix, an entry with `*` is an `fnmatch` glob (`*` crosses `/`, so `.githooks/**` matches every file under `.githooks/`), else an exact path. | One glob rule in the pack. |
-| 4 | The paths are the changed paths since `affected.slice_base`, working tree and untracked files included, minus the edge machinery's files (`watchdog.EXEMPT`, `.cascade/`). | The whole build of the slice, also after a send-back. The edge machinery changes on every hop; a listed `docs/cascade/**` must not halt every run. |
-| 5 | `tests/lib/watchdog.py <root> --strict` prints one path per line and exits 0. When a line is signed and the diff cannot be read (no slice base, a failed `git diff`), it exits 2 with `error: <why>`. | The paths come from a script (brief, c). A gate that cannot judge says so. |
+| 4 | The paths are the union, since `affected.slice_base`, of: the working-tree diff, the index diff (`--cached`) and the untracked files. Each is read with `-z` and `--no-renames` (a rename counts at both paths; a name is never quoted). The edge machinery's files (`watchdog.EXEMPT`, `.cascade/`) are left out. `affected.changed` is not used. | C1: the index is what the next commit holds; a staged change that the working tree hides must count. C2: `affected.changed` reads quoted, line-split names. The whole build of the slice, also after a send-back. The edge machinery changes on every hop; a listed `docs/cascade/**` must not halt every run. |
+| 5 | `tests/lib/watchdog.py <root> --strict` prints one path per line and exits 0. When a line is signed and it cannot judge, it exits 2 with `error: <why>`: no slice base, an unreadable HEAD, an envelope at HEAD that exists but cannot be read, a failed `git log` of the hop state, a failed `git diff` or `git ls-files`. | The paths come from a script (brief, c). C3: `slice_base` reads a failed log as no history (a narrower diff), and t134's reader reads a failed `git show` as no line; the strict check checks both first and fails closed. |
 | 6 | `autopilot.decide`, on the EXECUTE accept edge, after the loop, the switch review and the scope gate: a strict path returns `strict path <p1>, <p2> — a human takes this edge`. A check that cannot run returns `strict paths could not be checked: <why>`. This holds on every stage, 10 too. | The edge gate is the mechanical refusal: the hook that guards the hop state runs it. A punch hop on stage 10 can change a hook too. |
 | 7 | The Stop hook, on an EXECUTE accept edge with a signed list that has a next entry: a strict path (or a check that cannot run) does not continue the run. It logs `STRICT`, tells the human `AUTOPILOT HALT: strict path <paths> — a human takes this edge`, and tells the agent `STRICT PATH (t136): …` to end with that halt and its instruction block. | The run stops at the edge instead of meeting the refusal on the next edit. |
 | 8 | No line: no change. No signed list, or a hop off the list: no change (a manual hop already has a human on its edge). The send-back edge `EXECUTE X -> GENERATE X` is not an accept edge and does not change. | Brief (d); I18. |
+| 8b | `strict_edge` is defined after `decide` in `autopilot.py`. | t81's red twin rewrites the first `clean_env(gate_env(root, before_path))` in the file; it must stay the GENERATE gate's. |
 | 9 | USAGE.md suggests `.githooks/** .claude/hooks/** .github/workflows/** docs/cascade/laws/** tests/inv/**`, and a product's billing, auth and migration paths. The pack signs nothing for the human. | Brief (a). |
 
 ## Before vs after
@@ -49,13 +51,25 @@ flowchart LR
   L --> N[autopilot takes the edge — a changed hook goes through]
 ```
 
+Two call paths reach the same check (C5):
+
 ```mermaid
 flowchart LR
-  E[EXECUTE accept edge, signed list] --> L[loop n/n, switch, scope gate]
-  L --> S{watchdog.py --strict: a changed path on STRICT_PATHS?}
-  S -->|no| N[autopilot takes the edge]
-  S -->|yes| H[AUTOPILOT HALT: strict path p — a human takes this edge]
-  S -->|cannot judge| H2[AUTOPILOT HALT: strict paths could not be checked]
+  subgraph Stop hook, the accept edge line
+    A1[t84 notice, t134 scope gate] --> A2{signed list with a next entry?}
+    A2 -->|yes| A3{watchdog.py --strict}
+    A3 -->|a path, or cannot judge| A4[no continue — the human reads AUTOPILOT HALT: strict path p — a human takes this edge]
+    A3 -->|none| A5[continue_autopilot]
+  end
+  subgraph Edge gate, the agent's hop-state edit
+    B1{stage 10?} -->|no| B2[loop n/n, switch review, scope gate]
+    B1 -->|yes| B3[audit CLEAN]
+    B2 --> B4{strict_edge: watchdog.py --strict}
+    B3 --> B4
+    B4 -->|a path| B5[refused: strict path p — a human takes this edge]
+    B4 -->|cannot judge| B6[refused: strict paths could not be checked]
+    B4 -->|none| B7[edge allowed]
+  end
 ```
 
 ## Benefits and trade-offs
@@ -70,7 +84,8 @@ flowchart LR
 
 ### R1. `tests/lib/watchdog.py`
 
-- `STRICT_SETTING`, `_strict_globs`, `strict_globs(root)` (Decisions 1 and 2), `strict_hits(root)` (Decisions 3 and 4).
+- `STRICT_SETTING`, `_strict_globs`, `strict_globs(root)` (Decisions 1, 2 and 5), `strict_changed(root, base)` with a
+  `-z` reader (Decision 4), `strict_hits(root)` (Decisions 3 to 5).
 - The mode `--strict` (Decision 5). Update the docstring.
 
 ### R2. `tests/lib/autopilot.py`
@@ -141,11 +156,23 @@ working tree (`NOGH=1`: only `lib/a.txt`). "Signed list" is `AUTOPILOT: 05b a, 0
   exit 2, `no slice base`.
 - **AC10** `docs/cascade/**`, only hop-state.md and goal.md changed: `--strict` prints nothing.
 - **AC11** `.githooks/** lib/a.txt`, both changed: the reason names both.
-- **AC12** release 3.5.29 or later in `VERSION`, the three manifests and README. **AC12b** USAGE.md has
-  `STRICT_PATHS`, `.githooks/**` and `a human takes this edge`; CHANGELOG.md names t136.
+- **AC12** release 3.5.29 or later in `VERSION`, in each manifest's `"version"` and in README's `Current release:
+  **<ver>**`. **AC12b** USAGE.md's section `### B36. Strict paths (t136)` has `STRICT_PATHS`, `.githooks/**` and
+  `a human takes this edge`; CHANGELOG.md's `## 3.5.29` entry names t136.
+- **AC4b** a line with `{{` and a line outside the EDIT block, both naming `.githooks/**`: allowed (C6).
+- **AC5c** HEAD names `lib/a.txt`, the working tree adds `.githooks/**` (and the other way round): both paths named
+  (C6).
+- **AC7** (also) the hook exits 0, and its output is empty or valid JSON (C7).
+- **AC8b** an untracked `.githooks/pré commit`: refused, named as it is (C2, C6). **AC8c** the strict path changed in
+  EXECUTE 1, then hop-state commits GENERATE a and EXECUTE a: still refused (C6).
+- **AC9c** `.git/HEAD` moved away: `autopilot.strict_edge` returns `strict paths could not be checked` (C4).
+- **AC13** `.githooks/pre-commit` staged, the working tree back to HEAD's content: refused (C1).
+- **AC15** `EXECUTE 10 audit` with `AUTOPILOT: 10 audit, 05b b`: the Stop hook halts on the strict path (C5).
 
-AC3, AC4, AC6c and AC7 pass before the slice (guards: no change where nothing is strict). Every other AC fails
-before the slice. A scratch prototype of R1 to R3 (not committed) passed every AC except AC12 and AC12b.
+AC3, AC4, AC4b, AC6c and AC7 pass before the slice (guards: no change where nothing is strict). Every other AC
+fails before the slice. A scratch prototype of R1 to R3 (not committed) passed every AC except AC12 and AC12b, and
+kept t81, t84, t87, t130 and t134 green. With the prototype's diff read without `-z` and without `--cached`, AC8b and
+AC13 fail.
 
 ## Out of Scope
 

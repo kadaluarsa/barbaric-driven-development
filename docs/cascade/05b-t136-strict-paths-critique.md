@@ -22,3 +22,15 @@ This is the right problem. Signing an autopilot list approves a sequence of slic
 | C8 | low | The release assertions check for loose text matches. AC12 accepts the version anywhere in each manifest and anywhere in bold in the README. AC12b accepts its terms anywhere in USAGE and `t136` anywhere in the changelog. Both can pass with stale release metadata or incomplete instructions. | `docs/cascade/05b-t136-strict-paths.md:87`, `tests/ac/t136_strict_paths.sh:180` |
 
 `bash tests/oracle.sh` passed **5/5**, and the acceptance script passed `bash -n`. The baseline acceptance run failed during temporary-directory setup, and the approval service rejected the retry. The behavioral baseline and D1 red twin remain unverified. `bash tests/mutants.sh` reported `n/a` on GENERATE.
+## Dispositions
+
+| C# | DISPOSITION |
+|---|---|
+| C1 | fixed — Decision 4: the strict check reads the index diff (`git diff --cached`) as well as the working tree and the untracked files. AC13: a staged change the working tree hides is refused. With `--cached` removed from the prototype, AC13 fails. |
+| C2 | fixed — Decision 4: its own `-z`, `--no-renames` reads; `affected.changed` is not used. AC8b: an untracked `.githooks/pré commit` is named as it is. With line-split reads, AC8b fails. |
+| C3 | fixed — Decision 5: the strict check first checks that HEAD resolves, that an envelope present at HEAD can be read, and that `git log` of the hop state succeeds, and exits 2 when not. AC9b (no base) and AC9c (no HEAD) cover the raise path; no fixture can fail `git log` alone while `git diff` works, so that branch has no own AC. |
+| C4 | fixed — AC9c calls `autopilot.strict_edge` with `.git/HEAD` moved away: `strict paths could not be checked`. AC2 shows `decide` returns `strict_edge`'s reason. |
+| C5 | fixed — the after diagram now shows the two call paths: the Stop hook's (before `continue_autopilot`) and the edge gate's (after loop, switch and scope gate on 05b, after a CLEAN audit on stage 10). AC15: an `EXECUTE 10` accept edge with a signed list halts in the Stop hook. The edge gate on stage 10 runs the same `strict_edge` call after the audit; a CLEAN-audit fixture is not built (it needs a full stage-10 tree), so that branch is covered by AC2's call, not by a stage-10 fixture. |
+| C6 | fixed — AC5c (HEAD and the working tree each contribute a different path, both ways), AC4b (`{{` line and a line outside the EDIT block do not count), AC8b (an untracked path), AC8c (changed in EXECUTE 1, still refused after a send-back and EXECUTE 2). |
+| C7 | fixed — AC7 records the hook's exit code and needs exit 0 and empty-or-valid JSON output. |
+| C8 | fixed — AC12 reads each manifest's `"version"` and README's `Current release: **<ver>**`; AC12b reads only USAGE.md's `### B36. Strict paths (t136)` section and CHANGELOG.md's `## 3.5.29` entry. |

@@ -2,7 +2,7 @@
 
 Stage 05b, slice `t136-strict-paths`, kind feature. Brief: `docs/cascade/05b-briefs.md` (t136). Release 3.5.29.
 Source: an external review of the pack (2026-12-19), claim 2.
-Spec v2: answers the critique C1–C8 (`docs/cascade/05b-t136-strict-paths-critique.md`).
+Spec v2: answers the critique C1–C8 (`docs/cascade/05b-t136-strict-paths-critique.md`). Spec v3: send-back 1 (`## Send-back 1`).
 
 ## Summary
 
@@ -173,6 +173,35 @@ AC3, AC4, AC4b, AC6c and AC7 pass before the slice (guards: no change where noth
 fails before the slice. A scratch prototype of R1 to R3 (not committed) passed every AC except AC12 and AC12b, and
 kept t81, t84, t87, t130 and t134 green. With the prototype's diff read without `-z` and without `--cached`, AC8b and
 AC13 fail.
+
+## Send-back 1
+
+The human sent EXECUTE 1 back (2026-12-21): `MUTANTS 34/40 killed`. The same survivors failed `tests/regress.sh`
+too (`docs/cascade/regress.md:100` runs `tests/mutants.sh`), so the autopilot send-back trigger did not hold. The
+first build is kept on branch `t136-build-1` (`5ebf961`); main was rewound to `7a7b65d`. Each new check was run in a
+scratch worktree: against the build, against the build with the two fixes below, and against the fixed build with
+the one mutant applied (fail).
+
+| Survivor | Mutant | Answer |
+|---|---|---|
+| `41f75088` | `tests/lib/watchdog.py:257` delete `raise ValueError("HEAD cannot be read")` | **AC9d**: a repository with no commit: `--strict` exits 2 and names `HEAD cannot be read` (the mutant says `no slice base`) |
+| `202c7bca` | `tests/lib/watchdog.py:261` delete the `at HEAD cannot be read` raise | **AC9e**: a git shim fails only `git show HEAD:docs/cascade/envelope.md`: exit 2 (the mutant reads no line at HEAD) |
+| `453d670d` | `tests/lib/watchdog.py:295` delete the `history … cannot be read` raise | **AC9f**: the shim fails `git log --first-parent`, after a send-back whose EXECUTE 1 changed the strict path: exit 2 |
+| `32c08145` | `tests/lib/watchdog.py:322` `and` → `or` in the `--strict` argument check | **AC16**: `--strict extra` and `--nosuch`: usage, exit 64, nothing on stdout |
+| `64a04e2e` | `.claude/hooks/stop_guard.py:186` delete the early return (no accept edge, or not EXECUTE) | **AC17**: a reply with no accept edge on EXECUTE, and the accept text on GENERATE: no `STRICT` |
+| `63785da0` | `.claude/hooks/stop_guard.py:189` delete the return when `watchdog.py` is missing | **AC9g**: the mutant is the right behaviour. A missing `watchdog.py` is a check that cannot run (Decision 7); the edge gate already refuses it. EXECUTE 2 deletes the line |
+
+Two of the new checks fail on `t136-build-1`; EXECUTE 2 changes the build for them:
+
+- **AC9f** (C3, not closed by EXECUTE 1): the build checks `git log -1 -- <hop-state>`, the same call `hop_base` made
+  and passed. The read that can fail without a sign is the `--first-parent` walk in `affected._hop_runs`; a failed
+  walk gives the newer base and hides the EXECUTE 1 change (`--strict` exited 0, empty). Fix: `strict_hits` runs
+  `git log --first-parent --format=%H <hop_base> -- <hop-state>` and raises when it fails.
+- **AC9g**: `strict_check` in `.claude/hooks/stop_guard.py` keeps no `isfile` return: a missing script runs, fails,
+  and the hook halts with `strict paths could not be checked`.
+
+AC16 and AC17 pass before the slice (guards). AC9d, AC9e, AC9f and AC9g fail before it. With both fixes the oracle
+passes in full. EXECUTE 2 starts from `t136-build-1`; the in-scope files do not change.
 
 ## Out of Scope
 

@@ -1,4 +1,4 @@
 # t136-strict-paths frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
-0e628ebb95d668a9957a8e32d9b04ea574a1d82f3b0cd790ec318fa9cde83ea2  tests/ac/t136_strict_paths.sh
+56a8edb3a830097a4c988b26f821a79333770d3374d55c4bcd0993b700281b22  tests/ac/t136_strict_paths.sh
 run: bash tests/ac/t136_strict_paths.sh
 run: bash tests/mutants.sh

@@ -31,6 +31,16 @@
 #   AC9c the edge gate itself: the check cannot run: refused, `strict paths could not be checked` (C4)
 #   AC13 a staged change to a strict path that the working tree hides: refused (C1)
 #   AC15 EXECUTE 10 with a signed list: the Stop hook halts on a strict path too (C5)
+# v3, send-back 1 (EXECUTE 1: six mutant survivors):
+#   AC9d a repository with no commit: --strict exits 2 and names `HEAD cannot be read` (41f75088)
+#   AC9e `git show HEAD:docs/cascade/envelope.md` fails while the file is at HEAD: exit 2, `at HEAD cannot be read`
+#        (202c7bca)
+#   AC9f the first-parent history that slice_base walks cannot be read, after a send-back whose EXECUTE 1 changed the
+#        strict path: exit 2, `cannot be read` — never the newer base, which hides that change (453d670d)
+#   AC9g tests/lib/watchdog.py is missing on the accept edge of a signed run: the Stop hook halts, could not be checked
+#        (63785da0)
+#   AC16 watchdog.py <root> --strict <extra> and <root> --nosuch: usage, exit 64, nothing on stdout (32c08145)
+#   AC17 a reply with no accept edge on EXECUTE, and the accept text on a GENERATE hop: no STRICT (64a04e2e)
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR \
       CASCADE_ENVELOPE CASCADE_HOPSTATE CASCADE_HUMAN BDD_LOOP_LOCKED BDD_WATCHDOG_PASSES BDD_AUTOPILOT_MINUTES \
@@ -229,6 +239,65 @@ ACCEPT="STITCH NEEDED: accept execute for stage 10, or send back." stop "$D"
 ok=0; field human | grep -qF "AUTOPILOT HALT: $REASON" && ! field agent | grep -qF 'AUTOPILOT: signed edges remain' && ok=1
 [[ $ok -eq 1 ]] || show
 t AC15 "$ok" "EXECUTE 10 with a signed list: the Stop hook halts on a strict path"
+
+# v3 — send-back 1. A git shim on PATH fails one call — the one whose arguments hold both $SHIM_CMD and $SHIM_FAIL —
+# and runs git for the rest.
+REALGIT="$(command -v git)"; mkdir -p "$TMP/shim"
+cat > "$TMP/shim/git" <<SH
+#!/usr/bin/env bash
+c=0; f=0
+for a in "\$@"; do [[ "\$a" == "\$SHIM_CMD" ]] && c=1; [[ "\$a" == "\$SHIM_FAIL" ]] && f=1; done
+[[ \$c -eq 1 && \$f -eq 1 ]] && { echo "shim: refused" >&2; exit 128; }
+exec "$REALGIT" "\$@"
+SH
+chmod +x "$TMP/shim/git"
+strictcli() {  # strictcli <dir> [<git subcommand> <argument>] — watchdog.py --strict, that one git call failing
+  w="$(cd "$1" && env ${2:+PATH="$TMP/shim:$PATH" SHIM_CMD="$2" SHIM_FAIL="$3"} python3 -B tests/lib/watchdog.py "$1" --strict 2>&1)"
+  wrc=$?
+}
+
+# AC9d
+D="$TMP/ac9d"; rm -rf "$D"; mkdir -p "$D/docs/cascade" "$D/tests"; cp -R "$ROOT/tests/lib" "$D/tests/lib"
+envelope "$D/docs/cascade/envelope.md" '- STRICT_PATHS: lib/'; git -C "$D" init -q
+printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: a\n' > "$D/docs/cascade/hop-state.md"
+strictcli "$D"; ok=0; [[ $wrc -eq 2 && "$w" == *"HEAD cannot be read"* ]] && ok=1; [[ $ok -eq 1 ]] || echo "    rc=$wrc $w"
+t AC9d "$ok" "no commit: --strict exits 2 and names HEAD cannot be read"
+
+# AC9e
+D="$TMP/ac9e"; mk "$D" list '- STRICT_PATHS: .githooks/**'; loop "$D"; strictcli "$D" show "HEAD:docs/cascade/envelope.md"
+ok=0; [[ $wrc -eq 2 && "$w" == *"at HEAD cannot be read"* ]] && ok=1; [[ $ok -eq 1 ]] || echo "    rc=$wrc $w"
+t AC9e "$ok" "the envelope at HEAD cannot be read: --strict exits 2, at HEAD cannot be read"
+
+# AC9f
+D="$TMP/ac9f"; mk "$D" list '- STRICT_PATHS: .githooks/**'; git -C "$D" add -A; git -C "$D" commit -qm build1
+sed -i.bak 's/^CURRENT_HOP: EXECUTE$/CURRENT_HOP: GENERATE/' "$D/docs/cascade/hop-state.md"; rm -f "$D/docs/cascade/hop-state.md.bak"
+git -C "$D" commit -qam sendback
+sed -i.bak 's/^CURRENT_HOP: GENERATE$/CURRENT_HOP: EXECUTE/' "$D/docs/cascade/hop-state.md"; rm -f "$D/docs/cascade/hop-state.md.bak"
+git -C "$D" commit -qam execute2; echo more >> "$D/lib/a.txt"; loop "$D"; strictcli "$D" log "--first-parent"
+ok=0; [[ $wrc -eq 2 && "$w" == *"cannot be read"* ]] && ok=1; [[ $ok -eq 1 ]] || echo "    rc=$wrc $w"
+t AC9f "$ok" "the first-parent hop-state history cannot be read: --strict exits 2, not the newer base"
+
+# AC9g
+D="$TMP/ac9g"; mk "$D" list '- STRICT_PATHS: .githooks/**'; loop "$D"; rm -f "$D/tests/lib/watchdog.py"; stop "$D"
+ok=0; field human | grep -qF 'AUTOPILOT HALT: strict paths could not be checked' \
+  && ! field agent | grep -qF 'AUTOPILOT: signed edges remain' && ok=1; [[ $ok -eq 1 ]] || show
+t AC9g "$ok" "watchdog.py missing on the accept edge of a signed run: the Stop hook halts, could not be checked"
+
+# AC16
+D="$TMP/ac16"; mk "$D" list '- STRICT_PATHS: .githooks/**'; loop "$D"; ok=1
+for args in "--strict extra" "--nosuch"; do
+  # shellcheck disable=SC2086
+  so="$(cd "$D" && python3 -B tests/lib/watchdog.py "$D" $args 2>/dev/null)"; src=$?
+  [[ $src -eq 64 && -z "$so" ]] || { ok=0; echo "    $args: rc=$src $so"; }
+done
+t AC16 "$ok" "--strict with an extra argument, and an unknown mode: usage, exit 64, nothing on stdout"
+
+# AC17
+D="$TMP/ac17"; mk "$D" list '- STRICT_PATHS: .githooks/**'; loop "$D"
+ACCEPT="Still building the slice." stop "$D"; ok=1; field all | grep -qF 'STRICT' && { ok=0; show; }
+sed -i.bak 's/^CURRENT_HOP: EXECUTE$/CURRENT_HOP: GENERATE/' "$D/docs/cascade/hop-state.md"; rm -f "$D/docs/cascade/hop-state.md.bak"
+git -C "$D" commit -qm generate -- docs/cascade/hop-state.md; stop "$D"; field all | grep -qF 'STRICT' && { ok=0; show; }
+t AC17 "$ok" "no accept edge on EXECUTE, and the accept text on GENERATE: no STRICT"
 
 # AC12
 ver="$(tr -d '[:space:]' < "$ROOT/VERSION")"

@@ -55,11 +55,9 @@ RETIRE_HOPS = 3
 
 def check_path(cmd: str) -> str | None:
     """The first word of a check: command that is not a runner or a flag; None for none, an absolute path or `..`."""
-    for w in cmd.split():
-        if w in RUNNERS or w.startswith("-"):
-            continue
-        return None if w.startswith("/") or ".." in w.split("/") else w
-    return None
+    words = [w for w in cmd.split() if w not in RUNNERS and not w.startswith("-")]
+    w = words[0] if words else "/"
+    return None if w.startswith("/") or ".." in w.split("/") else w
 
 
 def compiled(ls_tree_rows: list[str]) -> bool:
@@ -71,8 +69,11 @@ def compiled(ls_tree_rows: list[str]) -> bool:
 
 def signed(log_rows: list[str]) -> tuple[str, int] | None:
     """The oldest (short hash, author time) of `git log --reverse --format='%h %at' -G …`, or None."""
-    bits = log_rows[0].split() if log_rows else []
-    return (bits[0], int(bits[1])) if len(bits) == 2 and bits[1].isdigit() else None
+    try:
+        sha, at = log_rows[0].split()
+        return sha, int(at)
+    except (IndexError, ValueError):   # no row, or not `<hash> <time>`
+        return None
 
 
 def retire(log_ok: bool, hops_after: int, events_after: int) -> bool:

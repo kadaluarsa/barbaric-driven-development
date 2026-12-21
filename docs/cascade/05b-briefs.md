@@ -205,6 +205,11 @@
   none (I18). Done when: a fixture autopilot run whose diff touches a strict path halts and names it; a diff outside
   the list advances; no line means no change; the t81, t87 and t130 acceptance suites stay green; D1 stays green; the
   frozen oracle fails on the tree before the slice. Out of scope: a lighter route for low-risk slices (fewer gates).
+  SEND BACK 2026-12-21 (human, EXECUTE 1): MUTANTS 34/40 — six mutant survivors (41f75088 202c7bca 453d670d 32c08145
+  64a04e2e 63785da0): an unreadable HEAD, an envelope at HEAD that cannot be read, a hop-state history that cannot be
+  read, the `--strict` argument check, a strict path on an edge that is not an accept, a missing watchdog.py.
+  Re-GENERATE: one oracle check per survivor, or a proposed equivalent row (`## Send-back 1` in the spec). The first
+  build is kept on branch t136-build-1 (5ebf961): reuse it.
 - t137-lesson-retire: [feature] requested 2026-12-19 (external review, claim 3). t110 marks a lesson `ESCALATE` and
   `--propose` drafts a brief for a check, but nothing connects the shipped check back to the lesson: the prompt line
   stays in recall (`seam.py` `lessons_line`) after a check already refuses the event, and costs D1 bytes on every hop

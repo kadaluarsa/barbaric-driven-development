@@ -69,11 +69,7 @@ def compiled(ls_tree_rows: list[str]) -> bool:
 
 def signed(log_rows: list[str]) -> tuple[str, int] | None:
     """The oldest (short hash, author time) of `git log --reverse --format='%h %at' -G …`, or None."""
-    try:
-        sha, at = log_rows[0].split()
-        return sha, int(at)
-    except (IndexError, ValueError):   # no row, or not `<hash> <time>`
-        return None
+    return next(((sha, int(at)) for sha, at in (row.split() for row in log_rows)), None)   # the first row, or None
 
 
 def retire(log_ok: bool, hops_after: int, events_after: int) -> bool:

@@ -1,0 +1,4 @@
+# t137-lesson-retire frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+2fa3d6f4233d5e32b40ea5e51efa02021b1cf996d28c08a49fc7d90afdbdf610  tests/ac/t137_lesson_retire.sh
+run: bash tests/ac/t137_lesson_retire.sh
+run: bash tests/mutants.sh

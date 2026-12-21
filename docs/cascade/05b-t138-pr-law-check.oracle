@@ -1,4 +1,4 @@
 # t138-pr-law-check frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
-1ffcf0dc2c9b5502f90bb8836dc5d9cf16f3914ea61836bd2ae127579259bac3  tests/ac/t138_pr_law_check.sh
+e94974dbea35931e33485fc8a49a65b668ca201a0338b4e9561a74b30209dde3  tests/ac/t138_pr_law_check.sh
 run: bash tests/ac/t138_pr_law_check.sh
 run: bash tests/mutants.sh

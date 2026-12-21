@@ -26,3 +26,16 @@ Yes, this is the right problem. The shipped `control-line.yml` runs no product l
 | C6 | low | The law-file rule uses `git diff --name-only REV`, which leaves out untracked files. The selector does count untracked files (`ls-files --others`) but skips anything under `docs/`. So locally, a new untracked shard gives `PR LAWS none` instead of the full set. CI is unaffected because everything there is committed. | `tests/lib/affected.py:167-170`, `:183-184`, `:423-424`; spec Decision 2 |
 | C7 | low | The brief's "UNPROVEN fails the job" only ever holds in full mode. `in_force` drops laws with no check or no break, so the narrow path can never select an UNPROVEN law. Also, `n` in `PR LAWS <m> of <n>` is never defined: it could mean declared laws (the plan rows) or in-force laws (selector rows), and the two differ when a TODO law exists. | `tests/lib/affected.py:192-203`, `:356-357`; spec Decisions 4 and 5 |
 | C8 | low | The before/after diagram leaves out the "base is not a commit or not an ancestor → full" branch, and the fact that the job also runs on push to `main` (base = `github.event.before`). Both are central to Decisions 2 and 7. | `docs/cascade/05b-t138-pr-law-check.md` "After" mermaid block vs Decisions 2 and 7 |
+
+## Dispositions
+
+| C# | DISPOSITION |
+|---|---|
+| C1 | human Spec §"Conflict with a locked decision (C1)": the brief makes a selected run a required merge check, which t66's locked S-AL3 and Ask 5 forbid. Option A (recommended): keep the brief and sign the amendment "S-AL3 amended by t138: a selected run may refuse a merge (the PR `laws` check); it never allows one" — `/barbar merge` and the nightly stay the full set, and USAGE §B38 says a green `laws` is not the merge bar (AC10). Option B: run every law on every PR, no selection. Which one? |
+| C2 | fixed spec Decision 2: "Departure from the brief (C2)" — `--shards` prints law files, not ids; the same t66 selector's `--tsv` names each law |
+| C3 | fixed spec Decision 2 (the script unsets `CASCADE_ENVELOPE`) and Decision 4 "Fail closed (C3)": no `DSHARP PART` line or a `FATAL` line prints the run's output, then `PR LAWS FATAL — the law run gave no verdict`, exit 1; oracle AC11 |
+| C4 | fixed spec Decision 7: the `laws` job gets the nightly toolchain (setup-java 21, setup-gradle), oracle AC8 checks it; the benefits row now says "the same code", not "the same verdict"; the one-runner full set is named as a trade-off, and splitting it is out of scope (a timeout fails the check, it never passes it) |
+| C5 | fixed oracle AC12 (selector exits 3; selector prints no `M` line) and AC13 (`git rm` of D1's `path:` file runs D1, RED). The push-to-main base is the literal expression AC8 checks; GitHub's event payload cannot run in a local oracle, and a `0000…` base is AC6's full set |
+| C6 | fixed spec Decision 2: untracked law files count (`git ls-files --others --exclude-standard`); oracle AC14 |
+| C7 | fixed spec Decision 4 (`n` is the declared laws, the plan rows) and Decision 5 (an UNPROVEN law is reachable only through a law-file change, which is the full set; AC3b) |
+| C8 | fixed spec "After" diagram: the base branch, the push-to-main trigger, the fail-closed edge, and `/barbar merge` running every law |

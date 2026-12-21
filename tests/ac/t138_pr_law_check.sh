@@ -9,9 +9,13 @@
 #   AC5   a PR that keeps D1 green: PR LAWS 1/1, exit 0, D2 not run; b: an unmapped file: the selector's full set
 #   AC6   a base that is not a commit or not an ancestor: full set with the reason; no --base or an unknown flag: 64
 #   AC7   read only: HEAD and git status do not change; no verdict cache is written
-#   AC8   control-line.yml: parses; job `laws` as the spec says; eval still runs the farm; nightly still splits
+#   AC8   control-line.yml: parses; job `laws` as the spec says (Java 21, setup-gradle); eval still runs the farm; nightly still splits
 #   AC9   install.sh ships tests/pr_laws.sh and the workflow in .cascade/manifest; drift.sh names an edited laws job
-#   AC10  USAGE.md §B38, release 3.5.31
+#   AC10  USAGE.md §B38 (not the merge bar; /barbar merge runs every law), release 3.5.31
+#   AC11  a part run with no verdict (FATAL, or silent) fails closed; CASCADE_ENVELOPE cannot split plan and scorer
+#   AC12  a selector that exits non-zero or prints no M line: the full set with that reason
+#   AC13  a PR that deletes D1's path: file runs D1 (RED)
+#   AC14  an untracked file under docs/cascade/laws/ is a law file change: the full set
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR CASCADE_ENVELOPE DSHARP_JOBS \
       DSHARP_SERIAL DSHARP_HARNESS DSHARP_CACHE CASCADE_FAST
@@ -44,7 +48,7 @@ mkprod() {
   mkdir -p "$d/tests" "$d/docs/cascade/laws" "$d/src" "$d/.cascade"
   cp -R "$ROOT/tests/lib" "$d/tests/lib"
   for s in affected.sh dsharp_strength.sh pr_laws.sh; do [[ -f "$ROOT/tests/$s" ]] && cp "$ROOT/tests/$s" "$d/tests/"; done
-  printf '.cascade/\n' > "$d/.gitignore"
+  printf '.cascade/\ntests/\n' > "$d/.gitignore"   # the pack's scripts are not the PR's diff (AC11, AC12 stub them)
   printf '# envelope\n\n<EDIT>\n%s\n</EDIT>\n' "$LAWS" > "$d/docs/cascade/envelope.md"
   printf 'ok\n' > "$d/src/a.txt"; printf 'ok\n' > "$d/src/b.txt"; printf '# product\n' > "$d/README.md"
   ( cd "$d" && git init -q -b main && git add -A && git commit -qm base )
@@ -158,6 +162,62 @@ run "$P" --base "$B" --nosuch; [[ $rc -eq 64 ]] && ! ran "$P" D1 || { ok=0; echo
 ro "$P" "$s0" AC6
 t AC6 "$ok" "a base that is not a commit or not an ancestor: the full set with the reason; a usage error: 64"
 
+# ---------- AC11: fail closed when the part run gives no verdict; CASCADE_ENVELOPE cannot split plan and scorer ----------
+P="$TMP/p11"; mkprod "$P"; B="$(base "$P")"
+printf 'ok 2\n' > "$P/src/a.txt"; pr "$P" "a stays ok"; s0="$(state "$P")"
+ok=1
+CASCADE_ENVELOPE=/nonexistent run "$P" --base "$B"
+{ [[ $rc -eq 0 ]] && [[ "$(printf '%s\n' "$out" | tail -1)" == 'PR LAWS 1/1' ]]; } || { ok=0; echo "    CASCADE_ENVELOPE set: rc=$rc"; show "$out"; }
+cp "$P/tests/dsharp_strength.sh" "$TMP/ds.real"
+printf '#!/usr/bin/env bash\necho "FATAL     plan: stubbed"\nexit 1\n' > "$P/tests/dsharp_strength.sh"
+run "$P" --base "$B"
+{ [[ $rc -eq 1 ]] && printf '%s\n' "$out" | grep -qxF 'FATAL     plan: stubbed' \
+  && [[ "$(printf '%s\n' "$out" | tail -1)" == 'PR LAWS FATAL — the law run gave no verdict' ]]; } \
+  || { ok=0; echo "    a part run with no verdict: rc=$rc"; show "$out"; }
+printf '#!/usr/bin/env bash\nexit 0\n' > "$P/tests/dsharp_strength.sh"
+run "$P" --base "$B"
+{ [[ $rc -eq 1 ]] && [[ "$(printf '%s\n' "$out" | tail -1)" == 'PR LAWS FATAL — the law run gave no verdict' ]]; } \
+  || { ok=0; echo "    a silent part run: rc=$rc"; show "$out"; }
+cp "$TMP/ds.real" "$P/tests/dsharp_strength.sh"
+t AC11 "$ok" "a part run with no DSHARP PART line or a FATAL line fails closed; CASCADE_ENVELOPE does not split plan and scorer"
+
+# ---------- AC12: the selector fails ----------
+P="$TMP/p12"; mkprod "$P"; B="$(base "$P")"
+printf 'ok 2\n' > "$P/src/a.txt"; pr "$P" "a stays ok"
+cp "$P/tests/lib/affected.py" "$TMP/aff.real"
+ok=1
+printf 'import sys\nsys.exit(3)\n' > "$P/tests/lib/affected.py"
+run "$P" --base "$B"
+{ [[ $rc -eq 0 && "$(printf '%s\n' "$out" | head -1)" == 'PR LAWS full — the selector failed to run (exit 3)' ]] && ran "$P" D1 && ran "$P" D2; } \
+  || { ok=0; echo "    selector exit 3: rc=$rc"; show "$out"; }
+printf 'import sys\nsys.exit(0)\n' > "$P/tests/lib/affected.py"
+run "$P" --base "$B"
+{ [[ $rc -eq 0 && "$(printf '%s\n' "$out" | head -1)" == 'PR LAWS full — the selector gave no verdict' ]] && ran "$P" D2; } \
+  || { ok=0; echo "    a silent selector: rc=$rc"; show "$out"; }
+cp "$TMP/aff.real" "$P/tests/lib/affected.py"
+t AC12 "$ok" "a selector that fails or gives no verdict: the full set with that reason"
+
+# ---------- AC13: a PR that deletes a law's path: file ----------
+P="$TMP/p13"; mkprod "$P"; B="$(base "$P")"
+( cd "$P" && git rm -q src/a.txt && git commit -qm "drop a" ); s0="$(state "$P")"
+run "$P" --base "$B"
+ok=0
+[[ $rc -eq 1 ]] && printf '%s\n' "$out" | grep -qE '^RED +D1 ' && ran "$P" D1 && ! ran "$P" D2 && ok=1
+[[ $ok -eq 1 ]] || { echo "    rc=$rc"; show "$out"; }
+ro "$P" "$s0" AC13
+t AC13 "$ok" "a PR that deletes D1's path: file: D1 runs, RED, exit 1; D2 not run"
+
+# ---------- AC14: an untracked shard is a law file change ----------
+P="$TMP/p14"; mkprod "$P"; B="$(base "$P")"
+printf 'ok 2\n' > "$P/src/a.txt"; pr "$P" "a stays ok"
+printf '# y\n\nNo law yet.\n' > "$P/docs/cascade/laws/y.md"; s0="$(state "$P")"
+run "$P" --base "$B"
+ok=0
+[[ "$(printf '%s\n' "$out" | head -1)" == 'PR LAWS full — law file changed: docs/cascade/laws/y.md' ]] && ran "$P" D2 && ok=1
+[[ $ok -eq 1 ]] || { echo "    rc=$rc"; show "$out"; }
+ro "$P" "$s0" AC14
+t AC14 "$ok" "an untracked file under docs/cascade/laws/: the full set"
+
 # ---------- AC7: read only ----------
 t AC7 "$RO" "read only: HEAD and git status do not change after any run, and no verdict cache is written"
 
@@ -176,6 +236,8 @@ if laws is None:
 else:
     need = [r"^    name: laws\s*$", r"^    runs-on: ubuntu-latest\s*$", r"^    timeout-minutes: 60\s*$",
             r"uses: actions/checkout@v4", r"fetch-depth: 0\b", r"DSHARP_CACHE: 'off'",
+            r"uses: actions/setup-java@v4", r"distribution: temurin", r"java-version: '21'",
+            r"uses: gradle/actions/setup-gradle@v4",
             r'run: bash tests/pr_laws\.sh --base "\$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.before \}\}"\s*$']
     for pat in need:
         if not re.search(pat, laws, re.M):
@@ -232,7 +294,8 @@ sec() { awk -v h="$1" 'index($0, "### " h ".") == 1 {on=1; print; next} on && /^
 ok=1
 b38="$(sec B38)"
 [[ "$b38" == *'### B38. Laws on every PR (t138)'* && "$b38" == *'`laws`'* && "$b38" == *'branch protection'* \
-   && "$b38" == *nightly* && "$b38" == *'tests/pr_laws.sh'* ]] || { ok=0; echo "    USAGE.md §B38 is missing or incomplete"; }
+   && "$b38" == *nightly* && "$b38" == *'tests/pr_laws.sh'* && "$b38" == *'not the merge bar'* \
+   && "$b38" == *'/barbar merge'* ]] || { ok=0; echo "    USAGE.md §B38 is missing or incomplete"; }
 grep -q 'B38' <(grep -v '^### B38' "$ROOT/USAGE.md") || { ok=0; echo "    no other USAGE.md section points to B38"; }
 ver="$(tr -d '[:space:]' < "$ROOT/VERSION")"
 python3 -c 'import sys; a=[int(x) for x in sys.argv[1].split(".")]; sys.exit(0 if a >= [3,5,31] else 1)' "$ver" 2>/dev/null \

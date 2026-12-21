@@ -176,3 +176,6 @@ REGRESS: bash tests/ac/t65_verdict_cache.sh
 REGRESS: bash tests/ac/t66_affected_laws.sh
 REGRESS: bash tests/ac/t68_law_retirement.sh
 REGRESS: bash tests/ac/t69_gradle_tuning.sh
+
+### t136-strict-paths
+REGRESS: bash tests/ac/t136_strict_paths.sh

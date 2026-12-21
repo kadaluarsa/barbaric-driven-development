@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.5.30 — 2026-12-21
+
+A lesson whose check shipped leaves the prompt, and the report says when to delete it. (05b t137-lesson-retire)
+
+- **The field.** A lesson may end with ` | check: <command>`. When its path is a regular file at HEAD, the lesson is
+  `COMPILED`: `tests/patterns.sh` shows it, `--recall` leaves it out, and it never escalates. USAGE.md §B37.
+- **RETIRE.** `--propose` prints `RETIRE L<n>` (then `RETIRES: k`) for a `COMPILED` lesson with a readable log, 3+
+  hops of its scope since the commit that signed its `check:`, and no event since. The human deletes the line.
+- **Read only, mutation-tested.** Nothing runs and nothing is edited; the rules are pure functions in
+  `tests/lib/escalate.py`.
+
 ## 3.5.29 — 2026-12-21
 
 A signed list of strict paths: autopilot never takes an accept edge whose diff touches one. (05b t136-strict-paths)

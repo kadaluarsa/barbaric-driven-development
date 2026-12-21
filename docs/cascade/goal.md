@@ -14,16 +14,15 @@ a cap (10, or a `GOAL_CARRY_MAX` the human signs in the envelope) — see USAGE.
 
 ```
 GOAL_STAGE: 05b
-GOAL_SLICE: t136-strict-paths
+GOAL_SLICE: t137-lesson-retire
 ```
 
-VALIDATOR: bash tests/ac/t136_strict_paths.sh
+VALIDATOR: bash tests/ac/t137_lesson_retire.sh
 VALIDATOR: bash tests/mutants.sh
-VALIDATOR: bash tests/ac/t81_autopilot_edge_envelope.sh
-VALIDATOR: bash tests/ac/t84_progress_watchdog.sh
-VALIDATOR: bash tests/ac/t87_autopilot_list_retire.sh
-VALIDATOR: bash tests/ac/t130_autopilot_sendback.sh
-VALIDATOR: bash tests/ac/t134_scope_drift_gate.sh
+VALIDATOR: bash tests/ac/t104_pattern_report.sh
+VALIDATOR: bash tests/ac/t106_lessons.sh
+VALIDATOR: bash tests/ac/t107_lesson_recall.sh
+VALIDATOR: bash tests/ac/t110_lesson_escalation.sh
 VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400
 VALIDATOR: bash tests/lint.sh # standing
 VALIDATOR: bash tests/enforcement.sh # standing

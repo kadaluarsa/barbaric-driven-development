@@ -826,6 +826,8 @@ A pattern (B23) is a fact. A lesson is your answer to it: one line in `docs/casc
 - **Limits.** The rate is a correlation, not a proof; read the evidence lines. If a release rewords a hook message, a
   lesson keyed to the old text shows `SETTLED` or `NO MATCH`: re-key it. No LLM, no gate, no prompt cost: t107 puts
   matching, unsettled lessons into the prompt under a byte budget.
+- **When a check ships.** Add `| check: <command>` to the lesson; B37 takes it out of the prompt and says when to
+  delete it.
 
 ### B25. Lesson recall and the context budget (t107)
 
@@ -848,6 +850,7 @@ still needed.
   are yours. It needs full history (the 3.5.6 commit); a shallow clone exits 2.
 - **Pack only.** The shard and its test stay in this repository: `install.sh` ships neither, and a new repository's
   envelope indexes no shard.
+- **A lesson whose check shipped** (`COMPILED`, B37) is not recalled.
 
 ### B26. A question is not a hop (t105)
 
@@ -923,6 +926,7 @@ lesson's day, a prompt line is not enough: the event needs a check (a hook rule 
   `docs/cascade/05b-briefs.md` to ask for that check, or drop it. Nothing is signed or built, and the lesson stays
   until you remove it.
 - **The code.** The rule and the text are in `tests/lib/escalate.py`, so `bash tests/mutants.sh` (B28) can test them.
+- **A COMPILED lesson** (its `check:` is committed, B37) never escalates and gets no draft: its check already ships.
 
 ### B30. Optional connected canvas review, evidence, editing & capture (t111–t116)
 
@@ -1145,3 +1149,26 @@ for you.
 - **What does not change:** no line; a manual hop (you are on its edge already); the send-back edge; GENERATE edges.
 
 You take the halted edge yourself: read the diff of the strict path, then approve the next hop-state edit.
+
+### B37. Retiring a lesson (t137)
+
+A lesson (B24) is a prompt line. When its check ships (often from an ESCALATE draft, B29), the line has done its job,
+and it still costs bytes on every hop of its scope (B25). Tell the pack which check replaced it.
+
+- **The field.** Add ` | check: <command>` at the end of the lesson line, for example
+  `… | do: End every reply … | check: bash tests/ac/t57_spec_gate.sh`. You sign it like any `LESSON` line. The
+  `do:` sentence keeps its 160-character limit without it.
+- **The path.** The first word of the command that is not `bash`, `sh`, `python3`, `python`, `env` or a flag. No
+  such word, an absolute path or a `..` part: the line is malformed.
+- **COMPILED.** When that path is a regular file at HEAD (not a link, not a directory, not only in the working
+  tree), `bash tests/patterns.sh` shows `COMPILED` in place of the mark. `--recall` leaves the lesson out, and it
+  never prints `ESCALATE` or a `BRIEF`. When it is not, the line keeps its mark and adds
+  `check: <path> not in the tree`, and the lesson stays in recall. If git cannot answer, the lesson stays.
+- **RETIRE.** `bash tests/patterns.sh --propose` prints, after `BRIEFS:`,
+  `RETIRE L<n>  check: <path> since <day> (<hash>)  no event after it — a human may delete the line …` and then
+  `RETIRES: k`. The start is the commit that signed the `check:` field (a later edit of the line does not move it).
+  It needs a readable `.cascade/decisions.log`, 3 or more hops of the lesson's scope since that commit, and no event
+  of the lesson in its scope since then. No evidence, no `RETIRE`.
+- **What the script does not do.** It runs no check, it proves nothing about what the check refuses (your signature
+  on `check:` is the claim), and it never edits `docs/cascade/lessons.md`: you delete the line.
+- **The code.** The rules are in `tests/lib/escalate.py` (B29), so `bash tests/mutants.sh` can test them.

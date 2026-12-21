@@ -29,3 +29,17 @@ The problem is real. Recall and escalation currently have no way to recognize a 
 **Verdict — send back to GENERATE.** The diagram matches the normal classification flow, but retirement evidence and oracle coverage need correction before freezing.
 
 The pinned SHA-256 matches the test file. Runtime verification of the baseline oracle and D1 red twin remains unconfirmed because the read-only sandbox blocked temporary files and escalation approval failed. No files were changed.
+## Dispositions
+
+| C# | DISPOSITION |
+|---|---|
+| C1 | fixed — Decision 7: the start is the commit that signed the lesson's `check:` field, not the file's first commit; AC4's `chk2.sh` is older (2026-02-02, an event after it) than L2's signing (2026-02-08). |
+| C2 | fixed — the spec no longer says recall can only shrink (`## Domain Laws in Force`): a longer lesson can take a freed slot; the 400-byte caps and D1's check in the Definition of done hold the budget. |
+| C3 | fixed — AC9 is named for what it tests (every git call but `log` fails: the path cannot be read at HEAD); Decision 3 names that case; a HEAD that is gone loses the hop history too, and recall then shows nothing, as before the slice. |
+| C4 | fixed — Decision 7: `RETIRE` needs a readable decisions log and 3+ hops of the lesson's scope since the signing commit; AC4 (L10: 1 hop) and AC4b (no log: `RETIRES: 0`); the diagram has the no-evidence branch. |
+| C5 | fixed — Decision 9, R1: the rules are pure functions in `tests/lib/escalate.py` (mutated; T69-allow-listed; t110's import and call limits kept); `tests/patterns.sh` keeps the git calls and the `check:` split. |
+| C6 | fixed — AC4: L2's line is edited again on 2026-02-09 (the start must stay 2026-02-08) and an EXECUTE-hop event on 2026-02-13 is outside L2's GENERATE scope. |
+| C7 | fixed — AC5 asserts a `BRIEF  - lesson-l8-check:` line and no `lesson-l7` brief. |
+| C8 | fixed — Decision 3: mode `100644` or `100755` from `git ls-tree`; AC3b: a committed dangling symbolic link stays in recall. |
+| C9 | fixed — every run starts in the fixture directory, so a relative check command that ran would write the marker. |
+| C10 | fixed — R3: B24 and B25 name B37, B29 names `COMPILED`; AC10 checks those, the `lessons.md` header and README's `t137 in 3.5.30`. |

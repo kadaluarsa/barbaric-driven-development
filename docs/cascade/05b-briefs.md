@@ -233,3 +233,31 @@
   all; `tests/drift.sh` manifest is updated; the t66, t121 and t125 suites stay green; D1 stays green; the frozen
   oracle fails on the tree before the slice. Out of scope: I11 and I12 (part of I12 cannot be decided by a script),
   GitHub settings themselves.
+- t139-signed-settings: [fix] requested 2026-12-23 (agy audit of t133–t138, F1, reproduced). The `- KEY: value`
+  settings in the `<EDIT>` blocks of `docs/cascade/envelope.md` (`CRITIC_CROSS_MODEL`, `DRIFT_GATE`, `DRIFT_ALLOW`,
+  `STRICT_PATHS`, `SENDBACK_AUTO_MAX`, `GOAL_CARRY_MAX` and every other key a reader takes from there) are read last
+  line wins, but no layer guards them: `tests/lib/laws.py:37` `PROTECTED` names none of them, and
+  `tests/lib/edit_tags.py:29-31` only checks that the old `<EDIT>` blocks stay. Reproduced in a scratch clone with
+  the real pre-commit: a commit with no human signature that appends `<EDIT>\n- CRITIC_CROSS_MODEL: off\n- DRIFT_GATE:
+  off\n- DRIFT_ALLOW: *\n</EDIT>` lands, and `critique.cross_model_on()` goes from True to False. Fix: (a) a setting
+  line (`- KEY:` inside any `<EDIT>` block of the envelope) is human-owned in both the pre-commit hook and
+  `.claude/hooks/hop_guard.py` (and the Codex patch path): adding, changing, moving or deleting one needs the human
+  signature, by the one definition both layers read; (b) the merge gate re-proves it from git, so `--no-verify`
+  does not get around it (as t68 does for laws). Done when: a fixture commit that appends a new `<EDIT>` block with a
+  setting line is BLOCKED without a signature and lands with one; the same append through the agent hook asks for the
+  signature; a commit that adds prose (no setting line) inside a new `<EDIT>` block is unchanged; the merge gate
+  refuses a setting line no signed commit added; t57, t133, t134, t136 and enforcement stay green; D1 stays green; the
+  frozen oracle fails on the tree before the slice. Out of scope: the reader semantics (last line wins, `on` wins).
+- t140-docs-law-paths: [fix] requested 2026-12-23 (agy audit of t133–t138, F5, reproduced). `tests/lib/affected.py`
+  skips every `docs/` and `*.md` path (t66 Ask 6), so a law whose `path:` names a document is never selected by a diff
+  that changes only that document. The PR `laws` check (t138) then prints `PR LAWS none` and exits 0 while the law is
+  RED. Reproduced in a scratch clone: a PR that grows `docs/cascade/skill-binding.md` (read by `.claude/hooks/seam.py`)
+  makes `tests/pr_laws.sh` print `PR LAWS none`, exit 0, while `bash tests/inv/D1_context_budget.sh --grow 400`
+  fails (BUDGET 20/24). Fix: (a) the selector keeps skipping a document no law names, but a changed path that a law's
+  `path:` names exactly is matched like any other path, so that law is affected (t66 S-AL4 already says a law that
+  guards a document names it in `path:`); (b) the agent proposes, at the GENERATE edge, a D1 `path:` that also names
+  `docs/cascade/skill-binding.md` and `docs/cascade/lessons.md` — a law line, so the human signs it or not; the slice
+  does not depend on that signature. Done when: a fixture law with `path: docs/x.md` is affected by a diff that changes
+  only `docs/x.md`, and `tests/pr_laws.sh` runs it; a docs change no law names still selects nothing; the t66 and
+  t138 suites stay green; D1 stays green; the frozen oracle fails on the tree before the slice. Out of scope: reading
+  which files a law's code opens (a law names its files; the selector does not trace code).

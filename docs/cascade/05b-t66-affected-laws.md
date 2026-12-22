@@ -13,6 +13,7 @@ BDD's product is the cascade itself; the stories this slice serves:
   `not affected`, never as a pass.
 - **S-AL3** — As the operator, the schedule is explicit: each hop runs affected checks; the merge gate and
   the nightly job run every check and every Red twin. Selection never reaches a merge decision.
+  S-AL3 amended by t138: a selected run may refuse a merge (the PR `laws` check); it never allows one.
 - **S-AL4** — As a law author, the map is the `path:` line I already write plus the Gradle module my
   `check:` names. A law that guards neither is treated as unmapped, so it keeps running everywhere until I
   map it.

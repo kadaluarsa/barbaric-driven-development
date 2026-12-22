@@ -76,6 +76,9 @@ merge in the GitHub UI. This spec does not resolve the conflict. It gives two op
 The oracle below is written for A. For B, the human sends this hop back, and the oracle is re-pinned without
 the narrow cases (AC1, AC2, AC4, AC5, AC11, AC13).
 
+**Human decision, 2026-12-22: Option A.** The amendment line is signed in
+`docs/cascade/05b-t66-affected-laws.md` under S-AL3.
+
 ## Decisions
 
 1. **One new script, `tests/pr_laws.sh`.** Usage: `tests/pr_laws.sh [--root DIR] --base REV`. A missing `--base`,

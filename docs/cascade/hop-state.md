@@ -38,7 +38,7 @@ slice. One hop per reply, and you s``tand on every edge between them.
 ## Overnight list
 
 <EDIT>
-AUTOPILOT: 05b t133-cross-model-critic, 05b t134-scope-drift-gate, 05b t135-law-twin-breadth, 05b t136-strict-paths, 05b t137-lesson-retire, 05b t138-pr-law-check
+AUTOPILOT:
 </EDIT>
 
 Empty means you take every hop edge yourself. Sign a list — `AUTOPILOT: 05b checkout, 05b refunds,

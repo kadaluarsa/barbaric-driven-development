@@ -179,3 +179,6 @@ REGRESS: bash tests/ac/t69_gradle_tuning.sh
 
 ### t136-strict-paths
 REGRESS: bash tests/ac/t136_strict_paths.sh
+
+### t137-lesson-retire
+REGRESS: bash tests/ac/t137_lesson_retire.sh

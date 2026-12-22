@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.5.31 — 2026-12-22
+
+The laws a pull request can break run on that pull request. (05b t138-pr-law-check)
+
+- **The job.** `control-line.yml` has a new job `laws`: `bash tests/pr_laws.sh --base <PR base>`, with the nightly
+  toolchain (Java 21, Gradle). Make it a required status check in branch protection. USAGE.md §B38.
+- **The selection.** Every law on a law-file change (envelope or `docs/cascade/laws/`, untracked included), a bad
+  base, or a selector that is full, fails or gives no verdict; no law when the diff reaches none; otherwise only the
+  laws t66's selector names, scored by `dsharp_strength.sh --part`. A part run with no verdict fails closed.
+- **Refusal only.** S-AL3 amended by t138: a selected run may refuse a merge, never allow one. `/barbar merge` and
+  the nightly run still run every law. `install.sh` ships the script and the job; `tests/drift.sh` reports an edit.
+
 ## 3.5.30 — 2026-12-21
 
 A lesson whose check shipped leaves the prompt, and the report says when to delete it. (05b t137-lesson-retire)

@@ -94,7 +94,7 @@ Need the pipeline out of the way while you debug something unrelated? `bdd disab
 |---|---|---|
 | **a feature** | type it | agent drafts the brief, proposes the edge → **approve** → spec → build to `LOOP n/n` → next … → `AUTOPILOT HALT: list complete` |
 | **several features overnight** | type them all, approve the list once (put `10 audit` last), then `/barbar auto` (or `bdd auto` in a terminal) | same, unattended: slices, then the audit — ends at `AUDIT n/n CLEAN` or a halt |
-| **a bug fix, refactor, dep bump, typo** | just type it | no hop, no dialog; laws still hold via pre-push and CI |
+| **a bug fix, refactor, dep bump, typo** | just type it | no hop, no dialog; laws still hold via pre-push and CI (the `laws` check on every PR, §B38) |
 | **to ship** | say so; `/audit` → **approve** READY → `/barbar merge` → `ALLOWED` → open the PR | stage 10 is computed from the tree; stage 11 is your signature |
 
 Rule of thumb: **changes what the product promises → feature (an edge); doesn't → chore (just work).**
@@ -1172,3 +1172,24 @@ and it still costs bytes on every hop of its scope (B25). Tell the pack which ch
 - **What the script does not do.** It runs no check, it proves nothing about what the check refuses (your signature
   on `check:` is the claim), and it never edits `docs/cascade/lessons.md`: you delete the line.
 - **The code.** The rules are in `tests/lib/escalate.py` (B29), so `bash tests/mutants.sh` can test them.
+
+### B38. Laws on every PR (t138)
+
+Before 3.5.31 no shipped CI job ran your laws on a pull request: the farm runs `tests/dsharp_strength.sh` only in the
+merge gate, and the nightly run finds a RED law a day later. `control-line.yml` now has a job `laws`. It runs
+`bash tests/pr_laws.sh --base <the PR's base>` (on a push to `main`, the previous tip).
+
+- **Every law** (`PR LAWS full — <reason>`, then the `DSHARP` output) when the base is not a commit or not an
+  ancestor of `HEAD`, when the diff changes `docs/cascade/envelope.md` or a file under `docs/cascade/laws/` (an
+  untracked file counts), or when t66's selector (`tests/lib/affected.py --tsv`) gives the full set, fails, or gives
+  no verdict.
+- **No law** (`PR LAWS none — …`, exit 0) when no law guards a file the diff changes.
+- **Some laws** (`PR LAWS <m> of <n> — <ids>`, their lines, `PR LAWS k/m`), scored by `dsharp_strength.sh --part`,
+  the scorer the nightly parts use. A run that gives no verdict prints `PR LAWS FATAL` and fails.
+- A RED, THEATER or UNPROVEN law fails the job. The script reads only: the verdict cache is off.
+
+**Make it required.** In GitHub, add `laws` as a required status check in the branch protection rule for `main`. The
+pack does not change GitHub settings; you set the rule.
+
+**A green `laws` is not the merge bar.** It can only refuse a merge (S-AL3 as amended by t138). `/barbar merge` still
+runs every law and every red twin, and the nightly run stays the full sweep.

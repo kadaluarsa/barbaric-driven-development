@@ -248,6 +248,21 @@
   signature; a commit that adds prose (no setting line) inside a new `<EDIT>` block is unchanged; the merge gate
   refuses a setting line no signed commit added; t57, t133, t134, t136 and enforcement stay green; D1 stays green; the
   frozen oracle fails on the tree before the slice. Out of scope: the reader semantics (last line wins, `on` wins).
+  **Widened by the human, 2026-12-23 (this supersedes the fix and the done-when above).** The root cause is wider than
+  settings: text inside an EDIT block is read as the human's signature for every envelope setting, the stage 11 READY
+  verdict (`tests/lib/signed.py`, `tests/barbar.sh:34`), a REFINED audit row (`tests/audit.sh:31`) and a `[diverge]`
+  pick (`tests/lib/diverge.py`), and no layer guards NEW EDIT-block content (`tests/lib/edit_tags.py:29-31` keeps only
+  the old blocks; `.claude/hooks/hop_guard.py` returns early on a file with no EDIT block yet). Also reproduced: a
+  commit with no signature that adds `docs/cascade/11-prr.md` with `Verdict: READY` in an EDIT block lands, and
+  `signed.py` accepts it. Fix: in the files whose EDIT-block content a reader trusts (the envelope, hop state, law
+  shards, `10-audit.md`, `11-prr.md`, `05b-*-candidates.md`), adding, changing, moving or deleting EDIT-block content
+  needs the human signature, in the pre-commit hook and in `hop_guard.py` (a new file too; the Codex patch path
+  refuses), by one definition both layers read. An unfilled placeholder (an empty block, `CHOSEN:`, `{{…}}`, `…`) stays
+  free, so an agent can still write a template. Done when: both reproductions are BLOCKED without a signature and land
+  with one; the agent hook asks for the signature on the same edits; a placeholder block and prose in other docs are
+  unchanged; t57, t58, t133, t134, t136 and enforcement stay green; D1 stays green; the frozen oracle fails on the
+  tree before the slice. Also out of scope: proving a signature at the merge gate (the tokens live in `.git`, not in
+  history; agents cannot use `--no-verify`, T96).
 - t140-docs-law-paths: [fix] requested 2026-12-23 (agy audit of t133–t138, F5, reproduced). `tests/lib/affected.py`
   skips every `docs/` and `*.md` path (t66 Ask 6), so a law whose `path:` names a document is never selected by a diff
   that changes only that document. The PR `laws` check (t138) then prints `PR LAWS none` and exits 0 while the law is

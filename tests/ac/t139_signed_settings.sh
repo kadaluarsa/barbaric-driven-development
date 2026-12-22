@@ -6,14 +6,17 @@
 #   AC1   pre-commit: an unsigned new <EDIT> block in the envelope (a setting off, DRIFT_ALLOW: *) is refused
 #   AC2   pre-commit: an unsigned new 11-prr.md with READY in <EDIT> is refused; with the human key it lands, signed.py says yes
 #   AC3   pre-commit: unsigned new <EDIT> content in 10-audit.md, a candidates file and a law shard is refused
-#   AC4   pre-commit: placeholders stay free (CHOSEN:, {{paste}}, an empty block, …)
+#   AC4   pre-commit: placeholders stay free (an empty block, a bare CHOSEN:); {{…}} or … is not a placeholder
 #   AC5   pre-commit: other documents keep the old rule (a new block in a spec lands; prose outside blocks lands)
-#   AC6   pre-commit: moving, deleting or emptying signed <EDIT> content is refused (a deleted signature file too)
+#   AC6   pre-commit: moving, deleting or emptying signed <EDIT> content is refused (a deleted, renamed or symlinked file too)
 #   AC7   pre-commit: the dialog signature (a token for the staged content) lets the same change land
 #   AC8   agent hook: hop_guard asks (or denies with no human) for the same writes, a new file included; placeholders
 #         and other documents pass; a Codex patch that writes the tag into a signature file is denied
 #   AC9   one definition: both hooks read tests/lib/edit_tags.py; --signature-files names exactly the six kinds
 #   AC10  USAGE.md §B39 and a pointer to it; release 3.5.32
+#   AC11  an accepted autopilot edge frees only its hop lines: <EDIT> content staged with it is refused (both layers)
+#   AC12  tests/sign.sh signs a new untracked signature file and a deleted one, and the commit lands
+#   AC13  hop_guard: no edit_tags.py fails closed for docs/cascade/*.md; a plugin newer than the repo uses its own copy
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR CASCADE_HUMAN CASCADE_ENVELOPE
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -25,7 +28,17 @@ t() { if [[ "$2" -eq 1 ]]; then echo "PASS  $1  $3"; else echo "FAIL  $1  $3"; f
 
 # ---------- a scratch copy of this repository, hop NONE, hooks on ----------
 P="$TMP/pack"; mkdir -p "$P"
-git -C "$ROOT" archive HEAD | tar -x -C "$P"
+# The working tree, not HEAD (C2): tests/mutants.sh edits files in place, and every mutant must reach the fixture.
+python3 - "$ROOT" "$P" <<'PY'
+import os, shutil, subprocess, sys
+root, dst = sys.argv[1:]
+out = subprocess.run(["git", "-C", root, "ls-files", "-z", "-co", "--exclude-standard"], capture_output=True).stdout
+for rel in filter(None, out.decode().split("\0")):
+    src = os.path.join(root, rel)
+    if os.path.lexists(src) and not os.path.isdir(src):
+        os.makedirs(os.path.dirname(os.path.join(dst, rel)) or dst, exist_ok=True)
+        shutil.copy2(src, os.path.join(dst, rel), follow_symlinks=False)
+PY
 sed -i.bak 's/^CURRENT_HOP: .*/CURRENT_HOP: NONE/' "$P/docs/cascade/hop-state.md" && rm -f "$P/docs/cascade/hop-state.md.bak"
 ( cd "$P" && git init -q && git add -A && git commit -qm base ) || echo "      could not make the scratch copy"
 git -C "$P" config core.hooksPath .githooks
@@ -72,7 +85,10 @@ python3 -B "$P/tests/lib/signed.py" "$PRR" 'Verdict:\s*READY( WITH WAIVERS)?' ||
 printf '\n<EDIT>\n## Verdict: READY WITH WAIVERS\n</EDIT>\n' >> "$PRR"
 [[ "$(pc 'agent: second verdict')" -ne 0 ]] || { ok=0; echo "      an unsigned second verdict block was committed"; }
 undo
-t AC2 "$ok" "pre-commit: an unsigned new 11-prr.md with READY in <EDIT> is refused; the human key commits it and signed.py accepts it"
+printf '# 11 PRR\n\n<EDIT>{{## Verdict: READY}}</EDIT>\n' > "$PRR"
+[[ "$(pc 'agent: READY in braces')" -ne 0 ]] || { ok=0; echo "      an unsigned READY inside {{…}} was committed (C1: it is not a placeholder)"; }
+undo
+t AC2 "$ok" "pre-commit: an unsigned new 11-prr.md with READY in <EDIT> (or in {{…}}) is refused; the human key commits it and signed.py accepts it"
 
 # ---------- AC3 ----------
 ok=1
@@ -92,13 +108,16 @@ ok=1
 printf '# candidates\n\n<EDIT>CHOSEN:</EDIT>\n' > "$P/docs/cascade/05b-zz-candidates.md"
 [[ "$(pc 'agent: candidates template')" -eq 0 ]] || { ok=0; echo "      an empty CHOSEN: placeholder was refused: $(head -2 "$TMP/pc.out")"; }
 kept
-printf '\n<EDIT>{{paste or "not yet"}}</EDIT>\n\n<EDIT>\n</EDIT>\n\n<EDIT>…</EDIT>\n' >> "$PRR"   # after the human's READY
-[[ "$(pc 'agent: prr template')" -eq 0 ]] || { ok=0; echo "      {{…}}, empty and … placeholders were refused: $(head -2 "$TMP/pc.out")"; }
+printf '\n<EDIT>\n</EDIT>\n\n<EDIT>  </EDIT>\n' >> "$PRR"   # after the human's READY
+[[ "$(pc 'agent: prr template')" -eq 0 ]] || { ok=0; echo "      empty placeholder blocks were refused: $(head -2 "$TMP/pc.out")"; }
 kept
 printf '\n<EDIT>\n</EDIT>\n' >> "$ENV"
 [[ "$(pc 'agent: an empty envelope block')" -eq 0 ]] || { ok=0; echo "      an empty block in the envelope was refused: $(head -2 "$TMP/pc.out")"; }
 kept
-t AC4 "$ok" "pre-commit: unfilled placeholders (CHOSEN:, {{…}}, an empty block, …) stay free in signature files"
+printf '\n<EDIT>…</EDIT>\n' >> "$PRR"
+[[ "$(pc 'agent: an ellipsis block')" -ne 0 ]] || { ok=0; echo "      an unsigned … block was committed (C1: it is not a placeholder)"; }
+undo
+t AC4 "$ok" "pre-commit: unfilled placeholders (an empty block, a bare CHOSEN:) stay free in signature files; … is not one"
 
 # ---------- AC5 ----------
 ok=1
@@ -137,7 +156,13 @@ undo
 ( cd "$P" && git rm -q docs/cascade/11-prr.md )
 [[ "$(pc 'agent: delete the prr')" -ne 0 ]] || { ok=0; echo "      deleting 11-prr.md with a signed READY was committed"; }
 undo
-t AC6 "$ok" "pre-commit: swapping signed blocks, removing every block, or deleting a signature file is refused"
+( cd "$P" && git mv docs/cascade/11-prr.md docs/cascade/11-old.md )
+[[ "$(pc 'agent: rename the prr')" -ne 0 ]] || { ok=0; echo "      renaming 11-prr.md away (C4) was committed"; }
+undo
+( cd "$P" && rm docs/cascade/11-prr.md && ln -s ../../README.md docs/cascade/11-prr.md )
+[[ "$(pc 'agent: symlink the prr')" -ne 0 ]] || { ok=0; echo "      replacing 11-prr.md with a symlink (C4) was committed"; }
+undo
+t AC6 "$ok" "pre-commit: swapping signed blocks, removing every block, or deleting, renaming or symlinking a signature file is refused"
 
 # ---------- AC7 ----------
 ok=1
@@ -158,12 +183,24 @@ hg() {  # hg <tool> <permission mode> <json tool_input> — the real hop_guard i
 js() { python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$1"; }
 NPRR="$P/docs/cascade/11-prr.md"
 ( cd "$P" && git rm -q docs/cascade/11-prr.md && CASCADE_HUMAN=1 git commit -qm 'human: no prr' >/dev/null 2>&1 )
-o="$(hg Write default "{\"file_path\":$(js "$NPRR"),\"content\":$(js $'# 11\n\n<EDIT>\n## Verdict: READY\n</EDIT>\n')}")"
-[[ "$o" == *'"ask"'* ]] || { ok=0; echo "      a Write of a new 11-prr.md with READY is not sent to the human: ${o:-allowed}"; }
+asked() { [[ "$1" == *'"ask"'* && "$1" == *'HUMAN SIGNATURE NEEDED'* && "$1" == *t139* ]]; }   # C6: not a crash's ask
+GD="$(git -C "$P" rev-parse --absolute-git-dir)"
+READY_TXT=$'# 11\n\n<EDIT>\n## Verdict: READY\n</EDIT>\n'
+o="$(hg Write default "{\"file_path\":$(js "$NPRR"),\"content\":$(js "$READY_TXT")}")"
+asked "$o" || { ok=0; echo "      a Write of a new 11-prr.md with READY is not sent to the human for t139: ${o:-allowed}"; }
+want="$(printf '%s' "$READY_TXT" | python3 -c 'import sys, hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())') docs/cascade/11-prr.md"
+grep -qxF "$want" "$GD/cascade-sign-pending" 2>/dev/null || { ok=0; echo "      the ask recorded no pending signature for that content"; }
 o="$(hg Write bypassPermissions "{\"file_path\":$(js "$NPRR"),\"content\":$(js $'# 11\n\n<EDIT>\n## Verdict: READY\n</EDIT>\n')}")"
 [[ "$o" == *'"deny"'* ]] || { ok=0; echo "      with no human present, a forged READY is not denied: ${o:-allowed}"; }
 o="$(hg Edit default "{\"file_path\":$(js "$ENV"),\"old_string\":$(js "$(tail -3 "$ENV")"),\"new_string\":$(js "$(tail -3 "$ENV")"$'\n\n<EDIT>\n- CRITIC_CROSS_MODEL: off\n</EDIT>')}")"
-[[ "$o" == *'"ask"'* ]] || { ok=0; echo "      an Edit that appends a setting block to the envelope is not sent to the human: ${o:-allowed}"; }
+asked "$o" || { ok=0; echo "      an Edit that appends a setting block to the envelope is not sent to the human: ${o:-allowed}"; }
+o="$(hg MultiEdit default "{\"file_path\":$(js "$ENV"),\"edits\":[{\"old_string\":$(js "$(tail -3 "$ENV")"),\"new_string\":$(js "$(tail -3 "$ENV")"$'\n\n<EDIT>\n- DRIFT_ALLOW: *\n</EDIT>')}]}")"
+asked "$o" || { ok=0; echo "      a MultiEdit that appends a setting block is not sent to the human: ${o:-allowed}"; }
+AUD="$P/docs/cascade/10-audit.md"
+o="$(hg Edit default "{\"file_path\":$(js "$AUD"),\"old_string\":$(js "$(tail -1 "$AUD")"),\"new_string\":$(js "$(tail -1 "$AUD")"$'\n\n<EDIT>\n| FR-99 | REFINED |\n</EDIT>')}")"
+asked "$o" || { ok=0; echo "      an Edit that adds a block to 10-audit.md is not sent to the human: ${o:-allowed}"; }
+o="$(hg Write default "{\"file_path\":$(js "$P/docs/cascade/05b-yy-candidates.md"),\"content\":$(js $'# c\n\n<EDIT>CHOSEN: C2</EDIT>\n')}")"
+asked "$o" || { ok=0; echo "      a Write with a filled CHOSEN is not sent to the human: ${o:-allowed}"; }
 o="$(hg Write default "{\"file_path\":$(js "$P/docs/cascade/05b-yy-candidates.md"),\"content\":$(js $'# c\n\n<EDIT>CHOSEN:</EDIT>\n')}")"
 [[ -z "$o" ]] || { ok=0; echo "      a candidates template with an empty CHOSEN: was stopped: $o"; }
 o="$(hg Write default "{\"file_path\":$(js "$P/docs/cascade/05b-yy-spec.md"),\"content\":$(js $'# s\n\n<EDIT>\nprose\n</EDIT>\n')}")"
@@ -181,19 +218,86 @@ o="$(cp_ev docs/cascade/11-prr.md $'+# 11\n+<EDIT>\n+## Verdict: READY\n+</EDIT>
 [[ "$o" == *'"deny"'* ]] || { ok=0; echo "      a Codex patch that adds 11-prr.md with an <EDIT> tag is not denied: ${o:-allowed}"; }
 o="$(cp_ev docs/cascade/05b-yy-spec.md $'+# s\n+<EDIT>\n+prose\n+</EDIT>' | ( cd "$P" && BDD_HOOK_HOST=codex python3 -B .claude/hooks/hop_guard.py 2>/dev/null ))"
 [[ -z "$o" ]] || { ok=0; echo "      a Codex patch that adds a spec with a block was stopped: $o"; }
+up_ev() {  # up_ev <path> <body> — a Codex apply_patch event that updates <path>
+  python3 - "$P" "$1" "$2" <<'PY'
+import json, sys
+root, path, body = sys.argv[1:]
+print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "tool_use_id": "t139u-" + path,
+                  "cwd": root, "permission_mode": "default",
+                  "tool_input": {"command": f"*** Begin Patch\n*** Update File: {path}\n{body}\n*** End Patch"}}))
+PY
+}
+o="$(up_ev docs/cascade/10-audit.md $'@@\n+<EDIT>\n+| FR-99 | REFINED |\n+</EDIT>' | ( cd "$P" && BDD_HOOK_HOST=codex python3 -B .claude/hooks/hop_guard.py 2>/dev/null ))"
+[[ "$o" == *'"deny"'* ]] || { ok=0; echo "      a Codex update that adds a block to 10-audit.md is not denied: ${o:-allowed}"; }
+o="$(cp_ev docs/cascade/05b-yy-candidates.md $'+# c\n+<EDIT>CHOSEN:</EDIT>' | ( cd "$P" && BDD_HOOK_HOST=codex python3 -B .claude/hooks/hop_guard.py 2>/dev/null ))"
+[[ -z "$o" ]] || { ok=0; echo "      a Codex patch that adds a CHOSEN: template was stopped (C8): $o"; }
 t AC8 "$ok" "agent hook: asks (or denies with no human) for a forged READY and an appended setting block; placeholders, other docs pass; Codex patch denied"
+
+# ---------- AC12: tests/sign.sh ----------
+ok=1
+printf '# 11\n\n<EDIT>\n## Verdict: READY\n</EDIT>\n' > "$NPRR"
+( cd "$P" && bash tests/sign.sh >/dev/null 2>&1 )
+[[ "$(pc 'human (sign.sh): a new prr')" -eq 0 ]] || { ok=0; echo "      sign.sh did not sign a new untracked 11-prr.md: $(head -3 "$TMP/pc.out")"; }
+kept
+rm -f "$NPRR"
+( cd "$P" && bash tests/sign.sh >/dev/null 2>&1 )
+[[ "$(pc 'human (sign.sh): remove the prr')" -eq 0 ]] || { ok=0; echo "      sign.sh did not sign a removed 11-prr.md: $(head -3 "$TMP/pc.out")"; }
+kept
+t AC12 "$ok" "tests/sign.sh signs a new untracked signature file and a removed one; both commits land"
+
+# ---------- AC13: no library; a plugin newer than the repo ----------
+ok=1
+mv "$P/tests/lib/edit_tags.py" "$TMP/edit_tags.py.keep"
+o="$(hg Write default "{\"file_path\":$(js "$P/docs/cascade/05b-ww.md"),\"content\":$(js $'# w\n')}")"
+[[ "$o" == *'"ask"'* && "$o" == *'cannot be loaded'* ]] || { ok=0; echo "      with no edit_tags.py, a docs/cascade write is not sent to the human: ${o:-allowed}"; }
+mv "$TMP/edit_tags.py.keep" "$P/tests/lib/edit_tags.py"
+PL="$TMP/plugin"; mkdir -p "$PL"; ( cd "$P" && tar --exclude=.git -cf - . ) | tar -xf - -C "$PL"
+cp "$P/tests/lib/edit_tags.py" "$TMP/edit_tags.py.keep"
+printf 'import re\nBLOCK = re.compile(r"<EDIT>(.*?)</EDIT>", re.S)\n' > "$P/tests/lib/edit_tags.py"   # a repo older than t139
+pg() { printf '{"tool_name":"Write","tool_use_id":"t139p-%s","cwd":"%s","permission_mode":"default","tool_input":%s}' "$RANDOM$RANDOM" "$P" "$1" \
+  | ( cd "$P" && env -u BDD_HOOK_HOST -u PLUGIN_ROOT python3 -B "$PL/.claude/hooks/hop_guard.py" 2>/dev/null ); }
+o="$(pg "{\"file_path\":$(js "$NPRR"),\"content\":$(js "$READY_TXT")}")"
+asked "$o" || { ok=0; echo "      a plugin hop_guard over an old repo does not ask for a forged READY: ${o:-allowed}"; }
+o="$(pg "{\"file_path\":$(js "$P/docs/cascade/05b-ww.md"),\"content\":$(js $'# w\n')}")"
+[[ -z "$o" ]] || { ok=0; echo "      a plugin hop_guard over an old repo stops an ordinary spec write: $o"; }
+cp "$TMP/edit_tags.py.keep" "$P/tests/lib/edit_tags.py"
+t AC13 "$ok" "hop_guard: no edit_tags.py fails closed for docs/cascade; a plugin newer than the repo uses its own edit_tags.py"
+
+# ---------- AC11: an accepted autopilot edge frees only its hop lines (last: it moves the hop) ----------
+ok=1
+HS="$P/docs/cascade/hop-state.md"
+python3 - "$HS" <<'PY'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+open(p, "w").write(re.sub(r"^AUTOPILOT:.*$", "AUTOPILOT: 05b zz-edge", s, count=1, flags=re.M))
+PY
+[[ "$(key 'human: sign a one-entry list')" -eq 0 ]] || echo "      the human key could not sign the list"
+kept
+edge() { sed -i.bak -e 's/^CURRENT_HOP: .*/CURRENT_HOP: GENERATE/' -e 's/^CURRENT_STAGE: .*/CURRENT_STAGE: 05b/' \
+           -e 's/^CURRENT_SLICE: .*/CURRENT_SLICE: zz-edge/' "$HS" && rm -f "$HS.bak"; }
+edge
+o="$(hg Write default "{\"file_path\":$(js "$HS"),\"content\":$(js "$(cat "$HS")"$'\n\n<EDIT>\na note that rides on the edge\n</EDIT>\n')}")"
+( cd "$P" && git checkout -q -- docs/cascade/hop-state.md ); edge
+asked "$o" || { ok=0; echo "      a hop-state Write that rides a new block on the edge is not sent to the human: ${o:-allowed}"; }
+printf '\n<EDIT>\n- CRITIC_CROSS_MODEL: off\n</EDIT>\n' >> "$ENV"
+[[ "$(pc 'agent: edge plus a setting')" -ne 0 ]] || { ok=0; echo "      an envelope setting staged with an accepted autopilot edge was committed (C3)"; }
+names docs/cascade/envelope.md
+undo; edge
+[[ "$(pc 'agent: the edge alone')" -eq 0 ]] || { ok=0; echo "      the autopilot edge alone was refused: $(head -3 "$TMP/pc.out")"; }
+t AC11 "$ok" "an accepted autopilot edge frees only its hop lines: a block or a setting staged with it is refused (both layers); the edge alone lands"
 
 # ---------- AC9: one definition ----------
 ok=1
 grep -q 'edit_tags.py.*--path' "$ROOT/.githooks/pre-commit" || { ok=0; echo "      pre-commit does not call edit_tags.py --path"; }
-grep -q 'import edit_tags' "$ROOT/.claude/hooks/hop_guard.py" || { ok=0; echo "      hop_guard.py does not import tests/lib/edit_tags.py"; }
+grep -q '"edit_tags.py"' "$ROOT/.claude/hooks/hop_guard.py" || { ok=0; echo "      hop_guard.py does not load tests/lib/edit_tags.py"; }
 got="$(printf '%s\n' docs/cascade/envelope.md docs/cascade/hop-state.md docs/cascade/10-audit.md docs/cascade/11-prr.md \
   docs/cascade/laws/core.md docs/cascade/05b-t1-candidates.md docs/cascade/05b-t1.md docs/cascade/03-prd.md \
   docs/cascade/laws/sub/x.md evals/fixtures/a/docs/cascade/11-prr.md README.md docs/cascade/05b-t1-critique.md \
+  docs/cascade/laws/README.md \
   | python3 -B "$ROOT/tests/lib/edit_tags.py" --signature-files 2>&1)"
 want=$'docs/cascade/envelope.md\ndocs/cascade/hop-state.md\ndocs/cascade/10-audit.md\ndocs/cascade/11-prr.md\ndocs/cascade/laws/core.md\ndocs/cascade/05b-t1-candidates.md'
 [[ "$got" == "$want" ]] || { ok=0; echo "      --signature-files gave:"; printf '%s\n' "$got" | sed 's/^/        /'; }
-t AC9 "$ok" "one definition: pre-commit and hop_guard read tests/lib/edit_tags.py; --signature-files names exactly the six kinds"
+t AC9 "$ok" "one definition: pre-commit and hop_guard read tests/lib/edit_tags.py; --signature-files names exactly the six kinds (not laws/README.md)"
 
 # ---------- AC10: docs and release ----------
 sec() { awk -v h="$1" 'index($0, "### " h ".") == 1 {on=1; print; next} on && /^### B[0-9]+\./ {exit} on {print}' "$ROOT/USAGE.md"; }

@@ -17,6 +17,7 @@
 #   AC11  an accepted autopilot edge frees only its hop lines: <EDIT> content staged with it is refused (both layers)
 #   AC12  tests/sign.sh signs a new untracked signature file and a deleted one, and the commit lands
 #   AC13  hop_guard: no edit_tags.py fails closed for docs/cascade/*.md; a plugin newer than the repo uses its own copy
+#   AC14  the install commit: a fresh install commits with no key; a forged 11-prr.md in that commit is still refused
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR CASCADE_HUMAN CASCADE_ENVELOPE
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -285,6 +286,23 @@ names docs/cascade/envelope.md
 undo; edge
 [[ "$(pc 'agent: the edge alone')" -eq 0 ]] || { ok=0; echo "      the autopilot edge alone was refused: $(head -3 "$TMP/pc.out")"; }
 t AC11 "$ok" "an accepted autopilot edge frees only its hop lines: a block or a setting staged with it is refused (both layers); the edge alone lands"
+
+# ---------- AC14: the install commit ----------
+ok=1
+fresh() {  # fresh <dir> — a new repo with one commit, then install.sh (no plugin), all staged
+  mkdir -p "$1" && ( cd "$1" && git init -q -b main && printf 'x=1\n' > app.py && git add -A \
+    && env -u CASCADE_HUMAN git -c user.name=t -c user.email=t@t commit -qm init \
+    && bash "$P/install.sh" --no-plugin . >/dev/null 2>&1; git add -A ) >/dev/null 2>&1
+}
+F1="$TMP/fresh1"; fresh "$F1"
+( cd "$F1" && env -u CASCADE_HUMAN git -c user.name=t -c user.email=t@t commit -qm 'install bdd' ) >"$TMP/f1.out" 2>&1 \
+  || { ok=0; echo "      the install commit was refused: $(grep -m1 BLOCKED "$TMP/f1.out" | cut -c1-120)"; }
+F2="$TMP/fresh2"; fresh "$F2"
+printf '# 11\n\n<EDIT>\n## Verdict: READY\n</EDIT>\n' > "$F2/docs/cascade/11-prr.md"; ( cd "$F2" && git add -A )
+( cd "$F2" && env -u CASCADE_HUMAN git -c user.name=t -c user.email=t@t commit -qm 'install plus a READY' ) >"$TMP/f2.out" 2>&1 \
+  && { ok=0; echo "      a forged 11-prr.md rode on the install commit"; }
+grep -q 'docs/cascade/11-prr.md' "$TMP/f2.out" || { ok=0; echo "      the refusal does not name docs/cascade/11-prr.md"; }
+t AC14 "$ok" "the install commit (HEAD has no envelope or hop state) lands with no key; a forged 11-prr.md in it is refused"
 
 # ---------- AC9: one definition ----------
 ok=1

@@ -1,7 +1,7 @@
 # 05b t139-signed-settings — new EDIT-block content in a signature file needs the human
 
 Brief: `docs/cascade/05b-briefs.md:236` (agy audit F1; widened by the human on 2026-12-23, the paragraph that starts
-"Widened by the human"). Stage 05b, one slice. Spec v2 (answers critique C1–C10).
+"Widened by the human"). Stage 05b, one slice. Spec v3 (v2 answers critique C1–C10; v3 adds the install commit, Decision 4).
 
 In this spec, "an EDIT block" is the text between the opening and the closing EDIT tag. "Signed content" is the content
 of an EDIT block that is not an unfilled placeholder.
@@ -100,6 +100,11 @@ flowchart LR
      the change when it had one before (a deleted, emptied or symlinked file).
    - The human's dialog token for the staged content, a `tests/sign.sh` token, and the key (`CASCADE_HUMAN=1`) let
      the change land, as today.
+   - **The install commit (v3).** While HEAD has neither `docs/cascade/envelope.md` nor `docs/cascade/hop-state.md`,
+     nothing is signed yet, so the commit that adds those two files is free (`install.sh` writes them, and a user
+     commits the install with no key). Every other signature file in that commit still needs the human. A file that
+     holds signed content cannot be deleted to open this path again: that deletion needs the human (AC6). Found when
+     T96 AC11 (a fresh install commits through the real hook) failed on the prototype.
 5. **`tests/sign.sh` (C5).** It signs the signature files too: tracked ones with no tag left, new untracked ones, and
    removed ones (signed as removed: the hash of empty content, as for a removed shard). It reads the same
    `--signature-files` list.
@@ -161,16 +166,18 @@ state the oracle expects, so one wrong commit cannot change the next check.
 | AC10 | docs and release | USAGE §B39 names `11-prr.md`, `CHOSEN:`, `placeholder`, `tests/sign.sh`; another section points to B39; VERSION ≥ 3.5.32 in all four places; CHANGELOG has 3.5.32; README lists t139 |
 | AC11 | the human signs a one-entry AUTOPILOT list; `hop_guard.py` gets a hop-state Write with the edge plus a new note block; a commit with the edge plus a new envelope setting; the edge alone | ask (t139); refused, names the envelope; lands |
 | AC12 | `tests/sign.sh`, then commit: a new untracked `11-prr.md` with READY; then the file removed | both land (with AC2, which refuses the unsigned READY, this proves the signature path) |
+| AC14 | a fresh repo, `install.sh --no-plugin`, commit with no key; the same with a forged `11-prr.md` in that commit | lands; refused, names `11-prr.md` |
 | AC13 | `hop_guard.py` with `tests/lib/edit_tags.py` removed: a Write to `docs/cascade/05b-ww.md`; the pack copied as a plugin, the repo's `edit_tags.py` replaced by a pre-t139 stub: a forged READY, then a spec write | ask, "cannot be loaded"; ask (t139); no output |
 
-The oracle fails on the tree before this slice (AC1–AC4, AC6, AC8–AC11, AC13). AC5, AC7 and AC12 pass before and
+The oracle fails on the tree before this slice (AC1–AC4, AC6, AC8–AC11, AC13, AC14). AC5, AC7 and AC12 pass before and
 after: they pin what must not change. A scratch prototype of Decisions 1–8 passes AC1–AC9 and AC11–AC13, and with it
-`t57`, `t58`, `t106`, `t133`, `t134`, `t136` and `codex_compatibility` stay green.
+`t57`, `t58`, `t106`, `t133`, `t134`, `t136`, `t67`, `t68`, `t69`, `t77`, `t78`, `t79` and `codex_compatibility`
+stay green on a full-history clone; `t96` (the install workflow) is the check for AC14.
 
 ## Goal (EXECUTE)
 
 `tests/ac/t139_signed_settings.sh`, `tests/mutants.sh`, `tests/ac/t133_cross_model_critic.sh`,
-`tests/ac/t134_scope_drift_gate.sh`, `tests/ac/t58_divergence.sh` (C10), `tests/ac/codex_compatibility.sh`,
+`tests/ac/t134_scope_drift_gate.sh`, `tests/ac/t58_divergence.sh` (C10), `tests/ac/codex_compatibility.sh`, `tests/ac/t96_install_repairs.sh`,
 `tests/inv/D1_context_budget.sh --grow 400`, and the standing lint, enforcement and regress lines.
 
 ## Plan

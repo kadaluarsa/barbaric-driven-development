@@ -1,6 +1,6 @@
 # 05b t140-docs-law-paths — a law names every file it guards, documents included
 
-Brief: `docs/cascade/05b-briefs.md:266` (agy audit F5, reproduced). Stage 05b, one slice. Spec v1.
+Brief: `docs/cascade/05b-briefs.md:266` (agy audit F5, reproduced). Stage 05b, one slice. Spec v2 (answers critique C1–C10).
 
 ## Problem
 
@@ -11,8 +11,9 @@ Brief: `docs/cascade/05b-briefs.md:266` (agy audit F5, reproduced). Stage 05b, o
   true:** the selector matches every path against `path:` before it skips a document (`affected.py:401-404`). A fixture
   law with `path: docs/x.md` is selected by a change to `docs/x.md` on the tree before this slice (oracle AC3).
 - **The real gap is that `path:` holds one file.** D1 guards the prompt hook. Its `path:` names
-  `.claude/hooks/seam.py`. The hook also reads `docs/cascade/skill-binding.md` and `docs/cascade/lessons.md`, but D1
-  cannot name them too. Every reader takes the whole value as one file name:
+  `.claude/hooks/seam.py`. The hook also reads `docs/cascade/skill-binding.md` (`seam.py:206-217`), but D1 cannot name
+  it too. (`lessons.md` does not count: the hook reaches it only through `tests/patterns.sh`, and D1's check writes the
+  same lessons fixture into both trees it measures, so a change to `lessons.md` cannot turn D1 RED — C2.) Every reader takes the whole value as one file name:
   - the selector (`affected.py:209-214`), and through it the verdict cache (`tests/lib/verdict_cache.py:264`);
   - `tests/dsharp_strength.sh:435-446` (the missing-file and symbol warnings);
   - `tests/laws_report.sh:38-48` (`MISSING-PATH`, `STALE`).
@@ -37,10 +38,11 @@ After:
 
 ```mermaid
 flowchart LR
-  L["D1 path: seam.py, skill-binding.md, lessons.md"] --> E[laws.py path_entries: one splitter]
+  L["a law's path: script.sh, docs/a.md, docs/b.md"] --> E[laws.py path_entries: one splitter]
   E --> S{selector: does the diff touch any entry?}
-  D[PR changes skill-binding.md only] --> S
-  S -- yes --> P[PR LAWS 1 of n: D1 runs, the PR fails while it is RED]
+  D[PR changes docs/a.md only] --> S
+  S -- yes --> P[PR LAWS 1 of n: the law runs, the PR fails while it is RED]
+  H[human signs D1 path: seam.py, skill-binding.md] -.optional, Decision 5.-> L
   E --> C[verdict cache hashes every entry]
   E --> W[dsharp_strength and laws_report check every entry]
   Y[PR changes a document no law names] --> S2{any entry?} -- no --> N[PR LAWS none, as before]
@@ -52,27 +54,31 @@ flowchart LR
 |---|---|---|
 | Laws that read documents | A PR that changes such a document runs the law | The law author must name the document in `path:`; the selector does not trace code |
 | Verdict cache | A cached GREEN goes stale when any named file changes | A law with more entries gets a cache miss more often |
-| One splitter | Every reader splits `path:` the same way (`tests/lib/laws.py`) | `dsharp_strength.sh` calls Python once per law with metadata |
+| One splitter | Every reader of `path:` splits it the same way (`tests/lib/laws.py`) | `dsharp_strength.sh` calls Python once per law with metadata |
 | Compatibility | A one-entry `path:` reads as before; no law has to change | A file name that contains a comma cannot be named (none does) |
-| D1 | The human can sign a D1 `path:` that names both documents | Until the human signs it, D1 is still selected only by `seam.py` and its own script |
+| D1 | The human can sign a D1 `path:` that also names `skill-binding.md` | Until the human signs it, D1 is still selected only by `seam.py` and its own script; the gap in the brief's example stays open |
 
 ## Decisions
 
-1. **The format.** `path:` is a comma-separated list. Each entry is `file` or `file:symbol`. A leading `./` or `/`
-   is dropped, and a blank entry is skipped. A one-entry `path:` is unchanged.
+1. **The format.** `path:` is a comma-separated list. Each entry is `file` or `file:symbol`, or a directory (it guards
+   everything under it, USAGE §B11; C7). A leading `./` or `/` is dropped, spaces around an entry and around its
+   symbol are dropped, and a blank entry is skipped. A one-entry `path:` is unchanged.
 2. **One splitter.** `tests/lib/laws.py` gets `path_entries(value) -> [(file, symbol)]` and a command
-   `laws.py --path-entries <value>` that prints one `file<TAB>symbol` line per entry.
+   `laws.py --path-entries <value>` that prints one `file<TAB>symbol` line per entry. `main()` handles
+   `--path-entries` first, before it reads the first argument as the envelope (C9). With no value it prints nothing
+   and exits 0.
 3. **The readers.**
    - `affected.file_parts` adds each entry (with `is_dir`) instead of the whole value. The selector, the PR check and
      the verdict cache use `file_parts`, so all three read every entry.
-   - `tests/dsharp_strength.sh` checks each entry: the file exists, and the symbol (if any) is in it. Each failure is
-     one `WARNING` line that names the entry.
+   - `tests/dsharp_strength.sh` checks each entry of a GREEN law with metadata (as before, C8): the entry exists (a
+     file or a directory), and the symbol (if any) is in the file. Each failure is one `WARNING` line that names the
+     entry.
    - `tests/laws_report.sh` reports `MISSING-PATH` and `STALE` per entry. `UNEXPLAINED` stays one line per law.
    - `goal_cache.py` and `verdict_cache.py` pass the value on to `file_parts`; they need no change.
 4. **No change to the docs skip.** A changed document that no entry names still selects nothing (brief part (a) holds
    already; see Problem).
 5. **D1 (brief part (b)) — departure in timing.** The agent proposes this D1 line for the human to sign:
-   `path:   .claude/hooks/seam.py, docs/cascade/skill-binding.md, docs/cascade/lessons.md`.
+   `path:   .claude/hooks/seam.py, docs/cascade/skill-binding.md` (not `lessons.md`, C2).
    The brief says "at the GENERATE edge". Before this slice ships, every reader would take that line as one file that
    does not exist (`dsharp_strength.sh` warns, `laws_report.sh` reports `MISSING-PATH`). So the agent proposes it in
    EXECUTE, after the build commit and before the loop. The slice does not depend on the signature: the oracle uses
@@ -87,6 +93,9 @@ flowchart LR
 - Reading which files a law's code opens (the brief says so).
 - Several `path:` lines in one law (the parser keeps the last; the list goes on one line).
 - The mutation target: `dsharp_strength.sh` does not mutate `path:` files, so nothing chooses "the first entry".
+- The token match in `.githooks/pre-commit` and `.claude/hooks/hop_guard.py` for a new law's test file (C10). A
+  `tests/inv` file named as a non-last entry carries a trailing comma there, so the hook asks the human: it fails
+  closed. A law's test is usually named in `check:`, which those hooks also read.
 
 ## In scope this execute
 
@@ -99,16 +108,16 @@ with the human's signature (Decision 5).
 
 The fixture is a scratch copy of the working tree (so each mutant reaches it), hop NONE, with one fixture law D97 in a
 new shard: `check: bash tests/inv/t140_fx.sh` (it fails when `docs/x.md` says BAD), a red twin, and
-`path: tests/inv/t140_fx.sh, docs/x.md`.
+`path: tests/inv/t140_fx.sh, docs/x.md, docs/w.md` (three entries; the document the check reads is the middle one, C4).
 
 | AC | Scenario | Expect |
 |---|---|---|
-| AC1 | the diff changes only `docs/x.md` | the selector marks D97 affected, and D1 not |
+| AC1 | the diff changes only `docs/x.md` (the middle entry, C4) | the selector marks D97 affected, and D1 not |
 | AC2 | `docs/x.md` says BAD; `tests/pr_laws.sh --base` | `PR LAWS 1 of n` with D97, not `PR LAWS none`; exit not 0 |
 | AC3 | the diff changes only `docs/y.md` (no law names it); a change to the first entry; a one-entry `path: docs/x.md` | `PR LAWS none`, exit 0; D97 affected; D97 affected |
-| AC4 | `laws.py --path-entries " ./a , /docs/x.md:Intro ,, "`; `path:` with a symbol on each entry | two lines, prefixes dropped, symbol split; D97 affected by `docs/x.md` |
-| AC5 | `path:` second entry missing; `tests/laws_report.sh` | `MISSING-PATH  D97  path: docs/missing.md`, and not for the first entry |
-| AC6 | `tests/dsharp_strength.sh` with a missing second entry; with a missing symbol in it; with two present entries | a warning that names the entry; a symbol warning; no warning |
+| AC4 | `laws.py --path-entries` with `./`, `/`, a blank, and a space before a symbol; with no value; `path:` with a symbol on each entry | one line per entry, prefixes and spaces dropped, exit 0 with no error output; nothing, exit 0; D97 affected by `docs/x.md` |
+| AC5 | `path:` with `./docs/missing.md` between two present entries; `tests/laws_report.sh`; then `--years 0` | `MISSING-PATH  D97  path: docs/missing.md` and not for the others; a `STALE` line for each present entry (C6) |
+| AC6 | `tests/dsharp_strength.sh` with a missing second entry; with a missing symbol in it; with three present entries, a directory among them | a warning that names the entry; a symbol warning; no warning (C7) |
 | AC7 | the verdict cache key of D97, before and after `docs/x.md` changes | the keys differ |
 | AC8 | docs and release | USAGE §B40 with a two-entry `path:` example, `comma`, `PR LAWS none`; 3.5.33 in VERSION, manifests, README, CHANGELOG; README lists t140 |
 
@@ -125,7 +134,7 @@ regress lines.
 
 1. `tests/lib/laws.py`: `path_entries` and `--path-entries` (Decisions 1–2).
 2. `tests/lib/affected.py`: `file_parts` reads every entry (Decision 3).
-3. `tests/dsharp_strength.sh` and `tests/laws_report.sh`: every entry (Decision 3).
+3. `tests/dsharp_strength.sh` and `tests/laws_report.sh`: every entry, directories included (Decisions 1 and 3).
 4. USAGE §B40; release 3.5.33 (Decisions 6–7). Commit.
 5. Propose the D1 line in `docs/cascade/laws/context.md` for the human to sign (Decision 5).
 6. Run the oracle, then `bash tests/loop.sh`.

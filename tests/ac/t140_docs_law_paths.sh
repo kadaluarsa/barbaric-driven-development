@@ -98,6 +98,8 @@ got="$(python3 -B "$P/tests/lib/laws.py" --path-entries " ./tests/inv/t140_fx.sh
 want="$(printf 'tests/inv/t140_fx.sh\t\ndocs/x.md\tIntro\ndocs/z.md\tSec')"
 o="$(python3 -B "$P/tests/lib/laws.py" --path-entries 2>&1)"; rc=$?
 [[ $rc -eq 0 && -z "$o" ]] || { ok=0; echo "      --path-entries with no value: exit $rc, output: $o"; }
+o="$(python3 -B "$P/tests/lib/laws.py" --path-entries --count 2>&1)"   # the value is only split, never read as a mode
+[[ "$o" == "$(printf -- '--count\t')" ]] || { ok=0; echo "      --path-entries --count prints more than one entry: $(tr '\n' '|' <<<"$o")"; }
 [[ "$got" == "$want" ]] || { ok=0; echo "      --path-entries gave: $(printf '%s' "$got" | tr '\t\n' '|;')"; }
 law "tests/inv/t140_fx.sh:main, docs/x.md:Intro"; ( cd "$P" && git add -A && git -c user.name=t -c user.email=t@t commit -qm sym ) >/dev/null 2>&1; BASE="$(git -C "$P" rev-parse HEAD)"
 printf 'still good\n' > "$P/docs/x.md"

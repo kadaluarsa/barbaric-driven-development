@@ -115,7 +115,7 @@ new shard: `check: bash tests/inv/t140_fx.sh` (it fails when `docs/x.md` says BA
 | AC1 | the diff changes only `docs/x.md` (the middle entry, C4) | the selector marks D97 affected, and D1 not |
 | AC2 | `docs/x.md` says BAD; `tests/pr_laws.sh --base` | `PR LAWS 1 of n` with D97, not `PR LAWS none`; exit not 0 |
 | AC3 | the diff changes only `docs/y.md` (no law names it); a change to the first entry; a one-entry `path: docs/x.md` | `PR LAWS none`, exit 0; D97 affected; D97 affected |
-| AC4 | `laws.py --path-entries` with `./`, `/`, a blank, and a space before a symbol; with no value; `path:` with a symbol on each entry | one line per entry, prefixes and spaces dropped, exit 0 with no error output; nothing, exit 0; D97 affected by `docs/x.md` |
+| AC4 | `laws.py --path-entries` with `./`, `/`, a blank, and a space before a symbol; with no value; with `--count` (a value, not a mode); `path:` with a symbol on each entry | one line per entry, prefixes and spaces dropped, exit 0 with no error output; nothing, exit 0; D97 affected by `docs/x.md` |
 | AC5 | `path:` with `./docs/missing.md` between two present entries; `tests/laws_report.sh`; then `--years 0` | `MISSING-PATH  D97  path: docs/missing.md` and not for the others; a `STALE` line for each present entry (C6) |
 | AC6 | `tests/dsharp_strength.sh` with a missing second entry; with a missing symbol in it; with three present entries, a directory among them | a warning that names the entry; a symbol warning; no warning (C7) |
 | AC7 | the verdict cache key of D97, before and after `docs/x.md` changes | the keys differ |

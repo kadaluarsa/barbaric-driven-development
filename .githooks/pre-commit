@@ -245,20 +245,31 @@ if { [[ "$is_shard" -eq 1 ]] || { grep -qx "$guarded" <<<"$staged" && git cat-fi
 fi
 done
 
+# t139: every signature file the commit adds, changes, deletes or replaces (a symlink: T) — --no-renames, so a rename
+# is the old path deleted plus the new one added (C4). tests/lib/edit_tags.py is the one definition of the files.
+sig_changed="$(git diff --cached --no-renames --name-only --diff-filter=ACDMT 2>/dev/null | python3 -B "$ROOT/tests/lib/edit_tags.py" --signature-files 2>/dev/null || true)"
+# t139: the install commit. While HEAD has neither the envelope nor hop state, nothing is signed yet, so adding those two
+# files (install.sh writes them) is free. Every other signature file in that commit still needs the human.
+bootstrap=1; git cat-file -e HEAD:docs/cascade/envelope.md 2>/dev/null && bootstrap=0
+git cat-file -e HEAD:docs/cascade/hop-state.md 2>/dev/null && bootstrap=0
 while IFS= read -r path; do
   [[ -z "$path" ]] && continue
-  [[ ( "$path" == docs/cascade/envelope.md || "$path" == docs/cascade/hop-state.md ) && "${autopilot_accepted:-0}" -eq 1 ]] && continue
+  [[ "$bootstrap" -eq 1 && ( "$path" == docs/cascade/envelope.md || "$path" == docs/cascade/hop-state.md ) ]] && continue
+  # t139 C3: an accepted autopilot edge frees only its hop lines (CURRENT_HOP/STAGE/SLICE), never other <EDIT> content
+  edge=""; [[ ( "$path" == docs/cascade/envelope.md || "$path" == docs/cascade/hop-state.md ) && "${autopilot_accepted:-0}" -eq 1 ]] && edge="--hop-edge"
   case "$path" in docs/*|*.md) ;; *) continue ;; esac   # <EDIT> is a cascade-document convention; source that mentions it is not a document
   before="$(scratch)"; after="$(scratch)"
   git show "HEAD:$path" > "$before" 2>/dev/null || : > "$before"
   git show ":$path"     > "$after"  2>/dev/null || : > "$after"
-  grep -q '<EDIT>' "$after" || continue   # a pipeline here skipped the scan on any file big enough to SIGPIPE
+  # A pipeline here skipped the scan on any file big enough to SIGPIPE. t139: a signature file with no tag left (or
+  # deleted, or replaced) is still scanned when it had one; other documents keep the old rule.
+  grep -q '<EDIT>' "$after" || { grep -qxF -- "$path" <<<"$sig_changed" && grep -q '<EDIT>' "$before"; } || continue
   human_ok "$path" && continue
-  if ! python3 -B "$ROOT/tests/lib/edit_tags.py" "$before" "$after"; then
+  if ! python3 -B "$ROOT/tests/lib/edit_tags.py" "$before" "$after" --path "$path" $edge; then
     echo "BLOCKED: $path — <EDIT> tags are human-authored (I15). If YOU edited it: bash tests/sign.sh && commit again." >&2
     fail=1
   fi
-done <<< "$staged"
+done <<< "$staged"$'\n'"$sig_changed"
 
 # Spend the signatures this commit actually used — only now that every check has passed.
 if [[ "$fail" -eq 0 && -n "$_matched" ]] && [[ -f "$TOKENS" ]]; then

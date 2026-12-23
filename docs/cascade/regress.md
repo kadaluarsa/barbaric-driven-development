@@ -182,3 +182,6 @@ REGRESS: bash tests/ac/t136_strict_paths.sh
 
 ### t137-lesson-retire
 REGRESS: bash tests/ac/t137_lesson_retire.sh
+
+### t138-pr-law-check
+REGRESS: bash tests/ac/t138_pr_law_check.sh

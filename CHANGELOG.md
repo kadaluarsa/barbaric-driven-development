@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.5.32 — 2026-12-23
+
+New EDIT-block content in a signature file needs the human. (05b t139-signed-settings)
+
+- **The gap.** The hooks kept old EDIT blocks but let an agent add new ones. A new envelope block could turn a signed
+  gate off, and a new `11-prr.md` with READY in a block passed the merge gate's check. Found by an agy audit (F1).
+- **The rule.** In the envelope, hop state, law shards, `10-audit.md`, `11-prr.md` and candidates files, adding,
+  changing, moving or deleting EDIT content is refused unless signed. Renames, deletions and symlinks count. An empty
+  block or a bare `CHOSEN:` is a free placeholder; `{{…}}` is not. `tests/lib/edit_tags.py` is the one definition.
+- **Every layer.** The pre-commit hook, `hop_guard.py` (ask in a session, deny with no human; Codex patches judged per
+  file; a pack copy of the library when the repo's is old) and `tests/sign.sh` (new and removed signature files).
+- **Edges and installs.** An autopilot edge frees only its hop lines. The install commit may add the envelope and hop
+  state with no key. USAGE.md §B39.
+
 ## 3.5.31 — 2026-12-22
 
 The laws a pull request can break run on that pull request. (05b t138-pr-law-check)

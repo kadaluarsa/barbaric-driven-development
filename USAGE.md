@@ -1042,7 +1042,7 @@ as the critic's rows:
 
 **The requirement is yours to switch on.** Sign `- CRITIC_CROSS_MODEL: on` in the EDIT block of
 `docs/cascade/envelope.md`. `on` at HEAD or in the working tree wins, so an unsigned edit can tighten the gate but never
-turn a committed `on` off. When on, `bash tests/critique.sh` adds one counted check and fails with one of:
+turn a committed `on` off. A new block that an agent adds needs your signature too (§B39). When on, `bash tests/critique.sh` adds one counted check and fails with one of:
 
 - `critic: <host>/<model> line is missing or malformed` — none, two or more, or no `/`.
 - `critic: line is not in the rows commit` — added or changed after the rows were committed.
@@ -1193,3 +1193,32 @@ pack does not change GitHub settings; you set the rule.
 
 **A green `laws` is not the merge bar.** It can only refuse a merge (S-AL3 as amended by t138). `/barbar merge` still
 runs every law and every red twin, and the nightly run stays the full sweep.
+
+### B39. Signed EDIT content (t139)
+
+Before 3.5.32 the hooks kept every old EDIT block but let an agent add a new one. Readers take a later block as yours:
+a new block in the envelope could turn `CRITIC_CROSS_MODEL` or `DRIFT_GATE` off, and a new `docs/cascade/11-prr.md`
+with `Verdict: READY` in a block passed the merge gate's READY check.
+
+**Signature files.** In these files, adding, changing, moving or deleting EDIT content needs your signature:
+
+- `docs/cascade/envelope.md` and `docs/cascade/hop-state.md`
+- `docs/cascade/laws/<name>.md` (not `laws/README.md`)
+- `docs/cascade/10-audit.md` (REFINED rows), `docs/cascade/11-prr.md` (the stage 11 verdict)
+- `docs/cascade/05b-<slice>-candidates.md` (the `[diverge]` pick)
+
+`tests/lib/edit_tags.py` is the one definition. The pre-commit hook, `.claude/hooks/hop_guard.py` and `tests/sign.sh`
+all read it. A rename, a deletion and a symlink in place of the file count as changes. Other documents keep the old
+rule: old blocks stay, new ones are free.
+
+**A placeholder is free.** An agent may still write a template: an EDIT block that is empty, or holds only `CHOSEN:`.
+Anything else is content, `{{…}}` and `…` included (a `{{Verdict: READY}}` would read as READY). Prose outside every
+block stays free.
+
+**How you sign.** Approve the permission dialog (Claude Code), or run `bash tests/sign.sh` and commit (it also signs a
+new, untracked signature file and a removed one), or commit with `CASCADE_HUMAN=1`. On Codex the patch is denied:
+make the change yourself.
+
+**Edges and installs.** An accepted autopilot edge frees only its `CURRENT_HOP`, `CURRENT_STAGE` and `CURRENT_SLICE`
+lines; other EDIT content in that commit still needs you. The install commit (HEAD has no envelope and no hop state
+yet) may add those two files with no key.

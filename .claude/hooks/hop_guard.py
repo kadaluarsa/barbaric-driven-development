@@ -112,6 +112,24 @@ def _protected_re(root: str) -> re.Pattern:
 PROTECTED = re.compile(r"^(###\s*D\d+\b|\s*(check|break)\s*:|D\d+\s*\||CURRENT_(HOP|STAGE|SLICE):|AUTOPILOT:|LESSON\s)", re.I)
 
 
+def edit_tags_lib(root: str):
+    """t139: the one definition of a signature file and of a change to its <EDIT> content — tests/lib/edit_tags.py.
+    The repo's copy first; when it is missing or older than t139 (a plugin newer than the repo, C7), this hook's own
+    pack's copy. None (falling off the end) when neither loads: the caller then fails closed."""
+    import importlib.util   # noqa: PLC0415
+    here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    for i, base in enumerate((root, here)):
+        path = os.path.join(base, "tests", "lib", "edit_tags.py")
+        try:
+            spec = importlib.util.spec_from_file_location(f"bdd_edit_tags_{i}", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        except Exception:  # noqa: BLE001
+            continue
+        if all(hasattr(mod, n) for n in ("signature_file", "problems", "patch_problems")):
+            return mod
+
+
 def protected_lines(text: str, root: str = "") -> list[str]:
     pat = _protected_re(root) if root else PROTECTED
     return sorted(ln.rstrip() for ln in text.splitlines() if pat.match(ln))
@@ -260,7 +278,21 @@ def own_guard_file(root: str, rel: str) -> bool:
 OWN_GUARD_REASON = "'{}' is part of the enforcement this repo runs under (I18). A change to it needs the human."
 
 
-def codex_patch_deny(root: str, target: str, rel: str, hop: str, stage: str) -> str | None:
+def patch_hunk(patch: str, rel: str) -> tuple[str, str]:
+    """t139: the + lines and the - lines (markers stripped) of `rel`'s section of a Codex patch."""
+    added, removed, mine = [], [], False
+    for line in patch.splitlines():
+        if line.startswith("*** ") and ": " in line:   # a file header; Begin/End Patch have no ": "
+            mine = os.path.normpath(line.split(": ", 1)[1].strip()) == os.path.normpath(rel)
+            continue
+        if mine and line.startswith("+"):
+            added.append(line[1:])
+        elif mine and line.startswith("-"):
+            removed.append(line[1:])
+    return "\n".join(added), "\n".join(removed)
+
+
+def codex_patch_deny(root: str, target: str, rel: str, hop: str, stage: str, patch: str = "") -> str | None:
     """Conservative path-level protection for Codex's patch tool, which lacks Claude's structured edit fields."""
     if rel == ".git" or rel.startswith(".git/"):
         return "the patch targets .git, which holds cascade signatures, refs, and hook state."
@@ -282,6 +314,15 @@ def codex_patch_deny(root: str, target: str, rel: str, hop: str, stage: str) -> 
         current = ""
     if (rel.startswith("docs/") or rel.endswith(".md")) and "<EDIT>" in current:
         return f"'{rel}' contains human-authored <EDIT> content; Codex cannot request its signature prompt."
+    lib = edit_tags_lib(root)   # t139: <EDIT> content this patch writes into a signature file is a signature
+    added, removed = patch_hunk(patch, rel)
+    if lib is None:
+        if rel.startswith("docs/cascade/") and rel.endswith(".md") and "EDIT>" in added + removed:
+            return f"'{rel}': tests/lib/edit_tags.py cannot be loaded, so the <EDIT> tags this patch writes cannot be checked (t139)."
+    else:
+        bad = lib.patch_problems(rel, added, removed)
+        if bad:
+            return f"{bad[0]} — a signature file (t139); Codex cannot request its signature prompt."
     if hop == "GENERATE" and is_product(rel, root):
         return (f"GENERATE stage {stage} may not write product code. '{rel}' is a product path; "
                 "GENERATE produces spec + plan only.")
@@ -339,7 +380,7 @@ def main() -> int:
         for patch_path in paths:
             target = os.path.realpath(patch_path if os.path.isabs(patch_path) else os.path.join(root, patch_path))
             rel = os.path.relpath(target, os.path.realpath(root))
-            reason = codex_patch_deny(root, target, rel, hop, stage)
+            reason = codex_patch_deny(root, target, rel, hop, stage, (ev.get("tool_input") or {}).get("command", ""))
             if reason:
                 log(root, ACTOR, "DENY", f"{rel} — {reason[:160]}")
                 deny(f"BLOCKED by cascade Codex patch guard (I4/I15): {reason}")
@@ -477,7 +518,13 @@ def main() -> int:
         if after is not None and protected_lines(current, root) != protected_lines(after, root):
             ok, ap_why = autopilot_ok(root, current, after) if not is_shard else (False, "")
             if ok:
-                return 0   # an accepted signed edge — the hop lines may live inside <EDIT>; do not re-block it below
+                # an accepted signed edge — the hop lines may live inside <EDIT>; t139 C3: nothing else in a block may ride on it
+                lib = edit_tags_lib(root)
+                bad = ["tests/lib/edit_tags.py cannot be loaded"] if lib is None else lib.problems(current, after, rel, True)
+                if bad:
+                    sign_or_deny(f"'{rel}': an autopilot edge may change only its hop lines; <EDIT> content is the human's "
+                                 f"signature (t139) — {bad[0]}.", ev, root, rel, after)
+                return 0
             changed = [l for l in protected_lines(after, root) if l not in protected_lines(current, root)]
             sign_or_deny(
                 f"Hop state, AUTOPILOT and D# lines in {rel} are human-owned (I15). "
@@ -485,6 +532,19 @@ def main() -> int:
                 + (f" — autopilot: {ap_why}" if ap_why and "off (no AUTOPILOT line" not in ap_why else ""),
                 ev, root, rel, after,
             )
+    # t139: in a signature file (its <EDIT> content is read as the human's signature: a setting, READY, a REFINED row, a
+    # [diverge] pick), adding, changing, moving or deleting that content is the human's — a new file included. One
+    # definition with the pre-commit hook: tests/lib/edit_tags.py. A missing library fails closed for docs/cascade/.
+    lib = edit_tags_lib(root)
+    if lib is None and rel.startswith("docs/cascade/") and rel.endswith(".md"):
+        sign_or_deny(f"'{rel}': tests/lib/edit_tags.py cannot be loaded, so its <EDIT> content cannot be checked (t139).",
+                     ev, root, rel, projected(ev["tool_name"], ti, current))
+    if lib is not None and lib.signature_file(rel):
+        after = projected(ev["tool_name"], ti, current)
+        bad = ["the edit cannot be projected"] if after is None else lib.problems(current or "", after, rel)
+        if bad:
+            sign_or_deny(f"'{rel}' is a signature file: its <EDIT> content is the human's signature (t139) — {bad[0]}.",
+                         ev, root, rel, after)
     # <EDIT> tags are a cascade-document convention (docs/ and *.md). Source files that merely mention the
     # literal — hooks, tests — are not human-authored documents (this guard once blocked edits to itself).
     if not (rel.startswith("docs/") or rel.endswith(".md")):

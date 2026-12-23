@@ -1,4 +1,4 @@
 # t139-signed-settings frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
-ec1ea0bd12bfbea806d5a43dd7b9b59a08533908b434110ad257d16a86f892cf  tests/ac/t139_signed_settings.sh
+f8d019dd9c241f583450d62fa61d363e70e73de78b8fdeda0472bd7cb618196f  tests/ac/t139_signed_settings.sh
 run: bash tests/ac/t139_signed_settings.sh
 run: bash tests/mutants.sh

@@ -17,7 +17,8 @@
 #   AC11  an accepted autopilot edge frees only its hop lines: <EDIT> content staged with it is refused (both layers)
 #   AC12  tests/sign.sh signs a new untracked signature file and a deleted one, and the commit lands
 #   AC13  hop_guard: no edit_tags.py fails closed for docs/cascade/*.md; a plugin newer than the repo uses its own copy
-#   AC14  the install commit: a fresh install commits with no key; a forged 11-prr.md in that commit is still refused
+#   AC14  the install commit: a fresh install commits with no key; a forged 11-prr.md in that commit is still refused,
+#         and an envelope added while hop state is at HEAD is not an install commit
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR CASCADE_HUMAN CASCADE_ENVELOPE
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -65,7 +66,10 @@ kept
 ok=1
 printf '\n<EDIT>\n- CRITIC_CROSS_MODEL: off\n- DRIFT_GATE: off\n- DRIFT_ALLOW: *\n</EDIT>\n' >> "$ENV"
 [[ "$(pc 'agent: gates off')" -ne 0 ]] || { ok=0; echo "      an unsigned new <EDIT> block that turns the gates off was committed"; }
-names docs/cascade/envelope.md; undo
+names docs/cascade/envelope.md
+grep -qF 'EDIT tag content was changed, deleted or added:' "$TMP/pc.out" && grep -qF '  - added: <EDIT>- CRITIC_CROSS_MODEL: off' "$TMP/pc.out" \
+  || { ok=0; echo "      the refusal does not say which content was added: $(head -3 "$TMP/pc.out")"; }
+undo
 printf '\n<EDIT>\n- DRIFT_ALLOW: *\n</EDIT>\n' >> "$ENV"
 [[ "$(pc 'agent: allow everything')" -ne 0 ]] || { ok=0; echo "      an unsigned new DRIFT_ALLOW block was committed"; }
 undo
@@ -232,6 +236,13 @@ o="$(up_ev docs/cascade/10-audit.md $'@@\n+<EDIT>\n+| FR-99 | REFINED |\n+</EDIT
 [[ "$o" == *'"deny"'* ]] || { ok=0; echo "      a Codex update that adds a block to 10-audit.md is not denied: ${o:-allowed}"; }
 o="$(cp_ev docs/cascade/05b-yy-candidates.md $'+# c\n+<EDIT>CHOSEN:</EDIT>' | ( cd "$P" && BDD_HOOK_HOST=codex python3 -B .claude/hooks/hop_guard.py 2>/dev/null ))"
 [[ -z "$o" ]] || { ok=0; echo "      a Codex patch that adds a CHOSEN: template was stopped (C8): $o"; }
+o="$(up_ev docs/cascade/10-audit.md $'@@\n+<EDIT>' | ( cd "$P" && BDD_HOOK_HOST=codex python3 -B .claude/hooks/hop_guard.py 2>/dev/null ))"
+[[ "$o" == *'"deny"'* ]] || { ok=0; echo "      a Codex update that adds an unpaired opening tag to 10-audit.md is not denied: ${o:-allowed}"; }
+o="$(up_ev docs/cascade/10-audit.md $'@@\n-<EDIT>' | ( cd "$P" && BDD_HOOK_HOST=codex python3 -B .claude/hooks/hop_guard.py 2>/dev/null ))"
+[[ "$o" == *'"deny"'* ]] || { ok=0; echo "      a Codex update that removes a tag line from 10-audit.md is not denied: ${o:-allowed}"; }
+o="$(up_ev docs/cascade/05b-yy-candidates.md $'@@\n+<EDIT>CHOSEN:</EDIT>\n*** Update File: tests/lib/edit_tags.py\n@@\n-# the <EDIT> tag\n+# the tag' \
+     | ( cd "$P" && BDD_HOOK_HOST=codex python3 -B .claude/hooks/hop_guard.py 2>/dev/null ))"
+[[ -z "$o" ]] || { ok=0; echo "      a tag line removed from another file in the same patch was charged to the candidates file: $o"; }
 t AC8 "$ok" "agent hook: asks (or denies with no human) for a forged READY and an appended setting block; placeholders, other docs pass; Codex patch denied"
 
 # ---------- AC12: tests/sign.sh ----------
@@ -244,6 +255,16 @@ rm -f "$NPRR"
 ( cd "$P" && bash tests/sign.sh >/dev/null 2>&1 )
 [[ "$(pc 'human (sign.sh): remove the prr')" -eq 0 ]] || { ok=0; echo "      sign.sh did not sign a removed 11-prr.md: $(head -3 "$TMP/pc.out")"; }
 kept
+mkdir -p "$P/docs/cascade/laws/sub"; printf '# x\n\n### D98 — x MUST hold\ncheck:  true\nbreak:  false\n' > "$P/docs/cascade/laws/sub/x.md"   # a nested shard with a law line: pre-commit guards its removal
+[[ "$(key 'human: a nested shard')" -eq 0 ]]; kept
+rm -f "$P/docs/cascade/laws/sub/x.md"
+( cd "$P" && bash tests/sign.sh >/dev/null 2>&1 )
+[[ "$(pc 'human (sign.sh): remove a nested shard')" -eq 0 ]] || { ok=0; echo "      sign.sh did not sign a removed nested shard: $(head -3 "$TMP/pc.out")"; }
+kept
+rm -f "$P/tests/inv/D1_context_budget.sh"   # human-owned, but neither a law shard nor a signature file
+( cd "$P" && bash tests/sign.sh tests/inv/D1_context_budget.sh >"$TMP/sg.out" 2>&1 )
+grep -q 'does not exist' "$TMP/sg.out" || { ok=0; echo "      sign.sh signed a removed tests/inv file as removed: $(head -2 "$TMP/sg.out")"; }
+( cd "$P" && git checkout -q -- tests/inv/D1_context_budget.sh )
 t AC12 "$ok" "tests/sign.sh signs a new untracked signature file and a removed one; both commits land"
 
 # ---------- AC13: no library; a plugin newer than the repo ----------
@@ -251,6 +272,8 @@ ok=1
 mv "$P/tests/lib/edit_tags.py" "$TMP/edit_tags.py.keep"
 o="$(hg Write default "{\"file_path\":$(js "$P/docs/cascade/05b-ww.md"),\"content\":$(js $'# w\n')}")"
 [[ "$o" == *'"ask"'* && "$o" == *'cannot be loaded'* ]] || { ok=0; echo "      with no edit_tags.py, a docs/cascade write is not sent to the human: ${o:-allowed}"; }
+o="$(cp_ev docs/cascade/05b-ww.md $'+# w\n+<EDIT>x</EDIT>' | ( cd "$P" && BDD_HOOK_HOST=codex python3 -B .claude/hooks/hop_guard.py 2>/dev/null ))"
+[[ "$o" == *'"deny"'* && "$o" == *'cannot be loaded'* ]] || { ok=0; echo "      with no edit_tags.py, a Codex patch with a tag to docs/cascade is not denied: ${o:-allowed}"; }
 mv "$TMP/edit_tags.py.keep" "$P/tests/lib/edit_tags.py"
 PL="$TMP/plugin"; mkdir -p "$PL"; ( cd "$P" && tar --exclude=.git -cf - . ) | tar -xf - -C "$PL"
 cp "$P/tests/lib/edit_tags.py" "$TMP/edit_tags.py.keep"
@@ -274,12 +297,16 @@ open(p, "w").write(re.sub(r"^AUTOPILOT:.*$", "AUTOPILOT: 05b zz-edge", s, count=
 PY
 [[ "$(key 'human: sign a one-entry list')" -eq 0 ]] || echo "      the human key could not sign the list"
 kept
-edge() { sed -i.bak -e 's/^CURRENT_HOP: .*/CURRENT_HOP: GENERATE/' -e 's/^CURRENT_STAGE: .*/CURRENT_STAGE: 05b/' \
-           -e 's/^CURRENT_SLICE: .*/CURRENT_SLICE: zz-edge/' "$HS" && rm -f "$HS.bak"; }
+edged() { sed -e 's/^CURRENT_HOP: .*/CURRENT_HOP: GENERATE/' -e 's/^CURRENT_STAGE: .*/CURRENT_STAGE: 05b/' \
+           -e 's/^CURRENT_SLICE: .*/CURRENT_SLICE: zz-edge/' "$HS"; }
+edge() { edged > "$HS.new" && mv "$HS.new" "$HS"; }
+# the hook sees the file before the edge, as it does when the agent writes the edge
+o="$(hg Write default "{\"file_path\":$(js "$HS"),\"content\":$(js "$(edged)")}")"
+[[ -z "$o" ]] || { ok=0; echo "      the autopilot edge alone, written by the agent, was stopped: $o"; }
+o="$(hg Write default "{\"file_path\":$(js "$HS"),\"content\":$(js "$(edged)"$'\n\n<EDIT>\na note that rides on the edge\n</EDIT>\n')}")"
+[[ "$o" == *'autopilot edge may change only its hop lines'* ]] && asked "$o" \
+  || { ok=0; echo "      a hop-state Write that rides a new block on the edge is not sent to the human as an edge: ${o:-allowed}"; }
 edge
-o="$(hg Write default "{\"file_path\":$(js "$HS"),\"content\":$(js "$(cat "$HS")"$'\n\n<EDIT>\na note that rides on the edge\n</EDIT>\n')}")"
-( cd "$P" && git checkout -q -- docs/cascade/hop-state.md ); edge
-asked "$o" || { ok=0; echo "      a hop-state Write that rides a new block on the edge is not sent to the human: ${o:-allowed}"; }
 printf '\n<EDIT>\n- CRITIC_CROSS_MODEL: off\n</EDIT>\n' >> "$ENV"
 [[ "$(pc 'agent: edge plus a setting')" -ne 0 ]] || { ok=0; echo "      an envelope setting staged with an accepted autopilot edge was committed (C3)"; }
 names docs/cascade/envelope.md
@@ -302,7 +329,14 @@ printf '# 11\n\n<EDIT>\n## Verdict: READY\n</EDIT>\n' > "$F2/docs/cascade/11-prr
 ( cd "$F2" && env -u CASCADE_HUMAN git -c user.name=t -c user.email=t@t commit -qm 'install plus a READY' ) >"$TMP/f2.out" 2>&1 \
   && { ok=0; echo "      a forged 11-prr.md rode on the install commit"; }
 grep -q 'docs/cascade/11-prr.md' "$TMP/f2.out" || { ok=0; echo "      the refusal does not name docs/cascade/11-prr.md"; }
-t AC14 "$ok" "the install commit (HEAD has no envelope or hop state) lands with no key; a forged 11-prr.md in it is refused"
+F3="$TMP/fresh3"; fresh "$F3"
+( cd "$F3" && env -u CASCADE_HUMAN git -c user.name=t -c user.email=t@t commit -qm 'install bdd' \
+  && cp docs/cascade/envelope.md "$TMP/f3.env" && git rm -q docs/cascade/envelope.md \
+  && CASCADE_HUMAN=1 git -c user.name=t -c user.email=t@t commit -qm 'human: no envelope' ) >/dev/null 2>&1
+cp "$TMP/f3.env" "$F3/docs/cascade/envelope.md" 2>/dev/null; printf '\n<EDIT>\n- DRIFT_ALLOW: *\n</EDIT>\n' >> "$F3/docs/cascade/envelope.md"
+( cd "$F3" && git add -A && env -u CASCADE_HUMAN git -c user.name=t -c user.email=t@t commit -qm 'agent: an envelope back' ) >"$TMP/f3.out" 2>&1 \
+  && { ok=0; echo "      with hop state at HEAD, an agent's new envelope was taken as the install commit"; }
+t AC14 "$ok" "the install commit (HEAD has no envelope and no hop state) lands with no key; a forged 11-prr.md in it, or an envelope added while hop state exists, is refused"
 
 # ---------- AC9: one definition ----------
 ok=1

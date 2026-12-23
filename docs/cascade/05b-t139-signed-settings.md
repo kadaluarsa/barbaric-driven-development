@@ -1,7 +1,7 @@
 # 05b t139-signed-settings — new EDIT-block content in a signature file needs the human
 
 Brief: `docs/cascade/05b-briefs.md:236` (agy audit F1; widened by the human on 2026-12-23, the paragraph that starts
-"Widened by the human"). Stage 05b, one slice. Spec v3 (v2 answers critique C1–C10; v3 adds the install commit, Decision 4).
+"Widened by the human"). Stage 05b, one slice. Spec v4 (v2 answers critique C1–C10; v3 adds the install commit, Decision 4; v4 answers send-back 1).
 
 In this spec, "an EDIT block" is the text between the opening and the closing EDIT tag. "Signed content" is the content
 of an EDIT block that is not an unfilled placeholder.
@@ -172,12 +172,13 @@ state the oracle expects, so one wrong commit cannot change the next check.
 The oracle fails on the tree before this slice (AC1–AC4, AC6, AC8–AC11, AC13, AC14). AC5, AC7 and AC12 pass before and
 after: they pin what must not change. A scratch prototype of Decisions 1–8 passes AC1–AC9 and AC11–AC13, and with it
 `t57`, `t58`, `t106`, `t133`, `t134`, `t136`, `t67`, `t68`, `t69`, `t77`, `t78`, `t79` and `codex_compatibility`
-stay green on a full-history clone; `t96` (the install workflow) is the check for AC14.
+stay green on a full-history clone; `t96` (the install workflow) passed on it too, and runs from `regress.md`
+(`T96_FAST=1`), not from this goal (v4: the full run added about 23 minutes to every loop).
 
 ## Goal (EXECUTE)
 
 `tests/ac/t139_signed_settings.sh`, `tests/mutants.sh`, `tests/ac/t133_cross_model_critic.sh`,
-`tests/ac/t134_scope_drift_gate.sh`, `tests/ac/t58_divergence.sh` (C10), `tests/ac/codex_compatibility.sh`, `tests/ac/t96_install_repairs.sh`,
+`tests/ac/t134_scope_drift_gate.sh`, `tests/ac/t58_divergence.sh` (C10), `tests/ac/codex_compatibility.sh`,
 `tests/inv/D1_context_budget.sh --grow 400`, and the standing lint, enforcement and regress lines.
 
 ## Plan
@@ -189,3 +190,26 @@ stay green on a full-history clone; `t96` (the install workflow) is the check fo
 4. `.claude/hooks/hop_guard.py`: the check, the autopilot edge, the library and the Codex path (Decisions 6–8).
 5. USAGE §B39 and the pointer; release 3.5.32 (Decisions 10–11).
 6. Run the oracle, then `bash tests/loop.sh`.
+
+## Send-back 1
+
+The human sent EXECUTE 1 back on 2026-12-23: `tests/mutants.sh` gave MUTANTS 25/40, 13 survivors. Oracle v3 never ran
+mutants on the prototype (lesson L4 now asks for that). The first build is kept on branch `t139-build-1` (`3c75b3a`);
+EXECUTE 2 reuses it. Oracle v4 adds one check per survivor:
+
+| Survivor | Line (build 1) | Mutant | Check that kills it |
+|---|---|---|---|
+| 266837c8, 62c9f2a3, 3171af71 | `edit_tags.py:90`, `:92`, `:46` | delete the refusal header, delete each reason, `not in` to `in` | AC1: the refusal prints `EDIT tag content was changed, deleted or added:` and `  - added: …` with the new content |
+| 2c05386e | `edit_tags.py:60` | `or` to `and` | AC8: a Codex update that adds an unpaired opening tag to `10-audit.md` is denied |
+| 24dc5329 | `hop_guard.py:291` | `and` to `or` | AC8: a two-file Codex patch (a `CHOSEN:` template, and a tag line removed from a source file) passes |
+| 4d2abce5 | `hop_guard.py:322` | delete | AC13: with no `edit_tags.py`, a Codex patch with a tag to `docs/cascade/` is denied, "cannot be loaded" |
+| 3606b128 | `hop_guard.py:524` | delete | AC11: the hook sees hop state before the edge; the edge alone passes, the edge plus a block asks "an autopilot edge may change only its hop lines" |
+| 5fff66ab | `pre-commit:254` | delete | AC14: after the human removes the envelope, an agent's envelope is not an install commit while hop state is at HEAD |
+| 2cb9e27b | `sign.sh:58` | `and` to `or` | AC12: `sign.sh` on a removed `tests/inv` file (not a shard, not a signature file) says it does not exist |
+| 22ce1e7f | `hop_guard.py:131` | delete `return None` | none needed: the line is dead (the function returns None at its end). EXECUTE 2 removes it |
+| 04b9ad0e | `hop_guard.py:291` (prototype) | delete the removed-line append | AC8: a Codex update that removes a tag line from `10-audit.md` is denied |
+| 43bd8a35 | `sign.sh:47` | delete the removed-shard line | AC12: `sign.sh` signs a removed nested shard that holds a law line (`laws/sub/x.md`; pre-commit's `laws/*.md` pathspec guards it), and the commit lands. Checked by hand: with the line deleted, AC12 fails |
+| 14dcf099 | `edit_tags.py:31` (prototype) | the unused `hop_edge` default | none needed: every caller passes it. EXECUTE 2 removes the default |
+| 395dd9a8 | `hop_guard.py:284` | `mine = False` to `True` | equivalent, for the human to sign in `05b-t139-signed-settings-mutants.md`: only lines before the first file header change side, and a Codex patch has only `*** Begin Patch` there |
+| 3d089f05 | `pre-commit:259` | the path test `and` to `or` | equivalent, for the human to sign: `--hop-edge` only drops `CURRENT_` lines, and protected-lines refuses any change to them outside an accepted edge first |
+

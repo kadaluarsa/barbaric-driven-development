@@ -20,7 +20,8 @@ no --shards it is <envelope's dir>/laws, but only for a path ending in docs/casc
 elsewhere reads no shards (it must never pick up a stray $TMPDIR/laws). One id twice anywhere is FATAL: every
 mode prints nothing on stdout, `FATAL duplicate D7: <file>, <file>` on stderr, and exits 2.
 
-usage: laws.py <envelope> [--declared|--in-force|--unproven|--protected|--count|--sources|--summary|--retired] [--shards DIR]
+usage: laws.py --path-entries <path value>     prints one `file<TAB>symbol` line per entry (t140)
+       laws.py <envelope> [--declared|--in-force|--unproven|--protected|--count|--sources|--summary|--retired] [--shards DIR]
         each prints one normalized `id|law|check|break` line ( --unproven prints `id|law|why`,
         --sources prints `id|file`, --summary prints `file|count|first id|last id` per shard ).
 """
@@ -38,6 +39,19 @@ LEGACY = re.compile(r"^(D\d+)\s*\|(.*)$")
 PROTECTED = re.compile(r"^(###\s*D\d+\b|\s*(check|break|retired|cases)\s*:|D\d+\s*\||CURRENT_(HOP|STAGE|SLICE):|AUTOPILOT:|LESSON\s|\|\s*[0-9a-f]{8}\s*\|\s*equivalent\b)", re.I)
 # t68: `retired: <YYYY-MM-DD> — superseded by D<N>` or `retired: <YYYY-MM-DD> — removed — <reason>` (` - ` too).
 RETIRED = re.compile(r"^(\d{4}-\d{2}-\d{2})\s+[—–-]\s+(?:superseded by\s+(D\d+)|removed\s+[—–-]\s+(\S.*?))\s*$", re.I)   # em, en or hyphen, as HEAD
+
+
+def path_entries(value: str) -> list[tuple[str, str]]:
+    """t140: a law's `path:` names one or more files, comma-separated; each entry is `file` or `file:symbol`.
+    Returns [(file, symbol)] in order, with a leading `./` or `/` dropped and blanks skipped."""
+    out = []
+    for part in (value or "").split(","):
+        f, _, sym = part.strip().partition(":")
+        f = f.strip()
+        f = f[2:] if f.startswith("./") else f.lstrip("/")
+        if f:
+            out.append((f, sym.strip()))
+    return out
 
 
 def _blank(cmd: str) -> bool:
@@ -166,6 +180,10 @@ def summary(declared: list[dict], envelope: str) -> list[tuple[str, int, str, st
 
 def main() -> int:
     args = sys.argv[1:]
+    if args[:1] == ["--path-entries"]:
+        for f, sym in path_entries(" ".join(args[1:])):
+            print(f"{f}\t{sym}")
+        return 0
     if not args:
         print(__doc__.strip().splitlines()[-4], file=sys.stderr)
         return 64

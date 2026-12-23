@@ -185,3 +185,7 @@ REGRESS: bash tests/ac/t137_lesson_retire.sh
 
 ### t138-pr-law-check
 REGRESS: bash tests/ac/t138_pr_law_check.sh
+
+### t139-signed-settings
+REGRESS: bash tests/ac/t139_signed_settings.sh
+REGRESS: bash tests/ac/t58_divergence.sh

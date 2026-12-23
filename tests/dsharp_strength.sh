@@ -431,24 +431,20 @@ for ((i = 0; i < n; i++)); do
     fi
   fi
 
-  # Validate path: file exists
-  if [[ -n "$path" ]]; then
-    # Split file and optional symbol (file.py:function)
-    filepart="${path%%:*}"
-    symbol="${path#*:}"
-    [[ "$symbol" == "$filepart" ]] && symbol=""  # no colon -> no symbol
+  # Validate path: every file it names exists (t140: comma-separated entries, each file or file:symbol; laws.py splits)
+  while IFS=$'\t' read -r filepart symbol; do
     absfile="$ROOT/$filepart"
-    if [[ ! -f "$absfile" ]]; then
+    if [[ ! -e "$absfile" ]]; then   # t140: an entry may be a directory (USAGE §B11); a symbol is looked up in a file
       echo "WARNING   $id  path: \"$filepart\" — file not found in repo"
       validation_fail=$((validation_fail + 1))
-    elif [[ -n "$symbol" ]]; then
+    elif [[ -n "$symbol" && -f "$absfile" ]]; then
       # Symbol check: grep for def/class/val/fun matching the symbol name
       if ! grep -qE "(def |class |fun |val |var |object )\b${symbol}\b" "$absfile" 2>/dev/null; then
         echo "WARNING   $id  path: \"$filepart:$symbol\" — symbol \"$symbol\" not found in file"
         validation_fail=$((validation_fail + 1))
       fi
     fi
-  fi
+  done < <(python3 -B "$HERE/lib/laws.py" --path-entries "$path")
 done
 
 # t135: cases: is a whole number above 0, or it is a metadata error.

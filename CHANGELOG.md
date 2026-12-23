@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.5.33 — 2026-12-23
+
+A law names every file it guards, documents included. (05b t140-docs-law-paths)
+
+- **The gap.** `path:` held one file. A law that reads a document could not name it, so a pull request that changed
+  only that document selected no law (`PR LAWS none`, exit 0) while the law was RED. Found by an agy audit (F5).
+- **The change.** `path:` takes a comma-separated list; each entry is `file` or `file:symbol`. `tests/lib/laws.py`
+  splits it (one definition). The selector, the PR check, the verdict cache, `tests/dsharp_strength.sh` and
+  `tests/laws_report.sh` read every entry. A one-entry `path:` reads as before. USAGE.md §B40.
+
 ## 3.5.32 — 2026-12-23
 
 New EDIT-block content in a signature file needs the human. (05b t139-signed-settings)

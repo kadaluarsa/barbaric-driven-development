@@ -31,7 +31,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gradle_runner import parse                       # noqa: E402  (sibling: tests/lib ships as one directory)
-from laws import LawsError, gate_hop_file, load as load_laws   # noqa: E402
+from laws import LawsError, gate_hop_file, load as load_laws, path_entries   # noqa: E402
 from signed import BLOCK                              # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -204,14 +204,10 @@ def in_force(root: str, envelope: str) -> list[dict]:
 
 
 def file_parts(root: str, law: dict) -> list[tuple[str, bool]]:
-    """(path, is_dir) the law guards. `:symbol` is stripped as dsharp_strength.sh does."""
+    """(path, is_dir) the law guards: every `path:` entry (t140), `:symbol` stripped, and the files its commands name."""
     out: list[tuple[str, bool]] = []
-    p = (law.get("path") or "").strip()
-    if p:
-        p = p.split(":", 1)[0].strip()
-        p = p[2:] if p.startswith("./") else p.lstrip("/")
-        if p:
-            out.append((p, os.path.isdir(os.path.join(root, p))))
+    for p, _sym in path_entries(law.get("path") or ""):   # t140: every file the law names
+        out.append((p, os.path.isdir(os.path.join(root, p))))
     for cmd in [law.get("check") or ""] + (law.get("breaks") or [law.get("break") or ""]):   # t135: every twin
         try:
             toks = shlex.split(cmd)

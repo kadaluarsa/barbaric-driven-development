@@ -1222,3 +1222,22 @@ make the change yourself.
 **Edges and installs.** An accepted autopilot edge frees only its `CURRENT_HOP`, `CURRENT_STAGE` and `CURRENT_SLICE`
 lines; other EDIT content in that commit still needs you. The install commit (HEAD has no envelope and no hop state
 yet) may add those two files with no key.
+
+### B40. A law names its documents (t140)
+
+A law's `path:` names the files it guards. The selector (t66), the PR check (t138) and the verdict cache (t65) read
+it. Before 3.5.33 it held one file. A law that also read a document (the prompt hook reads
+`docs/cascade/skill-binding.md`) could not name it, so a pull request that changed only that document printed
+`PR LAWS none` while the law was RED.
+
+**Several entries.** `path:` now takes a comma-separated list. Each entry is a file, or `file:symbol`:
+
+    path:   .claude/hooks/seam.py, docs/cascade/skill-binding.md
+
+- **Selection.** A change to any entry selects the law, a document included. A document that no law names still
+  selects nothing.
+- **Checks.** `tests/dsharp_strength.sh` warns for each missing file or symbol. `tests/laws_report.sh` names each
+  missing entry (`MISSING-PATH`) and each stale one.
+- **Cache.** The verdict cache hashes every entry, so a cached GREEN goes stale when a named document changes.
+- **Name what the law reads.** The selector does not trace code. If your check reads a file, put that file in `path:`.
+  A one-entry `path:` reads as before.

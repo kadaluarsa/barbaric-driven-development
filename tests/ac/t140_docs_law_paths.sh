@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # t140 frozen oracle — a law's `path:` names every file it guards, documents included.
-#   AC1  selector: a law whose path: lists `<script>, docs/x.md` is affected by a diff that changes only docs/x.md
+#   AC1  selector: a law whose path: lists `<script>, docs/x.md, docs/w.md` is affected by a diff that changes only
+#        docs/x.md (the middle entry, C4)
 #   AC2  tests/pr_laws.sh runs that law on that diff and fails when it is RED (not `PR LAWS none`)
 #   AC3  a docs change that no law names still selects nothing (`PR LAWS none`, exit 0); one entry works as before
 #   AC4  each entry may carry `:symbol`; ./ and / are dropped; blank entries are skipped (laws.py --path-entries)
@@ -28,7 +29,7 @@ for rel in filter(None, out.decode().split("\0")):
 PY
 sed -i.bak 's/^CURRENT_HOP: .*/CURRENT_HOP: NONE/' "$P/docs/cascade/hop-state.md" && rm -f "$P/docs/cascade/hop-state.md.bak"
 mkdir -p "$P/docs" "$P/tests/inv"
-printf 'good\n' > "$P/docs/x.md"; printf 'notes\n' > "$P/docs/y.md"
+printf 'good\n' > "$P/docs/x.md"; printf 'notes\n' > "$P/docs/y.md"; printf 'more\n' > "$P/docs/w.md"
 cat > "$P/tests/inv/t140_fx.sh" <<'SH'
 #!/usr/bin/env bash
 # fixture law: docs/x.md MUST NOT say BAD. T140_BREAK=1 is its red twin.
@@ -49,7 +50,7 @@ tier:   all
 </EDIT>
 MD
 }
-law "tests/inv/t140_fx.sh, docs/x.md"
+law "tests/inv/t140_fx.sh, docs/x.md, docs/w.md"   # C4: the document D97 reads is the middle entry
 ( cd "$P" && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm base ) || echo "      could not make the fixture"
 BASE="$(git -C "$P" rev-parse HEAD)"
 reset() { ( cd "$P" && git checkout -q -- . && git clean -qfd docs ); }
@@ -63,7 +64,7 @@ s="$(sel)"
 [[ "$(affected D97)" == "yes" ]] || { ok=0; echo "      D97 is not affected by a change to docs/x.md, which its path: names: $(printf '%s' "$s" | head -3)"; }
 [[ "$(affected D1)" == "no" ]] || { ok=0; echo "      D1 is affected by a change to docs/x.md, which it does not name"; }
 reset
-t AC1 "$ok" "selector: a law whose path: lists a script and docs/x.md is affected by a diff that changes only docs/x.md"
+t AC1 "$ok" "selector: a law whose path: lists three entries is affected by a diff that changes only the middle one (docs/x.md)"
 
 # ---------- AC2 ----------
 ok=1
@@ -92,8 +93,11 @@ t AC3 "$ok" "a docs change no law names selects nothing (PR LAWS none, exit 0); 
 
 # ---------- AC4 ----------
 ok=1
-got="$(python3 -B "$P/tests/lib/laws.py" --path-entries " ./tests/inv/t140_fx.sh , /docs/x.md:Intro ,, ")"
-want="$(printf 'tests/inv/t140_fx.sh\t\ndocs/x.md\tIntro')"
+got="$(python3 -B "$P/tests/lib/laws.py" --path-entries " ./tests/inv/t140_fx.sh , /docs/x.md:Intro ,, docs/z.md :Sec " 2>"$TMP/pe.err")"; rc=$?
+[[ $rc -eq 0 && ! -s "$TMP/pe.err" ]] || { ok=0; echo "      --path-entries exits $rc or writes to stderr: $(head -1 "$TMP/pe.err")"; }
+want="$(printf 'tests/inv/t140_fx.sh\t\ndocs/x.md\tIntro\ndocs/z.md\tSec')"
+o="$(python3 -B "$P/tests/lib/laws.py" --path-entries 2>&1)"; rc=$?
+[[ $rc -eq 0 && -z "$o" ]] || { ok=0; echo "      --path-entries with no value: exit $rc, output: $o"; }
 [[ "$got" == "$want" ]] || { ok=0; echo "      --path-entries gave: $(printf '%s' "$got" | tr '\t\n' '|;')"; }
 law "tests/inv/t140_fx.sh:main, docs/x.md:Intro"; ( cd "$P" && git add -A && git -c user.name=t -c user.email=t@t commit -qm sym ) >/dev/null 2>&1; BASE="$(git -C "$P" rev-parse HEAD)"
 printf 'still good\n' > "$P/docs/x.md"
@@ -103,12 +107,15 @@ t AC4 "$ok" "laws.py --path-entries: comma-separated, :symbol per entry, ./ and 
 
 # ---------- AC5 ----------
 ok=1
-law "tests/inv/t140_fx.sh, docs/missing.md"; ( cd "$P" && git add -A && git -c user.name=t -c user.email=t@t commit -qm miss ) >/dev/null 2>&1
+law "tests/inv/t140_fx.sh, ./docs/missing.md, docs/x.md"; ( cd "$P" && git add -A && git -c user.name=t -c user.email=t@t commit -qm miss ) >/dev/null 2>&1
 o="$(cd "$P" && bash tests/laws_report.sh 2>&1)"
 grep -q 'MISSING-PATH  D97  path: docs/missing.md does not exist' <<<"$o" || { ok=0; echo "      laws_report.sh does not name the missing second entry: $(grep D97 <<<"$o" | head -2)"; }
 grep -q 'MISSING-PATH  D97  path: tests/inv/t140_fx.sh' <<<"$o" && { ok=0; echo "      laws_report.sh calls the present first entry missing"; }
 grep -q 'UNEXPLAINED   D97' <<<"$o" && { ok=0; echo "      laws_report.sh calls D97 unexplained"; }
-t AC5 "$ok" "tests/laws_report.sh names a missing second path: entry, and only that one"
+o="$(cd "$P" && bash tests/laws_report.sh --years 0 2>&1)"   # C6: every commit is older than 0 years
+grep -q 'STALE         D97  no commit touched tests/inv/t140_fx.sh since' <<<"$o" && grep -q 'STALE         D97  no commit touched docs/x.md since' <<<"$o" \
+  || { ok=0; echo "      laws_report.sh --years 0 does not report STALE per entry: $(grep 'STALE.*D97' <<<"$o" | head -2)"; }
+t AC5 "$ok" "tests/laws_report.sh: MISSING-PATH for the missing entry only (./ dropped), STALE per entry"
 
 # ---------- AC6 ----------
 ok=1
@@ -118,14 +125,14 @@ grep -q 'WARNING   D97  path: "docs/missing.md" — file not found' "$TMP/ds.out
 law "tests/inv/t140_fx.sh, docs/x.md:Nowhere"
 ( cd "$P" && bash tests/dsharp_strength.sh ) >"$TMP/ds.out" 2>&1
 grep -q 'WARNING   D97  path: "docs/x.md:Nowhere" — symbol "Nowhere" not found' "$TMP/ds.out" || { ok=0; echo "      dsharp_strength.sh does not check the second entry's symbol: $(grep D97 "$TMP/ds.out" | head -2)"; }
-law "tests/inv/t140_fx.sh, docs/x.md"
+law "tests/inv/t140_fx.sh, docs/x.md, docs"   # C7: an entry may be a directory (USAGE §B11)
 ( cd "$P" && bash tests/dsharp_strength.sh ) >"$TMP/ds.out" 2>&1
-grep -q 'WARNING   D97  path:' "$TMP/ds.out" && { ok=0; echo "      dsharp_strength.sh warns for two present entries: $(grep 'D97  path' "$TMP/ds.out" | head -1)"; }
-t AC6 "$ok" "tests/dsharp_strength.sh checks every path: entry (file and symbol); two present entries give no warning"
+grep -q 'WARNING   D97  path:' "$TMP/ds.out" && { ok=0; echo "      dsharp_strength.sh warns for present entries (a directory among them): $(grep 'D97  path' "$TMP/ds.out" | head -1)"; }
+t AC6 "$ok" "tests/dsharp_strength.sh checks every path: entry of a GREEN law (file and symbol); present entries, a directory among them, give no warning"
 
 # ---------- AC7 ----------
 ok=1
-row="$(printf 'L\t0\tD97\tbash tests/inv/t140_fx.sh\tT140_BREAK=1 bash tests/inv/t140_fx.sh\ttests/inv/t140_fx.sh, docs/x.md')"
+row="$(printf 'L\t0\tD97\tbash tests/inv/t140_fx.sh\tT140_BREAK=1 bash tests/inv/t140_fx.sh\ttests/inv/t140_fx.sh, docs/x.md, docs/w.md')"
 key() { printf '%s\n' "$row" | ( cd "$P" && python3 -B tests/lib/verdict_cache.py keys "$P" "$P/docs/cascade/envelope.md" "$TMP/vc" ) | awk -F'\t' '$1 == "K" {print $3}'; }
 k1="$(key)"; printf 'still good\n' > "$P/docs/x.md"; k2="$(key)"
 [[ -n "$k1" && -n "$k2" ]] || { ok=0; echo "      the verdict cache gave D97 no key"; }

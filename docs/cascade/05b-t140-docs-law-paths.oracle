@@ -1,4 +1,4 @@
 # t140-docs-law-paths frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
-b7c29cd66d0fdbd2a46c0a376ab4a154412453715814b16f5f31d5aa7cbac92d  tests/ac/t140_docs_law_paths.sh
+c7121b27f93db52b2ac75dca650f5735bb8a609ec43db695cbc62c80490b25bf  tests/ac/t140_docs_law_paths.sh
 run: bash tests/ac/t140_docs_law_paths.sh
 run: bash tests/mutants.sh

@@ -28,3 +28,18 @@ Right problem in substance — a law guarding a script plus a document cannot na
 | C8 | low | Decision 3 says dsharp_strength checks each entry with no qualifier, but metadata validation runs only for GREEN laws, and the AC6 fixture law is GREEN, so a RED, THEATER or UNPROVEN law with a missing second entry gets no warning and the oracle passes either way. Diagnostic only, since such a law already fails the gate. | `docs/cascade/05b-t140-docs-law-paths.md:68-69`; `tests/dsharp_strength.sh:392-396`; `tests/ac/t140_docs_law_paths.sh:115-124` |
 | C9 | low | One-splitter integration is hand-waved at the call sites: laws.py today treats the first argument as the envelope and later tokens as modes, so the no-envelope `--path-entries` form needs an explicit pre-parse special case (plus missing-value behavior), neither specified; and the downstream reader ACs use only clean entries, so `./` or leading-`/` handling inside laws_report and dsharp themselves is unpinned. | `docs/cascade/05b-t140-docs-law-paths.md:63-64`; `tests/lib/laws.py:167-180`; `tests/ac/t140_docs_law_paths.sh:95`; `tests/ac/t140_docs_law_paths.sh:106` |
 | C10 | low | The Benefits claim that every reader splits `path:` the same way is overbroad: the pre-commit hook and hop_guard tokenize the whole `--declared` line and exact-match tokens, so a new tests/inv file named only as a non-last path entry carries a trailing comma and fails the match (fail-closed: it asks the human). The plan's in-scope list excludes both hooks. | `docs/cascade/05b-t140-docs-law-paths.md:55`; `docs/cascade/05b-t140-docs-law-paths.md:93-96`; `.githooks/pre-commit:126-129`; `.claude/hooks/hop_guard.py:462-468` |
+
+## Dispositions
+
+| C# | DISPOSITION |
+|---|---|
+| C1 | fixed spec Problem and Decision 4 (already in v1): part (a) holds today, so it is recorded as a departure from the brief's mechanism; the real gap is a one-file `path:`; oracle AC3 pins part (a) and passes before and after, and AC1, AC2, AC4–AC8 fail before the slice |
+| C2 | fixed spec Problem and Decision 5: the proposed D1 `path:` names `seam.py` and `skill-binding.md` only, not `lessons.md` (D1's check fixes `lessons.md` in both measured trees); USAGE §B40's example matches |
+| C3 | fixed spec Decision 5 (already in v1): the D1 line is proposed in EXECUTE, after the readers land, as a recorded departure in timing |
+| C4 | fixed oracle: the fixture law has three entries and the document it reads is the middle one (AC1, AC2, AC7) |
+| C5 | fixed spec After diagram: it draws a generic law with a script and two documents; the D1 signature is drawn as an optional, dotted input (Decision 5), and the Benefits row says the D1 gap stays open until the human signs |
+| C6 | fixed oracle AC5: `tests/laws_report.sh --years 0` must print a STALE line for each present entry |
+| C7 | fixed spec Decision 1 and 3: an entry may be a directory; `dsharp_strength.sh` checks that it exists and looks a symbol up only in a file; oracle AC6 has a directory entry and expects no warning |
+| C8 | fixed spec Decision 3 wording: entries are checked for a GREEN law with metadata, as the single path was before; a non-GREEN law already fails the gate, so no new check |
+| C9 | fixed spec Decision 2 (the `--path-entries` pre-parse and its empty form) and oracle AC4 (no value: nothing, exit 0) and AC5 (a `./` entry inside `laws_report.sh`) |
+| C10 | rejected out of scope, recorded in the spec: the hooks' token match fails closed (it asks the human) for a test file named as a non-last entry, and a law's test is usually named in `check:` |

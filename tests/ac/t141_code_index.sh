@@ -68,7 +68,7 @@ o="$(codes I99 D1 2>&1)"; rc=$?
 grep -qx 'UNKNOWN I99' <<<"$o" || { ok=0; echo "      no UNKNOWN I99: $o"; }
 grep -q $'^D1\t' <<<"$o" || { ok=0; echo "      D1 not printed next to an unknown code"; }
 o="$(codes 2>&1)"; rc=$?
-[[ $rc -ne 0 ]] || { ok=0; echo "      no code: exit 0"; }
+[[ $rc -eq 64 ]] && grep -qF -- '--annotate' <<<"$o" || { ok=0; echo "      no code: exit $rc, no usage text: $o"; }
 t AC2 "$ok" "an unknown code prints UNKNOWN and exit 1; known codes still print; no code is a usage error"
 
 # ---------- AC3 ----------
@@ -139,6 +139,10 @@ n1="$(grep -n '^I1 ' "$P/docs/cascade/product-e2e-gre-pipeline.md" | cut -d: -f1
 grep -qx "  I1  One hop per reply. GENERATE or EXECUTE of one stage — docs/cascade/product-e2e-gre-pipeline.md:$n1" <<<"$o" \
   || { ok=0; echo "      no I1 footer line with line $n1: $(grep -A3 '^Codes:' <<<"$o" | head -4)"; }
 [[ "$(grep -n '^Codes:$' <<<"$o" | cut -d: -f1)" -gt "$(grep -n 'Hop not closed' <<<"$o" | cut -d: -f1)" ]] 2>/dev/null || { ok=0; echo "      the footer is not after the message"; }
+o="$(cd "$P" && python3 -B -c 'import sys; sys.path.insert(0, ".claude/hooks"); import _common; print(_common.explain("see I1"))' 2>&1)"
+[[ "$o" == 'see I1' ]] || { ok=0; echo "      explain() before any repo root: $o"; }
+o="$(cd "$P" && python3 -B -c 'import sys; sys.path.insert(0, ".claude/hooks"); import _common; _common.repo_root("."); print(_common.explain("see I1"))' 2>&1)"
+[[ "$o" == $'see I1\nCodes:\n  I1  One hop per reply'* ]] || { ok=0; echo "      explain() after repo_root: $o"; }
 mv "$P/tests/lib/codes.py" "$TMP/codes.py"
 o="$(stop)"
 grep -qF 'Hop not closed (I1), and not finished.' <<<"$o" && ! grep -q '^Codes:' <<<"$o" || { ok=0; echo "      with no index: $(head -c 200 <<<"$o")"; }
@@ -195,7 +199,9 @@ PY
 o="$(cd "$P" && bash tests/lint.sh 2>&1)" || { ok=0; echo "      an example D# or L# in a message fails lint: $(grep CODES <<<"$o")"; }
 ( cd "$P" && git checkout -q -- "$SG" )
 o="$(cd "$P" && printf 'see I14 and I98\n' | bash tests/codes.sh --check 2>&1)"; rc=$?
-[[ $rc -eq 1 && "$o" == *'UNKNOWN I98'* && "$o" != *'UNKNOWN I14'* ]] || { ok=0; echo "      --check: exit $rc, $o"; }
+[[ $rc -eq 1 && "$o" == $'UNKNOWN I98\nCODES unknown 1' ]] || { ok=0; echo "      --check: exit $rc, $o"; }
+o="$(cd "$P" && printf 'see I14\n' | bash tests/codes.sh --check 2>&1)"; rc=$?
+[[ $rc -eq 0 && "$o" == 'CODES ok' ]] || { ok=0; echo "      --check on known codes: exit $rc, $o"; }
 t AC9 "$ok" "tests/lint.sh fails on an unknown pipeline code in a printed message; example D#/L# pass; --check lists unknowns"
 
 # ---------- AC10 ----------

@@ -25,7 +25,7 @@ counter ticking, not drift. It is kept apart from `envelope.md` so your laws kee
 ## Where are we?
 
 ```
-CURRENT_HOP: EXECUTE
+CURRENT_HOP: NONE
 CURRENT_STAGE: 05b
 CURRENT_SLICE: t140-docs-law-paths
 ```
@@ -38,7 +38,7 @@ slice. One hop per reply, and you s``tand on every edge between them.
 ## Overnight list
 
 <EDIT>
-AUTOPILOT: 05b t139-signed-settings, 05b t140-docs-law-paths
+AUTOPILOT:
 </EDIT>
 
 Empty means you take every hop edge yourself. Sign a list — `AUTOPILOT: 05b checkout, 05b refunds,

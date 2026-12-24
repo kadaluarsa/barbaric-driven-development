@@ -65,7 +65,7 @@ No laws yet? `/barbar init` proposes laws for you to sign.
 ## Reading the codes
 
 - **Stages** `00`–`11` are the fixed steps of a product ([stage index](docs/cascade/product-e2e-cascade.md)).
-  **`05b`** is the build stage: one slice of the product per hop.
+  **`05b`** is the build stage: one slice of the product per hop. The "b" shows that it was added after `05`.
 - **A slice id** names one unit of work: `t80-carry-matching` is slice 80, with check `T80` in
   [`CONTROL-LINE.md`](CONTROL-LINE.md).
 - **A hop** is half of a slice ([`hop-state.md`](docs/cascade/hop-state.md)): `GENERATE` writes the spec,
@@ -73,7 +73,7 @@ No laws yet? `/barbar init` proposes laws for you to sign.
 - `D#` is a law. `LOOP k/n` is this hop's tests. `REGRESS k/n` is the accepted slices' tests.
   `STITCH NEEDED` is a hop edge for you. `AUTOPILOT HALT` names why the list stopped and the fix.
 
-All other codes: [`USAGE.md` §B7](USAGE.md#b7-messages-and-scores).
+All other codes: [`USAGE.md` §B7](USAGE.md#b7-messages-and-scores). Look up any code with `bash tests/codes.sh <code>` (§B41).
 
 ## Who it is for
 
@@ -122,5 +122,5 @@ Native Agent Skills probe results ([metadata](evals/probes/t83-native-skills.jso
 `python3 -m canvas <subcommand>`. From 3.5.13 or earlier, run `bash <pack>/install-global.sh` one time.
 
 Each T# is mapped to its implementation and acceptance test in [`CONTROL-LINE.md`](CONTROL-LINE.md); later slices name
-their acceptance test directly. Current release: **3.5.33**. Releases: t96 in 3.5.1, t99 in 3.5.2, t101 in 3.5.3, t102 in 3.5.4,
-t103 in 3.5.5, t104 in 3.5.6, t106 in 3.5.7, t107 in 3.5.8, t105 in 3.5.9, t108 in 3.5.10, t109 in 3.5.11, t110 in 3.5.12, t111–t117 in 3.5.13, t118 in 3.5.14, t119 in 3.5.15, t120 in 3.5.16, t121 in 3.5.17, t125 in 3.5.18, t128 in 3.5.19, t126 in 3.5.20, t127 in 3.5.21, t129 in 3.5.22, t131 in 3.5.23, t130 in 3.5.24 and t132 in 3.5.25, t133 in 3.5.26, t134 in 3.5.27, t135 in 3.5.28, t136 in 3.5.29, t137 in 3.5.30, t138 in 3.5.31, t139 in 3.5.32, t140 in 3.5.33, all in [`CHANGELOG.md`](CHANGELOG.md).
+their acceptance test directly. Current release: **3.5.34**. Releases: t96 in 3.5.1, t99 in 3.5.2, t101 in 3.5.3, t102 in 3.5.4,
+t103 in 3.5.5, t104 in 3.5.6, t106 in 3.5.7, t107 in 3.5.8, t105 in 3.5.9, t108 in 3.5.10, t109 in 3.5.11, t110 in 3.5.12, t111–t117 in 3.5.13, t118 in 3.5.14, t119 in 3.5.15, t120 in 3.5.16, t121 in 3.5.17, t125 in 3.5.18, t128 in 3.5.19, t126 in 3.5.20, t127 in 3.5.21, t129 in 3.5.22, t131 in 3.5.23, t130 in 3.5.24 and t132 in 3.5.25, t133 in 3.5.26, t134 in 3.5.27, t135 in 3.5.28, t136 in 3.5.29, t137 in 3.5.30, t138 in 3.5.31, t139 in 3.5.32, t140 in 3.5.33, t141 in 3.5.34, all in [`CHANGELOG.md`](CHANGELOG.md).

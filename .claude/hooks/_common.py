@@ -28,12 +28,36 @@ SEEN_TTL = 3600
 
 # --- git ----------------------------------------------------------------------------------------------
 
+_LAST_ROOT: list[str] = []   # t141: the repo this hook run works on, for explain()
+
+
 def repo_root(cwd: str) -> str | None:
     try:
-        return subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd,
+        root = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd,
                               capture_output=True, text=True, check=True).stdout.strip()
     except Exception:
         return None
+    _LAST_ROOT[:] = [root]
+    return root
+
+
+def explain(text: str, short: bool = False) -> str:
+    """t141: each code in a message gets its meaning (and, unless short, its path:line) from tests/lib/codes.py.
+    The repo's copy first, then this hook's own pack's copy. Any failure returns the text unchanged: an
+    explanation never changes a verdict."""
+    if not text or not _LAST_ROOT:
+        return text
+    import importlib.util   # noqa: PLC0415
+    here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    for i, base in enumerate((_LAST_ROOT[0], here)):
+        try:
+            spec = importlib.util.spec_from_file_location(f"bdd_codes_{i}", os.path.join(base, "tests", "lib", "codes.py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod.annotate(text, _LAST_ROOT[0], short=short)
+        except Exception:  # noqa: BLE001
+            continue
+    return text
 
 
 def git_dir(root: str) -> str | None:
@@ -159,7 +183,8 @@ def ask(name: str, reason: str) -> None:
     else:
         decision = "ask"
     json.dump({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision,
-                                      "permissionDecisionReason": f"cascade guard {name} {reason}"}}, sys.stdout)
+                                      "permissionDecisionReason": explain(f"cascade guard {name} {reason}", short=True)}},
+              sys.stdout)
 
 
 def guarded(main, name: str) -> int:

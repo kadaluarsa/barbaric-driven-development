@@ -189,3 +189,6 @@ REGRESS: bash tests/ac/t138_pr_law_check.sh
 ### t139-signed-settings
 REGRESS: bash tests/ac/t139_signed_settings.sh
 REGRESS: bash tests/ac/t58_divergence.sh
+
+### t140-docs-law-paths
+REGRESS: bash tests/ac/t140_docs_law_paths.sh

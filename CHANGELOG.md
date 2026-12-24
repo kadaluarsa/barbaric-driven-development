@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.5.34 — 2026-12-24
+
+Every code at a hop edge shows what it means and the line that defines it. (05b t141-code-index)
+
+- **The gap.** An edge named rules by code only (`I14`, `T80`, `S-AL3`), so the reviewer opened several files before
+  signing.
+- **The index.** `tests/lib/codes.py` (and `bash tests/codes.sh`) reads each code's meaning and `path:line` from the
+  file that defines it: laws, invariants, enforcement rows, lessons, USAGE sections, locked decisions, and the current
+  slice's ACs and critic findings.
+- **At the edge.** The Stop hook, the hop guard and `LOOP REFUSED` lines explain each code's first use; the permission
+  dialog gets the meaning only. A failure to load the index prints the plain text.
+- **Checked.** `tests/lint.sh` fails on a pipeline code that a hook prints and the index cannot resolve. USAGE.md §B41.
+
 ## 3.5.33 — 2026-12-23
 
 A law names every file it guards, documents included. (05b t140-docs-law-paths)

@@ -126,4 +126,11 @@ python3 -B "$ROOT/tests/lib/laws.py" "$ROOT/docs/cascade/envelope.md" --notes --
       [[ -n "$nid" ]] && echo "NOTE    $nid  $nlaw — $nwhy: one failing input (USAGE.md §B35)"
     done
 
+# t141: every pipeline code (I#, T#, §B#, S-…) that a hook or tests/loop.sh prints resolves in the code index, so
+# the human reviewer can read its meaning and open its line. A product repo without the pack's index skips this.
+if [[ -f "$ROOT/tests/lib/codes.py" ]]; then
+  codes_out="$(CODES_ROOT="$ROOT" python3 -B "$ROOT/tests/lib/codes.py" --check-sources 2>&1)" \
+    || { echo "$codes_out" | sed -n 's/^UNKNOWN /CODES   unknown code in a printed message: /p'; fail=1; }
+fi
+
 [[ "$fail" -eq 0 ]] && echo "LINT clean" || { echo "LINT red"; exit 1; }

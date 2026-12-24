@@ -27,8 +27,6 @@ MAX = 90   # a meaning is cut to this many characters
 # `AC1`.., `C1`... A code inside a longer word (`T80x`, `xI14`) does not match.
 CODE = re.compile(r"(?<![\w§-])(§B\d+|S-[A-Z]{1,4}\d+|I\d{1,2}|T\d{1,3}|D\d{1,3}|L\d{1,3}|AC\d{1,2}|C\d{1,2})(?![\w-])")
 
-# The pipeline's own codes; D#, L#, AC# and C# belong to a product repo, so in the pack's sources they are examples.
-PIPELINE = re.compile(r"^(I\d+|T\d+|§B\d+|S-[A-Z]+\d+)$")
 # The files that print messages to the human or the agent at an edge (--check-sources).
 SOURCES = (".claude/hooks/stop_guard.py", ".claude/hooks/hop_guard.py", ".claude/hooks/_common.py", "tests/loop.sh")
 
@@ -162,15 +160,14 @@ def annotate(text: str, root: str, short: bool = False, idx: dict | None = None)
     return f"{text.rstrip()}\nCodes:\n{rows}{end}"
 
 
-# The file that defines each pipeline family. An installed repo has no USAGE.md, and a fixture may have no conductor:
+# The pipeline's own families and the file that defines each; D#, L#, AC# and C# belong to a product repo, so in the
+# pack's sources they are examples and --check-sources leaves them out. An installed repo has no USAGE.md, and a fixture may have no conductor:
 # --check-sources checks a family only where its defining file is present, so an absent file is not an unknown code.
 FAMILY_FILE = (("§B", "USAGE.md"), ("S-", "docs/cascade"), ("I", "docs/cascade/product-e2e-gre-pipeline.md"),
                ("T", "CONTROL-LINE.md"))
 
 
 def _checkable(code: str, root: str) -> bool:
-    if not PIPELINE.match(code):
-        return False
     return any(code.startswith(pre) and os.path.exists(os.path.join(root, f)) for pre, f in FAMILY_FILE)
 
 

@@ -1,8 +1,30 @@
 # Barbaric Driven Development
 
-**Your coding agent will tell you it's done. This makes it prove it.**
+[![control-line](https://github.com/kadaluarsa/barbaric-driven-development/actions/workflows/control-line.yml/badge.svg?branch=main)](https://github.com/kadaluarsa/barbaric-driven-development/actions/workflows/control-line.yml)
+[![nightly](https://github.com/kadaluarsa/barbaric-driven-development/actions/workflows/nightly.yml/badge.svg?branch=main)](https://github.com/kadaluarsa/barbaric-driven-development/actions/workflows/nightly.yml)
+[![release](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkadaluarsa%2Fbarbaric-driven-development%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=release&color=blue)](CHANGELOG.md)
+[![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757)](#barbaric-driven-development)
+[![Codex CLI](https://img.shields.io/badge/Codex%20CLI-0.165.0-412991)](#barbaric-driven-development)
+[![any agent](https://img.shields.io/badge/any%20agent-git%20hooks-F05032?logo=git&logoColor=white)](#what-you-get)
+[![laws](https://img.shields.io/badge/laws-validator%20%2B%20red%20twin-success)](#what-you-get)
+[![human signed](https://img.shields.io/badge/edges-human%20signed-orange)](#what-you-get)
 
-BDD provides lifecycle hooks and skills as a Claude Code or Codex plugin, plus a plain git layer for every other agent. It turns "trust me, tests pass" into red tests, computed gates, and human-signed hop edges — so a product built by agents stays *correct* after the model, the prompt, and the team have all changed.
+**Your coding agent tells you that the work is done. BDD makes the agent prove it.**
+
+BDD is a plugin for Claude Code and Codex. It also gives a plain git layer for all other agents.
+It replaces "trust me, the tests pass" with tests that can fail, gates that a script calculates, and steps that a human signs.
+A product that agents build stays correct when the model, the prompt or the team changes.
+
+| Without BDD | With BDD |
+|---|---|
+| The agent says "done". You must trust the report. | A script calculates the score from the tree. The agent cannot type the score. |
+| The agent can change the tests until they pass. | The acceptance tests are frozen before the build starts. The build must pass them. |
+| A rule is text in a prompt. The agent can ignore it. | A rule is a law: a test that must pass and a twin that must fail. A weak law shows as `THEATER`. |
+| The agent can change files that the plan does not list. | A signed scope gate refuses that change. Autopilot stops. |
+| The agent can write its own approval. | Only the human can add or change a signature. Each layer checks this. |
+| A pull request can break a rule, and you find it at the merge. | Each law that the change can break runs on the pull request. |
+| Autopilot runs until something goes wrong. | Autopilot runs only while every law is green. Each halt tells you the cause and the fix. |
+| If you turn off the agent hooks, nothing stops the agent. | CI, git hooks and agent hooks each enforce the rules. If one layer is off, the others stop the agent. |
 
 ```bash
 claude plugin marketplace add kadaluarsa/barbaric-driven-development

@@ -27,3 +27,18 @@ The problem is real and no law or locked decision blocks it: D1 only budgets the
 | C8 | medium | Decision 5 surfaces the oracle never exercises will survive as mutants: the `sign_or_deny` ask path bypasses `deny()`, the Stop hook's human channel is discarded by the oracle's extractor, and only one of many `LOOP REFUSED` lines is checked. `tests/mutants.sh` is in the Goal and signed lesson L4 requires killing survivors in the oracle at GENERATE, but the spec claims only that a prototype passes AC1–AC10. | `.claude/hooks/hop_guard.py:54-62`; `tests/ac/t141_code_index.sh:118-121,139-140`; `tests/lib/mutants.py:422-424`; `docs/cascade/lessons.md:10`; `docs/cascade/05b-t141-code-index.md:127-128` |
 | C9 | medium | "Read now, nothing copied" is proven only for D1: AC3 mutates just the D1 shard text and heading, while other families could be hard-coded copies and still pass AC1's five exact-prefix checks, since its location check only requires the named line to contain the code string, not to define it. | `tests/ac/t141_code_index.sh:50-57,70-84`; `docs/cascade/05b-briefs.md:291-292` |
 | C10 | low | The before/after diagram overclaims the plan: it shows a clickable `path:line` for every surface, but the permission dialog gets meaning only, and its index-failure fallback to the plain message is specified for hooks but not for `loop.sh`, which runs under `pipefail`. Decision 4 also never defines `--check` stdin input or its exit code, which AC9 pins. | `docs/cascade/05b-t141-code-index.md:41-48,74,76-80`; `tests/loop.sh:10`; `tests/ac/t141_code_index.sh:172-173` |
+
+## Dispositions
+
+| C# | DISPOSITION |
+|---|---|
+| C1 | human — spec Decision 7 lists each departure (no OSC 8, `loop.sh` FAIL lines carry no code, dsharp and audit unchanged, the HALT block is the agent's text, the prompt hook unchanged for D1); the human approves the narrowed scope at this edge or sends the spec back |
+| C2 | human — spec Decision 7: lint checks pipeline codes only, because the pack's messages name per-repo codes as examples (`D49.patch`); the human approves this narrowing of the brief's Done when |
+| C3 | fixed spec Decision 5 and oracle AC4, AC6–AC8: the message text stays byte-identical and a `Codes:` footer follows it; on the prototype t105, t63 and t139 pass |
+| C4 | fixed spec Decision 1: `D#` comes from `tests/lib/laws.load`, which leaves out the template example, placeholders and retired laws |
+| C5 | fixed spec Decisions 1 and Benefits, oracle AC1: an id that two files define says `2 definitions; first: …` (S-SH1); the S- scan reads each `docs/cascade/*.md`, named in Benefits |
+| C6 | fixed spec Decision 2 (the column per family, the sentence rule, `\|`) and oracle AC1 (exact T80 and §B40 meanings) |
+| C7 | fixed spec Decision 5: the index always reads the repo of the hook run; only the code of `codes.py` can come from the pack. The no-index case in AC6 removes the only copy in the fixture, which is also the hook's pack |
+| C8 | fixed oracle AC7 (the signature request through `sign_or_deny`) and AC8 (the plain line with no index); the human channel goes through the same `explain` call in `emit`, and `tests/mutants.sh` runs on the prototype before review (L4) |
+| C9 | fixed oracle AC3: the D1 text and heading, the I1 text and the T80 row change in the fixture, and each new meaning shows |
+| C10 | fixed spec After diagram (the dialog gets meanings only), Decision 4 (`--check` stdin, output and exit) and Decision 5 (`loop.sh` prints the plain line when the index fails; oracle AC8) |

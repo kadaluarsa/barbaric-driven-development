@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # t141 frozen oracle — every code at a hop edge shows what it means and the line that defines it.
-#   AC1  bash tests/codes.sh <code>…: one `CODE<TAB>meaning<TAB>path:line` line per code; the line it names defines it
+#   AC1  bash tests/codes.sh <code>…: one `CODE<TAB>meaning<TAB>path:line` line per code; the line it names defines it;
+#        an id defined in two files says so (C5)
 #   AC2  an unknown code prints `UNKNOWN <code>`, the known ones still print, and the exit is 1
-#   AC3  the meaning and the line are read now: a changed law text and a moved heading show with no other edit
-#   AC4  --annotate explains the first use of each known code only; unknown codes and codes inside a word stay
-#        as they are; --short gives the meaning without the path
+#   AC3  meanings and lines are read now: a changed D#, I# and T# text and a moved heading show with no other edit (C9)
+#   AC4  --annotate leaves the text unchanged and adds a `Codes:` footer, one line per known code in order of first
+#        use; unknown codes and codes inside a word get none; --short gives the meanings without paths (C3)
 #   AC5  AC# and C# resolve to the current slice's acceptance table and critique
-#   AC6  the Stop hook's message explains its codes with their lines; with no index it prints the plain text
-#   AC7  the hop guard's refusal explains its codes with the meaning only (the permission dialog)
-#   AC8  a `LOOP REFUSED` line explains its code with its line
+#   AC6  the Stop hook's message is unchanged and ends with its codes' footer; with no index, no footer
+#   AC7  the hop guard's refusal and its signature request add the meanings only (the permission dialog, C8)
+#   AC8  a `LOOP REFUSED` line is unchanged and has the footer; with no index, the plain line (C10)
 #   AC9  tests/lint.sh fails on a pipeline code that a hook prints and the index cannot resolve; an example D# passes
 #   AC10 USAGE.md §B41; release 3.5.34; README lists t141 and says why 05b has a "b" (CONTROL-LINE.md T80)
 set -uo pipefail
@@ -41,9 +42,9 @@ at() { sed -n "${1##*:}p" "$P/${1%:*}"; }   # at <path:line> — the line it nam
 
 # ---------- AC1 ----------
 ok=1
-o="$(codes D1 I1 T80 L4 §B40 B34 S-AL3 2>&1)"; rc=$?
+o="$(codes D1 I1 T80 L4 §B40 B34 S-AL3 S-SH1 2>&1)"; rc=$?
 [[ $rc -eq 0 ]] || { ok=0; echo "      exit $rc"; }
-[[ "$(grep -c $'\t' <<<"$o")" -eq 7 ]] || { ok=0; echo "      not 7 lines: $o"; }
+[[ "$(grep -c $'\t' <<<"$o")" -eq 8 ]] || { ok=0; echo "      not 8 lines: $o"; }
 while IFS=$'\t' read -r code meaning loc; do
   [[ -n "$code" ]] || continue
   [[ -n "$meaning" && "$loc" =~ ^[^:]+:[0-9]+$ ]] || { ok=0; echo "      $code: no meaning or no path:line ($meaning | $loc)"; continue; }
@@ -55,6 +56,9 @@ grep -q $'^I1\tOne hop per reply' <<<"$o" || { ok=0; echo "      I1 meaning: $(g
 grep -q $'^§B34\tThe scope gate (t134)\tUSAGE.md:' <<<"$o" || { ok=0; echo "      B34 is not read as §B34"; }
 grep -q $'^L4\tBefore asking for spec review' <<<"$o" || { ok=0; echo "      L4 meaning is not its do: text"; }
 grep -q $'^S-AL3\tAs the operator' <<<"$o" || { ok=0; echo "      S-AL3 meaning: $(grep ^S-AL3 <<<"$o")"; }
+grep -q $'^S-SH1\t2 definitions; first: ' <<<"$o" || { ok=0; echo "      S-SH1 (two files) does not say so: $(grep ^S-SH1 <<<"$o")"; }
+grep -q $'^T80\tREADME.md\'s "Reading the codes" explains what every screen shows' <<<"$o" || { ok=0; echo "      T80 meaning: $(grep ^T80 <<<"$o")"; }
+grep -qx $'§B40\tA law names its documents (t140)\tUSAGE.md:'"$(grep -n '^### B40\. ' "$P/USAGE.md" | cut -d: -f1)" <<<"$o" || { ok=0; echo "      §B40: $(grep '^§B40' <<<"$o")"; }
 t AC1 "$ok" "tests/codes.sh prints each code's meaning and the path:line that defines it (D#, I#, T#, L#, §B#, S-…)"
 
 # ---------- AC2 ----------
@@ -69,35 +73,44 @@ t AC2 "$ok" "an unknown code prints UNKNOWN and exit 1; known codes still print;
 
 # ---------- AC3 ----------
 ok=1
-SH="$P/docs/cascade/laws/context.md"
-python3 - "$SH" <<'PY'
+SH="$P/docs/cascade/laws/context.md"; CP="$P/docs/cascade/product-e2e-gre-pipeline.md"; CL="$P/CONTROL-LINE.md"
+python3 - "$SH" "$CP" "$CL" <<'PY'
 import sys
-p = sys.argv[1]; s = open(p).read()
-s = s.replace("### D1 —", "\n\n### D1 —", 1).replace("NOT add more than 400 bytes", "NOT add more than 500 bytes", 1)
-open(p, "w").write(s)
+sh, cp, cl = sys.argv[1:]
+s = open(sh).read(); open(sh, "w").write(s.replace("### D1 —", "\n\n### D1 —", 1).replace("NOT add more than 400 bytes", "NOT add more than 500 bytes", 1))
+s = open(cp).read(); open(cp, "w").write(s.replace("\nI1 One hop per reply.", "\nI1 One hop per answer.", 1))
+s = open(cl).read(); open(cl, "w").write(s.replace("| T80 | script | `README.md`'s", "| T80 | script | The README's", 1))
 PY
 want="$(grep -n '^### D1 ' "$SH" | cut -d: -f1)"
-o="$(codes D1 2>&1)"
-[[ "$o" == $'D1\tthe prompt hook MUST NOT add more than 500 bytes per prompt over release 3.5.6\tdocs/cascade/laws/context.md:'"$want" ]] \
-  || { ok=0; echo "      after the edit: $o (want line $want)"; }
-( cd "$P" && git checkout -q -- docs/cascade/laws/context.md )
-t AC3 "$ok" "a changed law text and a moved heading show at once (nothing is copied by hand)"
+o="$(codes D1 I1 T80 2>&1)"
+grep -qx $'D1\tthe prompt hook MUST NOT add more than 500 bytes per prompt over release 3.5.6\tdocs/cascade/laws/context.md:'"$want" <<<"$o" \
+  || { ok=0; echo "      D1 after the edit: $(grep ^D1 <<<"$o") (want line $want)"; }
+grep -q $'^I1\tOne hop per answer' <<<"$o" || { ok=0; echo "      I1 after the edit: $(grep ^I1 <<<"$o")"; }
+grep -q $'^T80\tThe README\'s "Reading the codes"' <<<"$o" || { ok=0; echo "      T80 after the edit: $(grep ^T80 <<<"$o")"; }
+( cd "$P" && git checkout -q -- docs/cascade/laws/context.md docs/cascade/product-e2e-gre-pipeline.md CONTROL-LINE.md )
+t AC3 "$ok" "a changed D#, I# and T# text and a moved heading show at once (nothing is copied by hand)"
 
 # ---------- AC4 ----------
 ok=1
 in='BLOCKED (I4/I15): see T80, I4 again, I99 and xI1 or T80x.'
-o="$(cd "$P" && printf '%s' "$in" | bash tests/codes.sh --annotate 2>&1)"
-[[ "$(grep -o 'I4 (' <<<"$o" | wc -l | tr -d ' ')" -eq 1 ]] || { ok=0; echo "      I4 is not explained exactly once: $o"; }
-grep -qF 'I4 (No product code before 05 spec is accepted; docs/cascade/product-e2e-gre-pipeline.md:' <<<"$o" || { ok=0; echo "      I4: $o"; }
-grep -qF 'I15 (Control line. GENERATE stops at spec+plan' <<<"$o" || { ok=0; echo "      I15 (a short first sentence takes the next one): $o"; }
-grep -qE 'T80 \([^)]*CONTROL-LINE\.md:[0-9]+\)' <<<"$o" || { ok=0; echo "      T80: $o"; }
-grep -qF ', I4 again, I99 and xI1 or T80x.' <<<"$o" || { ok=0; echo "      a second use, an unknown code or a code inside a word changed: $o"; }
-m="$(grep -oE 'T80 \([^;]*;' <<<"$o")"; (( ${#m} <= 100 )) || { ok=0; echo "      a meaning longer than 90 characters: $m"; }
-grep -q '…;' <<<"$m" || { ok=0; echo "      a long meaning is not cut with …: $m"; }
+o="$(cd "$P" && printf '%s\n' "$in" | bash tests/codes.sh --annotate 2>&1)"
+[[ "$(head -1 <<<"$o")" == "$in" ]] || { ok=0; echo "      the text changed: $(head -1 <<<"$o")"; }
+[[ "$(sed -n 2p <<<"$o")" == "Codes:" ]] || { ok=0; echo "      no Codes: footer line: $o"; }
+foot="$(sed -n '3,$p' <<<"$o")"
+[[ "$(awk '{print $1}' <<<"$foot" | tr '\n' ' ')" == "I4 I15 T80 " ]] || { ok=0; echo "      the footer is not I4 I15 T80 in order of first use: $foot"; }
+grep -qE "^  I4  No product code before 05 spec is accepted — docs/cascade/product-e2e-gre-pipeline\.md:$(grep -n '^I4 ' "$P/docs/cascade/product-e2e-gre-pipeline.md" | cut -d: -f1)$" <<<"$foot" \
+  || { ok=0; echo "      I4 footer line: $(grep 'I4 ' <<<"$foot")"; }
+grep -qF '  I15  Control line. GENERATE stops at spec+plan' <<<"$foot" || { ok=0; echo "      I15 (a short first sentence takes the next one): $foot"; }
+m="$(grep '^  T80  ' <<<"$foot" | sed 's/ — CONTROL-LINE\.md:[0-9]*$//; s/^  T80  //')"
+(( ${#m} <= 90 )) && [[ "$m" == *… ]] || { ok=0; echo "      a long meaning is not cut to 90 characters with …: $m"; }
+[[ "$(tail -c 1 <<<"$o" | od -An -c | tr -d ' ')" == '\n' ]] || { ok=0; echo "      the trailing newline is lost"; }
+o="$(cd "$P" && printf 'no code here\n' | bash tests/codes.sh --annotate 2>&1)"
+[[ "$o" == 'no code here' ]] || { ok=0; echo "      a text with no known code changed: $o"; }
 o="$(cd "$P" && printf '%s' "$in" | bash tests/codes.sh --annotate --short 2>&1)"
-grep -qF 'BLOCKED (I4 (No product code before 05 spec is accepted)/I15 (' <<<"$o" || { ok=0; echo "      --short: $o"; }
+[[ "$o" == "$in Codes: I4 = No product code before 05 spec is accepted; I15 = Control line. GENERATE stops"*"; T80 = "*"." ]] \
+  || { ok=0; echo "      --short: $o"; }
 grep -q '\.md:[0-9]' <<<"$o" && { ok=0; echo "      --short prints a path: $o"; }
-t AC4 "$ok" "--annotate explains the first use of each known code (meaning; path:line), --short the meaning only"
+t AC4 "$ok" "--annotate keeps the text and adds a Codes: footer (meaning — path:line) in order of first use; --short the meanings only"
 
 # ---------- AC5 ----------
 ok=1
@@ -121,33 +134,45 @@ s = sys.stdin.read().strip(); d = json.loads(s) if s else {}
 print((d.get("hookSpecificOutput") or {}).get("additionalContext") or d.get("reason") or "")'
 }
 o="$(stop)"
-loc="$(grep -oE 'I1 \(One hop per reply[^;]*; docs/cascade/product-e2e-gre-pipeline\.md:[0-9]+\)' <<<"$o" | grep -oE '[^ ]+:[0-9]+' | tail -1)"
-[[ -n "$loc" ]] || { ok=0; echo "      the Stop hook does not explain I1 with its line: $(head -c 300 <<<"$o")"; }
-[[ -n "$loc" ]] && { at "$loc" | grep -q '^I1 ' || { ok=0; echo "      $loc is not the I1 line"; }; }
+grep -qF 'Hop not closed (I1), and not finished.' <<<"$o" || { ok=0; echo "      the Stop hook's message changed: $(head -c 200 <<<"$o")"; }
+n1="$(grep -n '^I1 ' "$P/docs/cascade/product-e2e-gre-pipeline.md" | cut -d: -f1)"
+grep -qx "  I1  One hop per reply. GENERATE or EXECUTE of one stage — docs/cascade/product-e2e-gre-pipeline.md:$n1" <<<"$o" \
+  || { ok=0; echo "      no I1 footer line with line $n1: $(grep -A3 '^Codes:' <<<"$o" | head -4)"; }
+[[ "$(grep -n '^Codes:$' <<<"$o" | cut -d: -f1)" -gt "$(grep -n 'Hop not closed' <<<"$o" | cut -d: -f1)" ]] 2>/dev/null || { ok=0; echo "      the footer is not after the message"; }
 mv "$P/tests/lib/codes.py" "$TMP/codes.py"
 o="$(stop)"
-grep -qF 'Hop not closed (I1)' <<<"$o" || { ok=0; echo "      with no index the Stop hook does not print its plain message: $(head -c 200 <<<"$o")"; }
+grep -qF 'Hop not closed (I1), and not finished.' <<<"$o" && ! grep -q '^Codes:' <<<"$o" || { ok=0; echo "      with no index: $(head -c 200 <<<"$o")"; }
 mv "$TMP/codes.py" "$P/tests/lib/codes.py"
-t AC6 "$ok" "the Stop hook explains I1 with its path:line; with no index it prints the plain message"
+t AC6 "$ok" "the Stop hook's message is unchanged and ends with an I1 footer line (its path:line); with no index, no footer"
 
 # ---------- AC7 ----------
 ok=1
-o="$(printf '{"tool_name":"Write","tool_use_id":"t141-%s","cwd":"%s","permission_mode":"default","tool_input":{"file_path":"%s/src/app.py","content":"x"}}' "$RANDOM" "$P" "$P" \
+hg() { printf '{"tool_name":"%s","tool_use_id":"t141-%s","cwd":"%s","permission_mode":"default","tool_input":%s}' "$1" "$RANDOM$RANDOM" "$P" "$2" \
   | ( cd "$P" && env -u BDD_HOOK_HOST -u PLUGIN_ROOT python3 -B .claude/hooks/hop_guard.py 2>/dev/null ) \
-  | python3 -c 'import json, sys; d = json.load(sys.stdin)["hookSpecificOutput"]; print(d["permissionDecision"], d["permissionDecisionReason"])' 2>&1)"
+  | python3 -c 'import json, sys; d = json.load(sys.stdin)["hookSpecificOutput"]; print(d["permissionDecision"], d["permissionDecisionReason"])' 2>&1; }
+o="$(hg Write "{\"file_path\":\"$P/src/app.py\",\"content\":\"x\"}")"
 [[ "$o" == deny* ]] || { ok=0; echo "      not a deny: $(head -c 200 <<<"$o")"; }
-grep -qF 'I4 (No product code before 05 spec is accepted)' <<<"$o" || { ok=0; echo "      I4 is not explained: $(head -c 300 <<<"$o")"; }
+grep -qF 'BLOCKED by cascade hop guard (I4/I15): GENERATE stage 05b may not write product code.' <<<"$o" || { ok=0; echo "      the refusal changed: $(head -c 200 <<<"$o")"; }
+grep -qF 'Codes: I4 = No product code before 05 spec is accepted; I15 = ' <<<"$o" || { ok=0; echo "      I4 and I15 are not explained: $(tail -c 300 <<<"$o")"; }
 grep -qE '\.md:[0-9]+' <<<"$o" && { ok=0; echo "      the dialog text names a path:line"; }
-t AC7 "$ok" "the hop guard's refusal explains I4 with the meaning only"
+o="$(hg Edit "{\"file_path\":\"$HS\",\"old_string\":\"CURRENT_HOP: GENERATE\",\"new_string\":\"CURRENT_HOP: EXECUTE\"}")"
+[[ "$o" == ask*'HUMAN SIGNATURE NEEDED'*'human-owned (I15)'*'Codes: I15 = Control line.'* ]] || { ok=0; echo "      the signature request: $(head -c 300 <<<"$o")"; }
+grep -qE '\.md:[0-9]+' <<<"$o" && { ok=0; echo "      the signature dialog names a path:line"; }
+t AC7 "$ok" "the hop guard's refusal and its signature request keep their text and add the meanings only"
 
 # ---------- AC8 ----------
 ok=1
 o="$(cd "$P" && bash tests/loop.sh 2>&1)"; rc=$?
 [[ $rc -ne 0 ]] || { ok=0; echo "      the loop passed on GENERATE"; }
-loc="$(grep -oE '^LOOP REFUSED: /loop is illegal on a GENERATE hop \(I15 \(Control line[^;]*; docs/cascade/product-e2e-gre-pipeline\.md:[0-9]+\)\)' <<<"$o" | grep -oE '[^ ]+:[0-9]+' | tail -1)"
-[[ -n "$loc" ]] || { ok=0; echo "      LOOP REFUSED does not explain I15: $(head -2 <<<"$o")"; }
-[[ -n "$loc" ]] && { at "$loc" | grep -q '^I15 ' || { ok=0; echo "      $loc is not the I15 line"; }; }
-t AC8 "$ok" "a LOOP REFUSED line explains its code with its path:line"
+n15="$(grep -n '^I15 ' "$P/docs/cascade/product-e2e-gre-pipeline.md" | cut -d: -f1)"
+[[ "$(sed -n 1p <<<"$o")" == 'LOOP REFUSED: /loop is illegal on a GENERATE hop (I15).' && "$(sed -n 2p <<<"$o")" == 'Codes:' ]] \
+  || { ok=0; echo "      the refusal or its footer: $(head -2 <<<"$o")"; }
+grep -qE "^  I15  Control line\. GENERATE stops at spec\+plan.* — docs/cascade/product-e2e-gre-pipeline\.md:$n15$" <<<"$o" || { ok=0; echo "      no I15 footer line (line $n15): $(sed -n 3p <<<"$o")"; }
+mv "$P/tests/lib/codes.py" "$TMP/codes.py"
+o="$(cd "$P" && bash tests/loop.sh 2>&1)"
+[[ "$(sed -n 1p <<<"$o")" == 'LOOP REFUSED: /loop is illegal on a GENERATE hop (I15).' ]] && ! grep -q '^Codes:' <<<"$o" || { ok=0; echo "      with no index: $(head -2 <<<"$o")"; }
+mv "$TMP/codes.py" "$P/tests/lib/codes.py"
+t AC8 "$ok" "a LOOP REFUSED line is unchanged and has its footer with the I15 line; with no index, the plain line"
 
 # ---------- AC9 ----------
 ok=1
@@ -161,14 +186,14 @@ open(p, "w").write(s.replace(o, 'f"Hop not closed (I1, I99). This is', 1))
 PY
 o="$(cd "$P" && bash tests/lint.sh 2>&1)"; rc=$?
 [[ $rc -ne 0 ]] && grep -qF 'CODES   unknown code in a printed message: I99' <<<"$o" || { ok=0; echo "      lint does not fail on I99 (exit $rc)"; }
-( cd "$P" && git checkout -q -- .claude/hooks/stop_guard.py )
+( cd "$P" && git checkout -q -- "$SG" )
 python3 - "$SG" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read(); o = 'f"Hop not closed (I1). This is'
 open(p, "w").write(s.replace(o, 'f"Hop not closed (I1, see D49 and L77). This is', 1))
 PY
 o="$(cd "$P" && bash tests/lint.sh 2>&1)" || { ok=0; echo "      an example D# or L# in a message fails lint: $(grep CODES <<<"$o")"; }
-( cd "$P" && git checkout -q -- .claude/hooks/stop_guard.py )
+( cd "$P" && git checkout -q -- "$SG" )
 o="$(cd "$P" && printf 'see I14 and I98\n' | bash tests/codes.sh --check 2>&1)"; rc=$?
 [[ $rc -eq 1 && "$o" == *'UNKNOWN I98'* && "$o" != *'UNKNOWN I14'* ]] || { ok=0; echo "      --check: exit $rc, $o"; }
 t AC9 "$ok" "tests/lint.sh fails on an unknown pipeline code in a printed message; example D#/L# pass; --check lists unknowns"

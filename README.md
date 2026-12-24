@@ -8,6 +8,7 @@
 [![any agent](https://img.shields.io/badge/any%20agent-git%20hooks-F05032?logo=git&logoColor=white)](#what-you-get)
 [![laws](https://img.shields.io/badge/laws-validator%20%2B%20red%20twin-success)](#what-you-get)
 [![human signed](https://img.shields.io/badge/edges-human%20signed-orange)](#what-you-get)
+[![license: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
 
 **Your coding agent tells you that the work is done. BDD makes the agent prove it.**
 

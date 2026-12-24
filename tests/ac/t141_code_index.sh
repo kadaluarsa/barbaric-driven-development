@@ -172,6 +172,11 @@ n15="$(grep -n '^I15 ' "$P/docs/cascade/product-e2e-gre-pipeline.md" | cut -d: -
 [[ "$(sed -n 1p <<<"$o")" == 'LOOP REFUSED: /loop is illegal on a GENERATE hop (I15).' && "$(sed -n 2p <<<"$o")" == 'Codes:' ]] \
   || { ok=0; echo "      the refusal or its footer: $(head -2 <<<"$o")"; }
 grep -qE "^  I15  Control line\. GENERATE stops at spec\+plan.* — docs/cascade/product-e2e-gre-pipeline\.md:$n15$" <<<"$o" || { ok=0; echo "      no I15 footer line (line $n15): $(sed -n 3p <<<"$o")"; }
+sed -i.bak -e 's/^CURRENT_HOP: .*/CURRENT_HOP: EXECUTE/' -e 's/^CURRENT_STAGE: .*/CURRENT_STAGE: 02/' "$HS" && rm -f "$HS.bak"
+o="$(cd "$P" && bash tests/loop.sh 2>&1)"; rc=$?
+[[ $rc -eq 3 && "$(sed -n 1p <<<"$o")" == 'LOOP REFUSED: /loop is illegal on stage 02 (I15). Build hops are 05b / 06-09 / 10 punch.' && "$(sed -n 2p <<<"$o")" == 'Codes:' ]] \
+  || { ok=0; echo "      EXECUTE on stage 02: exit $rc, $(head -2 <<<"$o")"; }
+( cd "$P" && git checkout -q -- docs/cascade/hop-state.md )
 mv "$P/tests/lib/codes.py" "$TMP/codes.py"
 o="$(cd "$P" && bash tests/loop.sh 2>&1)"
 [[ "$(sed -n 1p <<<"$o")" == 'LOOP REFUSED: /loop is illegal on a GENERATE hop (I15).' ]] && ! grep -q '^Codes:' <<<"$o" || { ok=0; echo "      with no index: $(head -2 <<<"$o")"; }

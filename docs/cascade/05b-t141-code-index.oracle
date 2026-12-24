@@ -1,4 +1,4 @@
 # t141-code-index frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
-82a32bd899474bcd1028ba92a926e074b9a22857ff3d952b3d12838d87668b3e  tests/ac/t141_code_index.sh
+b8337f2ed7606256c87a194432ddcc959b034a196c7a4811010797254f145553  tests/ac/t141_code_index.sh
 run: bash tests/ac/t141_code_index.sh
 run: bash tests/mutants.sh

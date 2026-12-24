@@ -143,7 +143,7 @@ a fixture spec and critique that hold `AC1`, `AC2` and `C1`.
 | AC5 | `codes.sh AC1 AC2 C1`; then CURRENT_SLICE is another slice | the fixture spec and critique lines; then `UNKNOWN AC1` |
 | AC6 | the Stop hook on an open GENERATE hop; then with no `tests/lib/codes.py` | "Hop not closed (I1)" unchanged, then a footer line for I1 with the I1 line; then no footer |
 | AC7 | the hop guard on a product write during GENERATE; on an edit of `CURRENT_HOP` | deny and ask; each text unchanged, then `Codes: I4 = …` / `Codes: I15 = …`; no path:line |
-| AC8 | `tests/loop.sh` on GENERATE; then with no `tests/lib/codes.py` | the `LOOP REFUSED` line unchanged, then a footer with the I15 line; then the plain line |
+| AC8 | `tests/loop.sh` on GENERATE; on EXECUTE stage 02; then with no `tests/lib/codes.py` | each `LOOP REFUSED` line unchanged, then a footer with the I15 line; then the plain line |
 | AC9 | `tests/lint.sh` clean; with `I99` in a Stop hook message; with `D49` and `L77` there; `--check` | clean; red with `CODES   unknown code … I99`; clean; `UNKNOWN I98` only |
 | AC10 | docs and release | USAGE §B41 names `tests/codes.sh`, `--check`, `path:line`, `tests/lint.sh`; 3.5.34 in VERSION, manifests, README, CHANGELOG; README names codes.sh and the 05b "b" |
 

@@ -1,5 +1,106 @@
 # Changelog
 
+## 3.5.33 — 2026-12-23
+
+A law names every file it guards, documents included. (05b t140-docs-law-paths)
+
+- **The gap.** `path:` held one file. A law that reads a document could not name it, so a pull request that changed
+  only that document selected no law (`PR LAWS none`, exit 0) while the law was RED. Found by an agy audit (F5).
+- **The change.** `path:` takes a comma-separated list; each entry is `file` or `file:symbol`. `tests/lib/laws.py`
+  splits it (one definition). The selector, the PR check, the verdict cache, `tests/dsharp_strength.sh` and
+  `tests/laws_report.sh` read every entry. A one-entry `path:` reads as before. USAGE.md §B40.
+
+## 3.5.32 — 2026-12-23
+
+New EDIT-block content in a signature file needs the human. (05b t139-signed-settings)
+
+- **The gap.** The hooks kept old EDIT blocks but let an agent add new ones. A new envelope block could turn a signed
+  gate off, and a new `11-prr.md` with READY in a block passed the merge gate's check. Found by an agy audit (F1).
+- **The rule.** In the envelope, hop state, law shards, `10-audit.md`, `11-prr.md` and candidates files, adding,
+  changing, moving or deleting EDIT content is refused unless signed. Renames, deletions and symlinks count. An empty
+  block or a bare `CHOSEN:` is a free placeholder; `{{…}}` is not. `tests/lib/edit_tags.py` is the one definition.
+- **Every layer.** The pre-commit hook, `hop_guard.py` (ask in a session, deny with no human; Codex patches judged per
+  file; a pack copy of the library when the repo's is old) and `tests/sign.sh` (new and removed signature files).
+- **Edges and installs.** An autopilot edge frees only its hop lines. The install commit may add the envelope and hop
+  state with no key. USAGE.md §B39.
+
+## 3.5.31 — 2026-12-22
+
+The laws a pull request can break run on that pull request. (05b t138-pr-law-check)
+
+- **The job.** `control-line.yml` has a new job `laws`: `bash tests/pr_laws.sh --base <PR base>`, with the nightly
+  toolchain (Java 21, Gradle). Make it a required status check in branch protection. USAGE.md §B38.
+- **The selection.** Every law on a law-file change (envelope or `docs/cascade/laws/`, untracked included), a bad
+  base, or a selector that is full, fails or gives no verdict; no law when the diff reaches none; otherwise only the
+  laws t66's selector names, scored by `dsharp_strength.sh --part`. A part run with no verdict fails closed.
+- **Refusal only.** S-AL3 amended by t138: a selected run may refuse a merge, never allow one. `/barbar merge` and
+  the nightly run still run every law. `install.sh` ships the script and the job; `tests/drift.sh` reports an edit.
+
+## 3.5.30 — 2026-12-21
+
+A lesson whose check shipped leaves the prompt, and the report says when to delete it. (05b t137-lesson-retire)
+
+- **The field.** A lesson may end with ` | check: <command>`. When its path is a regular file at HEAD, the lesson is
+  `COMPILED`: `tests/patterns.sh` shows it, `--recall` leaves it out, and it never escalates. USAGE.md §B37.
+- **RETIRE.** `--propose` prints `RETIRE L<n>` (then `RETIRES: k`) for a `COMPILED` lesson with a readable log, 3+
+  hops of its scope since the commit that signed its `check:`, and no event since. The human deletes the line.
+- **Read only, mutation-tested.** Nothing runs and nothing is edited; the rules are pure functions in
+  `tests/lib/escalate.py`.
+
+## 3.5.29 — 2026-12-21
+
+A signed list of strict paths: autopilot never takes an accept edge whose diff touches one. (05b t136-strict-paths)
+
+- **The line.** `- STRICT_PATHS: <glob> …` in an EDIT block of the envelope (HEAD and working tree count together;
+  it only adds a human edge). USAGE.md §B36 suggests `.githooks/** .claude/hooks/** .github/workflows/**
+  docs/cascade/laws/** tests/inv/**`.
+- **The halt.** On an EXECUTE accept edge with a signed list, a changed strict path stops the run: the Stop hook
+  tells the human `AUTOPILOT HALT: strict path <path> — a human takes this edge` and logs `STRICT`; the edge gate
+  refuses the agent's hop-state edit. Every stage, 10 too.
+- **From the diff, not the agent.** `tests/lib/watchdog.py --strict` reads the working tree, the index and the
+  untracked files since the slice base, NUL-separated; a check that cannot judge halts (`could not be checked`):
+  an unreadable HEAD or envelope, a failed first-parent hop-state walk, a missing `watchdog.py`.
+
+## 3.5.28 — 2026-12-20
+
+A law may hold many red twins and a declared case count. (05b t135-law-twin-breadth)
+
+- **Many twins.** Every `break:` line of a law is a red twin. Every one must fail for GREEN (`(twins n/n)`); the first
+  that passes is THEATER and is named (`red twin k of n passed`). A one-twin law prints what it printed before.
+- **`cases: <n>`** (human-owned) reports a property test's input count in the verdict; a value that is not a whole
+  number above 0 is a metadata error.
+- **Every reader sees every twin:** the verdict cache and goal-cache keys, the nightly join hash, the law-to-file map,
+  the retirement guard and the pre-commit hook. The Gradle harness proves one-twin laws only.
+- **Lint note.** `tests/lint.sh` prints a NOTE, never a failure, for a law with one twin and no `cases:` (USAGE.md §B35).
+
+## 3.5.27 — 2026-12-19
+
+A signed scope gate refuses an accept edge with a changed path the plan does not list. (05b t134-scope-drift-gate)
+
+- **The gate.** `- DRIFT_GATE: on` in an EDIT block of the envelope (HEAD or working tree: on wins) turns the t84
+  notice into a refusal: the Stop hook sends `DRIFT REFUSED: …` and does not continue autopilot, and the autopilot
+  edge gate (`decide`) refuses with `scope gate: …`. `- DRIFT_ALLOW: <glob> …` exempts paths when it is signed (HEAD
+  and working tree agree).
+- **Hard to game.** The plan is read from the spec as committed when the EXECUTE opened (`affected.hop_open`), the
+  diff runs from `affected.slice_base`, and a check that cannot judge refuses (`could not run`).
+- **Less noise.** The plan parser reads a listed bare name such as `VERSION` as a path (also a deleted one), and `hop-state.md` and the
+  two briefs files are never drift. Both apply to the notice too.
+- **Docs.** USAGE.md §B34 and two troubleshooting rows.
+
+## 3.5.26 — 2026-12-19
+
+The spec critic can be required to be another model family than the builder. (05b t133-cross-model-critic)
+
+- **The record.** A critique names its critic on one line above `## Brief`, `critic: <host>/<model>`, in the same
+  commit as the critic's rows. Unsigned, `tests/critique.sh` prints it in a `NOTE` line with the hop's builders and
+  adds no check.
+- **The requirement.** With `- CRITIC_CROSS_MODEL: on` signed in the envelope's EDIT block (at HEAD or in the
+  working tree: on wins), the gate adds one check: exactly one `critic:` line, unchanged since the rows commit, whose
+  model family (the id up to its first `-`) is no family of this hop's builders (`.cascade/builders`, t90). Each
+  failure names its cause; an unreadable builders module fails closed.
+- **Docs.** USAGE.md §B33 runs the critic on another host (`codex exec --sandbox read-only`). This slice's own critic
+  was `codex/gpt-6.3-astra`.
+
 ## 3.5.25 — 2026-12-18
 
 A 05b loop runs the mutants once, not two times. (05b t132-regress-dup-mutants)

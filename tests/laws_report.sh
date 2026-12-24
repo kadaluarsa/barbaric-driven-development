@@ -27,7 +27,7 @@ python3 -B - "$ROOT" "$YEARS" "$HERE/lib" <<'PY'
 import os, subprocess, sys, time
 root, years, lib = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 sys.path.insert(0, lib)
-from laws import LawsError, load
+from laws import LawsError, load, path_entries
 try:
     laws = load(os.path.join(root, "docs/cascade/envelope.md"), os.path.join(root, "docs/cascade/laws"))
 except LawsError as exc:
@@ -35,18 +35,18 @@ except LawsError as exc:
 blank = lambda c: not c or c.strip().lower() in ("todo", "none", "-")
 out, info = [], []
 for d in laws:
-    p = (d.get("path") or "").split(":", 1)[0].strip()
-    if p and not os.path.exists(os.path.join(root, p)):
+  for p, _sym in path_entries(d.get("path") or ""):   # t140: every file the law names
+    if not os.path.exists(os.path.join(root, p)):
         out.append(f"MISSING-PATH  {d['id']}  path: {p} does not exist")
-    if not (d.get("reason") or "").strip():
-        out.append(f"UNEXPLAINED   {d['id']}  no reason: line")
-    if p and os.path.exists(os.path.join(root, p)):
-        r = subprocess.run(["git", "log", "-1", "--format=%ct", "--", p], cwd=root, capture_output=True, text=True)
-        if r.returncode == 0 and r.stdout.strip():
-            last = int(r.stdout.strip())
-            if time.time() - last > years * 365.25 * 86400:
-                out.append(f"STALE         {d['id']}  no commit touched {p} since "
-                           f"{time.strftime('%Y-%m-%d', time.gmtime(last))} ({years}+ years)")
+        continue
+    r = subprocess.run(["git", "log", "-1", "--format=%ct", "--", p], cwd=root, capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout.strip():
+        last = int(r.stdout.strip())
+        if time.time() - last > years * 365.25 * 86400:
+            out.append(f"STALE         {d['id']}  no commit touched {p} since "
+                       f"{time.strftime('%Y-%m-%d', time.gmtime(last))} ({years}+ years)")
+  if not (d.get("reason") or "").strip():
+      out.append(f"UNEXPLAINED   {d['id']}  no reason: line")
 by_pair, by_check = {}, {}
 for d in laws:
     if blank(d.get("check")):

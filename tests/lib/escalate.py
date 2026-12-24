@@ -7,6 +7,14 @@ never signs and never builds. The human signs the draft into docs/cascade/05b-br
     escalate(b, a, hb, ha)        True when the lesson is marked ESCALATE
     line(...)                     the ESCALATE report line
     brief(...)                    the --propose draft brief line
+
+t137: a lesson may end with `| check: <command>`. tests/patterns.sh makes the git calls; these decide.
+
+    check_path(cmd)               the command's path in the repository, or None (malformed)
+    compiled(ls_tree_rows)        the path is a regular file at HEAD: the lesson is COMPILED
+    signed(log_rows)              the commit that signed the check: field (short hash, author time)
+    retire(log_ok, hops, events)  True when --propose prints RETIRE
+    retire_line(...)              the RETIRE line
 """
 from __future__ import annotations
 
@@ -38,3 +46,37 @@ def brief(lid: int, actor: str, verdict: str, prefix: str, on: str, do: str,
             " Build a check (a hook rule or a test) that refuses this event."
             " Done when a test shows the event is refused."
             f" Out of scope: changing or removing lesson L{lid}.")
+
+
+# ---- t137: a lesson whose check shipped (pure: tests/patterns.sh makes the git calls) ----
+RUNNERS = ("bash", "sh", "python3", "python", "env")
+RETIRE_HOPS = 3
+
+
+def check_path(cmd: str) -> str | None:
+    """The first word of a check: command that is not a runner or a flag; None for none, an absolute path or `..`."""
+    words = [w for w in cmd.split() if w not in RUNNERS and not w.startswith("-")]
+    w = words[0] if words else "/"
+    return None if w.startswith("/") or ".." in w.split("/") else w
+
+
+def compiled(ls_tree_rows: list[str]) -> bool:
+    """`git ls-tree HEAD -- <path>` names one regular file (not a link, not a tree)."""
+    if len(ls_tree_rows) != 1:
+        return False
+    return ls_tree_rows[0].split()[:2] in (["100644", "blob"], ["100755", "blob"])
+
+
+def signed(log_rows: list[str]) -> tuple[str, int] | None:
+    """The oldest (short hash, author time) of `git log --reverse --format='%h %at' -G …`, or None."""
+    return next(((sha, int(at)) for sha, at in (row.split() for row in log_rows)), None)   # the first row, or None
+
+
+def retire(log_ok: bool, hops_after: int, events_after: int) -> bool:
+    """RETIRE needs evidence: a readable log, 3+ scope hops since the signing commit, and no event since."""
+    return log_ok and hops_after >= RETIRE_HOPS and events_after == 0
+
+
+def retire_line(lid: int, path: str, day: str, sha: str) -> str:
+    return (f"RETIRE L{lid}  check: {path} since {day} ({sha})  no event after it — a human may delete the line from "
+            "docs/cascade/lessons.md")

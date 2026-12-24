@@ -22,6 +22,11 @@
 #            after and with a before hop, at least 1 at a rate not below the before-rate) also prints
 #            `ESCALATE L<n> …`; --propose drafts one `BRIEF  - lesson-l<n>-check: …` line for each (stdout only),
 #            a brief for a check that refuses the event. tests/lib/escalate.py holds the rule and the text.
+#   check    (t137) a lesson may end ` | check: <command>`. Its path (the first word not bash, sh, python3, python, env
+#            or a flag; none, absolute or `..` is malformed) is a regular file at HEAD: the lesson is COMPILED — its
+#            line shows COMPILED, --recall leaves it out, it never escalates. Not at HEAD: `check: <path> not in the
+#            tree`. --propose prints `RETIRE L<n> …` for a COMPILED lesson with a readable log, 3+ scope hops since the
+#            commit that signed its check: field, and no event in its scope since, then RETIRES: k. Nothing runs.
 #   recall   --recall <class> (t107) prints one line for the prompt hook, or nothing: the lessons of that scope or
 #            ANY that are not SETTLED or NO MATCH, most events in the scope's latest 5 hops first (then all events,
 #            then id), at most 3, the line and its newline at most
@@ -203,6 +208,13 @@ LINE = re.compile(r'^LESSON L([0-9]+): (\S+) (\S+) "([^"]{1,120})" \| scope: (\S
                   r' \| do: (.+)$')
 lessons, malformed, lesson_lines, top = [], [], 0, 0
 dos: dict[int, str] = {}   # lesson id -> its do: sentence
+checks: dict[int, str] = {}   # t137: lesson id -> its check's path
+sys.path.insert(0, sys.argv[6])
+try:
+    import escalate as esc   # t137: the rules; --recall works without it (no lesson is COMPILED)
+    check_path = esc.check_path
+except ImportError:
+    esc, check_path = None, None
 lp = os.path.join(root, "docs", "cascade", "lessons.md")
 if os.path.isfile(lp):
     seen: set[str] = set()
@@ -220,10 +232,20 @@ if os.path.isfile(lp):
                 why = 'not the form LESSON L<n>: <actor> <verdict> "<prefix>" | scope: <s> | since: <day> | do: <sentence>'
             else:
                 lid, actor, verdict, prefix, scope, on, do = m.groups()
+                do, cut, cmd = do.rpartition(" | check:")   # t137: the optional last field
+                if not cut:
+                    do, cmd = cmd, None
+                do = do.rstrip()
+                if cmd is not None:
+                    path = check_path(cmd) if check_path else cmd.strip() or None
+                    if not path:
+                        why = "check: names no path in the repository"
+                    else:
+                        checks[int(lid)] = path
                 try:
                     datetime.date.fromisoformat(on)
                 except ValueError:
-                    why = f"since: {on} is not a calendar day"
+                    why = why or f"since: {on} is not a calendar day"
                 if not why and scope not in SCOPES:
                     why = f"scope: {scope} is not one of {', '.join(SCOPES)}"
                 if not why and do.startswith("TODO"):
@@ -240,10 +262,17 @@ if os.path.isfile(lp):
             lessons.append((int(lid), actor, verdict, prefix, scope, on))
 
 
+compiled = {lid for lid, path in checks.items() if esc and any(l[0] == lid for l in lessons)
+            and esc.compiled(git("ls-tree", "HEAD", "--", path))}
 def covers(lesson, key) -> bool:
     return lesson[1] == key[0] and lesson[2] == key[1] and key[2].replace('"', "'").startswith(lesson[3])
 
 
+def scoped(lesson):
+    """The events a lesson covers in the hops of its scope."""
+    lid, actor, verdict, prefix, scope, on = lesson
+    mine = {h for at, h, c in hops if scope == "ANY" or c == scope}
+    return [e for key, es in every.items() if covers(lesson, key) for e in es if e[2] in mine]
 def measure(lesson):
     """(events before, events after, hops before, hops after, mark, events in the latest 5 hops) in the lesson's
     scope."""
@@ -252,7 +281,7 @@ def measure(lesson):
     mine = [(at, h) for at, h, c in hops if scope == "ANY" or c == scope]
     before = [h for at, h in mine if at < start]
     after = [h for at, h in mine if at >= start]
-    evs = [e for key, es in every.items() if covers(lesson, key) for e in es if e[2] in before or e[2] in after]
+    evs = scoped(lesson)
     b = sum(1 for e in evs if e[2] in before)
     a = len(evs) - b
     hb, ha = len(before), len(after)
@@ -274,7 +303,7 @@ def measure(lesson):
 if recall:
     ranked = []
     for lesson in lessons:
-        if lesson[4] not in ("ANY", recall):
+        if lesson[4] not in ("ANY", recall) or lesson[0] in compiled:
             continue
         b, a, _, _, mark, recent = measure(lesson)
         if mark in ("SETTLED", "NO MATCH"):
@@ -325,10 +354,24 @@ if propose:
     k = 0
     for lid, actor, verdict, prefix, scope, on in sorted(lessons):
         b, a, hb, ha, _, _ = measure((lid, actor, verdict, prefix, scope, on))
-        if escalate(b, a, hb, ha):
+        if escalate(b, a, hb, ha) and lid not in compiled:
             k += 1
             print(esc_brief(lid, actor, verdict, prefix, on, dos[lid], b, a, hb, ha, today))
     print(f"BRIEFS: {k}")
+    k = 0
+    for lesson in sorted(lessons):
+        lid, scope = lesson[0], lesson[4]
+        got = esc.signed(git("log", "--reverse", "--format=%h %at", "-G", rf"^LESSON L{lid}: .*[|] check:", "--",
+                             "docs/cascade/lessons.md")) if lid in compiled else None
+        if not got:
+            continue
+        sha, first = got
+        n_hops = sum(1 for at, h, c in hops if at >= first and (scope == "ANY" or c == scope))
+        n_evs = sum(1 for e in scoped(lesson) if e[0] >= first)
+        if esc.retire(os.path.isfile(log), n_hops, n_evs):
+            k += 1
+            print(esc.retire_line(lid, checks[lid], day(first), sha))
+    print(f"RETIRES: {k}")
 
 
 def hops_word(x: int) -> str:
@@ -344,11 +387,13 @@ if lesson_lines:
         print(line)
     for lid, actor, verdict, prefix, scope, on in sorted(lessons):
         b, a, hb, ha, mark, _ = measure((lid, actor, verdict, prefix, scope, on))
+        mark = "COMPILED" if lid in compiled else mark
+        note = f"  check: {checks[lid]} not in the tree" if lid in checks and lid not in compiled else ""
         print(f"LESSON L{lid}  {actor} {verdict}  before: {b} in {hb} {hops_word(hb)} {rate(b, hb)}"
-              f"  after: {a} in {ha} {hops_word(ha)} {rate(a, ha)}  {mark}")
+              f"  after: {a} in {ha} {hops_word(ha)} {rate(a, ha)}  {mark}{note}")
     for lid, actor, verdict, prefix, scope, on in sorted(lessons):
         b, a, hb, ha, _, _ = measure((lid, actor, verdict, prefix, scope, on))
-        if escalate(b, a, hb, ha):
+        if escalate(b, a, hb, ha) and lid not in compiled:
             print(esc_line(lid, actor, verdict, a, ha))
     print(f"LESSONS: {len(lessons)} signed, {len(malformed)} malformed")
 

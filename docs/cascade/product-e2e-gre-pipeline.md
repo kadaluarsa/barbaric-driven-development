@@ -118,6 +118,8 @@ writing them, read-only, with this brief:
 Write its rows **verbatim** to `docs/cascade/05b-<slice>-critique.md` and commit them before touching
 anything. Then add `## Dispositions` — `| C# | DISPOSITION |`, one row per finding: `fixed <where>`,
 `rejected <reason>`, or `human <question>` — fix the spec, commit, and raise every `human` row at the edge.
+Write `critic: <host>/<model>` above `## Brief` in the same commit as the rows; the critic is read-only and does
+not run `handover.sh`. USAGE.md §B33 runs the critic on another model family (t133).
 `bash tests/critique.sh` scores shape, provenance and answers, never whether the critic was right: the
 critic advises, it does not decide.
 

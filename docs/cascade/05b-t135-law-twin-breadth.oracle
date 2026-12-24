@@ -1,0 +1,4 @@
+# t135-law-twin-breadth frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+3960b34374afe5099816c2fbb448b82403abfd82d8740267eb02c29f61273480  tests/ac/t135_law_twin_breadth.sh
+run: bash tests/ac/t135_law_twin_breadth.sh
+run: bash tests/mutants.sh

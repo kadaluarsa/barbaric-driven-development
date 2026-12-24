@@ -94,7 +94,7 @@ Need the pipeline out of the way while you debug something unrelated? `bdd disab
 |---|---|---|
 | **a feature** | type it | agent drafts the brief, proposes the edge → **approve** → spec → build to `LOOP n/n` → next … → `AUTOPILOT HALT: list complete` |
 | **several features overnight** | type them all, approve the list once (put `10 audit` last), then `/barbar auto` (or `bdd auto` in a terminal) | same, unattended: slices, then the audit — ends at `AUDIT n/n CLEAN` or a halt |
-| **a bug fix, refactor, dep bump, typo** | just type it | no hop, no dialog; laws still hold via pre-push and CI |
+| **a bug fix, refactor, dep bump, typo** | just type it | no hop, no dialog; laws still hold via pre-push and CI (the `laws` check on every PR, §B38) |
 | **to ship** | say so; `/audit` → **approve** READY → `/barbar merge` → `ALLOWED` → open the PR | stage 10 is computed from the tree; stage 11 is your signature |
 
 Rule of thumb: **changes what the product promises → feature (an edge); doesn't → chore (just work).**
@@ -186,9 +186,11 @@ Plugin: `claude plugin update bdd@bdd`, then in each repo `bash "$(claude plugin
 | `ROUTE …` / `STEPS …` | workflow advice chosen by deterministic rules | follow the route within the signed hop; it grants no new scope |
 | `EFFORT recommend=… applied=unknown …` | conservative effort advice, without host-setting application | use §B19's CLI for structured evidence/profiles; `BDD_EFFORT=off` hides this advice |
 | `WATCHDOG: …` | signed autopilot has stalled on repeated failures or an unchanged tree | inspect the named failure and halt for human review |
-| `scope: …` / DRIFT log entry | changed paths fall outside the plan's scope list | review the diff; this is a notice, not a failing test |
+| `scope: …` / DRIFT log entry | changed paths fall outside the plan's scope list | review the diff; a notice, unless `DRIFT_GATE` is signed (§B34) |
+| `DRIFT REFUSED: …` / `scope gate: …` | the signed scope gate refused the accept edge: a changed path the plan does not list, or the check could not run | revert the path, send the slice back to GENERATE to list it, or sign it into `DRIFT_ALLOW` (§B34) |
 | `DSHARP THEATER D2` | D2's twin passed — its test can't fail | fix the test |
 | `CRITIQUE k/n`, k<n | a 05b spec reached its edge without a committed, fully answered critique (or without its before/after diagram and trade-offs table) | run the spec critic, commit its rows verbatim, answer each one, re-run `bash tests/critique.sh` |
+| `FAIL    critic …` (CRITIC_CROSS_MODEL on) | the critique has no single `critic: <host>/<model>` line from the rows commit, or the critic is a builder's model family, or no builder is recorded | run the critic on another family (§B33), write its line with the rows, or `bash tests/handover.sh --as <host>/<model>` |
 | `CRITIQUE n/a` | not a GENERATE 05b hop | nothing |
 | `DIVERGE k/n — waiting on your choice` | a `[diverge]` slice's options are ready | read them, name one; approve the dialog |
 | `DIVERGE k/n`, k<n | a `[diverge]` slice's options are incomplete, copied, rewritten, or the pick is unsigned/uncommitted | fix what the FAIL line names; the pick is always yours |
@@ -824,6 +826,8 @@ A pattern (B23) is a fact. A lesson is your answer to it: one line in `docs/casc
 - **Limits.** The rate is a correlation, not a proof; read the evidence lines. If a release rewords a hook message, a
   lesson keyed to the old text shows `SETTLED` or `NO MATCH`: re-key it. No LLM, no gate, no prompt cost: t107 puts
   matching, unsettled lessons into the prompt under a byte budget.
+- **When a check ships.** Add `| check: <command>` to the lesson; B37 takes it out of the prompt and says when to
+  delete it.
 
 ### B25. Lesson recall and the context budget (t107)
 
@@ -846,6 +850,7 @@ still needed.
   are yours. It needs full history (the 3.5.6 commit); a shallow clone exits 2.
 - **Pack only.** The shard and its test stay in this repository: `install.sh` ships neither, and a new repository's
   envelope indexes no shard.
+- **A lesson whose check shipped** (`COMPILED`, B37) is not recalled.
 
 ### B26. A question is not a hop (t105)
 
@@ -921,6 +926,7 @@ lesson's day, a prompt line is not enough: the event needs a check (a hook rule 
   `docs/cascade/05b-briefs.md` to ask for that check, or drop it. Nothing is signed or built, and the lesson stays
   until you remove it.
 - **The code.** The rule and the text are in `tests/lib/escalate.py`, so `bash tests/mutants.sh` (B28) can test them.
+- **A COMPILED lesson** (its `check:` is committed, B37) never escalates and gets no draft: its check already ships.
 
 ### B30. Optional connected canvas review, evidence, editing & capture (t111–t116)
 
@@ -1025,3 +1031,213 @@ There are two kinds of send-back. The human send-back does not change.
   still read at the commit that opened this hop.
 - **Needs t131** (3.5.23): the gate's validators read the pre-edge hop, so the trigger fires through the real
   pre-commit.
+
+### B33. A critic from another model family (t133)
+
+A fresh critic (t57) clears the author's assumptions, not the model's: a critic of the builder's own model family shares
+its blind spots. Every critique now names its critic on exactly one line above `## Brief`, written in the same commit
+as the critic's rows:
+
+    critic: codex/gpt-6.3-astra
+
+**The requirement is yours to switch on.** Sign `- CRITIC_CROSS_MODEL: on` in the EDIT block of
+`docs/cascade/envelope.md`. `on` at HEAD or in the working tree wins, so an unsigned edit can tighten the gate but never
+turn a committed `on` off. A new block that an agent adds needs your signature too (§B39). When on, `bash tests/critique.sh` adds one counted check and fails with one of:
+
+- `critic: <host>/<model> line is missing or malformed` — none, two or more, or no `/`.
+- `critic: line is not in the rows commit` — added or changed after the rows were committed.
+- `critic … has no model family` — the model is `unknown` or empty.
+- `no builder with a model family is recorded for this hop` — run `bash tests/handover.sh --as <host>/<model>`.
+- `critic family <f> is a builder's family` — the family is the model id in lower case up to its first `-`
+  (`claude-opus-5-5` and `claude-sonnet-5-5` are both `claude`; `gpt-5-codex` is `gpt`).
+- `builders cannot be read` — it never passes on an error.
+
+Unsigned, it prints one `NOTE    critic: …; builders: …` line and adds no check, so `CRITIQUE k/n` is unchanged.
+The builders are the hop's `.cascade/builders` lines (t90). **The critic does not record itself**: it is read-only and
+never runs `handover.sh`; a critic that records itself fails the check (a false refusal, never a false pass).
+
+Run the critic on another host, read-only, with the canonical critic brief (`docs/cascade/product-e2e-gre-pipeline.md`,
+"Spec critic"):
+
+    codex exec --sandbox read-only -o /tmp/critic.md "You are an independent critic. … Slice: <slug> …"
+
+Then copy its `## Brief` and `## Spec` tables verbatim under the `critic:` line and commit before answering.
+**Limit:** the `critic:` line is a claim, like `handover.sh --as`. The gate makes it explicit, committed before the
+answers and checked against the builders; it cannot prove which model wrote the rows.
+
+### B34. The scope gate (t134)
+
+On an EXECUTE accept edge the Stop hook names the changed paths the plan's `## In scope this execute` does not list
+(t84). That stays a notice unless you sign the gate. In an EDIT block of `docs/cascade/envelope.md`:
+
+    - DRIFT_GATE: on
+    - DRIFT_ALLOW: VERSION CHANGELOG.md README.md USAGE.md .claude-plugin/ .codex-plugin/
+
+- **`DRIFT_GATE: on`** at HEAD or in the working tree turns it on (on wins: an unsigned edit can tighten it, never
+  turn a committed `on` off).
+- **`DRIFT_ALLOW`** is space-separated globs (`x/` a prefix, `*` a glob, else an exact path). It loosens the gate, so
+  it counts only when HEAD and the working tree hold the same line.
+- **The plan** is the spec as committed when this EXECUTE opened, never the working tree: editing the spec during the
+  build cannot widen the scope. **The diff** runs from the slice's first build (`affected.slice_base`), so a signed
+  hop-state commit inside the hop hides nothing. A bare listed name such as `VERSION` counts as a path, also one the
+  slice deletes.
+- **Never drift:** `goal.md`, `regress.md`, `hop-state.md`, `05b-briefs.md`, `05b-briefs-archive.md`, `.cascade/`.
+
+When it refuses, the Stop hook sends the agent `DRIFT REFUSED: <n> changed path(s) the plan does not list: …` (and
+does not continue autopilot), and the autopilot edge gate refuses with `scope gate: …`. A check that cannot run (no
+hop-open commit, the spec not in it) refuses with `could not run`. The fixes: revert the path, send the slice back to
+GENERATE to list it, or add it to `DRIFT_ALLOW`. Your own signed hop-state edge is not gated: the edge is yours.
+
+### B35. Many red twins and a case count (t135)
+
+One red twin proves a check can fail on one input. It does not prove the check catches the next tier a slice adds.
+A law may now hold more than one `break:` line, one per bug its check must catch:
+
+    ### D7 — balance MUST NOT go negative
+    check:  bash tests/inv/D7_balance.sh
+    break:  TIER=standard OVERDRAFT=1 bash tests/inv/D7_balance.sh
+    break:  TIER=vip OVERDRAFT=1 bash tests/inv/D7_balance.sh
+    cases:  1000
+
+- **Every twin must fail.** `tests/dsharp_strength.sh` runs the twins in file order, after the check passes, each with
+  stdin from `/dev/null`. The first one that passes stops the run: `THEATER   D7  <law>  — red twin 2 of 2 passed,
+  validator cannot fail: <that twin>`. All fail: `GREEN     D7  <law>  (twins 2/2)`. A one-twin law prints what it
+  printed before.
+- **`cases: <n>`** says the check is a property test over `n` generated inputs. The verdict shows it:
+  `(twins 2/2, cases 1000)`, or `(cases 1000)` for one twin. It must be a whole number above 0, else a `WARNING` and a
+  metadata error. The pack reports the number; it never runs a generator and cannot see how many inputs the test
+  really makes. `cases:` is human-owned, like `break:`.
+- **Every reader sees every twin**: the verdict cache key, the goal-cache key, the nightly `--part`/`--join` hash, the
+  law-to-file map, the retirement guard, and the pre-commit hook (a new `tests/inv/` file is the law's own when any of
+  its twins names it). `laws.py --declared` still prints twin 1; `--twins` prints `id|k|twin` for every twin,
+  `--cases` prints `id|n`, `--notes` the laws with one twin and no `cases:`. The Gradle harness proves one-twin laws
+  only; a law with more twins is scored by its own commands.
+- **The lint note.** `tests/lint.sh` prints `NOTE    <id>  <law> — one red twin and no cases:: one failing input
+  (USAGE.md §B35)` for such a law. It never fails the lint.
+
+Shapes of a property-test check (each prints its own count; `cases:` repeats it for the reader):
+
+- pytest with hypothesis: `@settings(max_examples=1000) @given(st.integers())` on the test, check
+  `python3 -m pytest tests/inv/test_D7.py -q`.
+- jqwik on the JVM: `@Property(tries = 1000)`, check `./gradlew test --tests 'shop.BalanceProperties'`.
+- bash: a loop over generated inputs, `for i in $(seq 1000); do ./bin/balance "$((RANDOM - 16384))" || exit 1; done`.
+
+More twins prove the check catches more known bugs. A tier no one wrote a twin for is still the ceiling (AUDIT.md).
+
+### B36. Strict paths (t136)
+
+A signed AUTOPILOT list lets the agent take each listed slice's accept edge alone. Some paths should never go
+through with no human on the edge. Name them in an EDIT block of `docs/cascade/envelope.md`:
+
+    - STRICT_PATHS: .githooks/** .claude/hooks/** .github/workflows/** docs/cascade/laws/** tests/inv/**
+
+Add your product's billing, auth and migration paths (`src/billing/` , `db/migrations/**`). The pack signs no line
+for you.
+
+- **The globs** are t134's: `x/` a prefix, `*` an `fnmatch` glob (it crosses `/`, so `.githooks/**` is every file
+  under `.githooks/`), else an exact path. Many lines add up. A line with `{{` is a template and does not count.
+- **HEAD and the working tree count together.** A strict path only adds a human edge, so an unsigned edit can add
+  one and never remove a signed one.
+- **The paths come from the diff**, never from the agent: `tests/lib/watchdog.py <root> --strict` reads, since the
+  commit that opened the slice's EXECUTE chain, the working tree, the index and the untracked files (NUL-separated,
+  renames at both paths), minus the edge machinery's files (hop-state, goal, regress, the briefs, `.cascade/`).
+- **On an EXECUTE accept edge with a signed list**, a changed strict path stops the run. The Stop hook does not
+  continue and tells you `AUTOPILOT HALT: strict path <path> — a human takes this edge` (logged `STRICT`); the edge
+  gate refuses the agent's hop-state edit with `strict path <path> — a human takes this edge`. Every stage, 10 too.
+- **A check that cannot judge** (no slice base, an unreadable HEAD or history, a failed diff) halts the same way:
+  `strict paths could not be checked: <why>`.
+- **What does not change:** no line; a manual hop (you are on its edge already); the send-back edge; GENERATE edges.
+
+You take the halted edge yourself: read the diff of the strict path, then approve the next hop-state edit.
+
+### B37. Retiring a lesson (t137)
+
+A lesson (B24) is a prompt line. When its check ships (often from an ESCALATE draft, B29), the line has done its job,
+and it still costs bytes on every hop of its scope (B25). Tell the pack which check replaced it.
+
+- **The field.** Add ` | check: <command>` at the end of the lesson line, for example
+  `… | do: End every reply … | check: bash tests/ac/t57_spec_gate.sh`. You sign it like any `LESSON` line. The
+  `do:` sentence keeps its 160-character limit without it.
+- **The path.** The first word of the command that is not `bash`, `sh`, `python3`, `python`, `env` or a flag. No
+  such word, an absolute path or a `..` part: the line is malformed.
+- **COMPILED.** When that path is a regular file at HEAD (not a link, not a directory, not only in the working
+  tree), `bash tests/patterns.sh` shows `COMPILED` in place of the mark. `--recall` leaves the lesson out, and it
+  never prints `ESCALATE` or a `BRIEF`. When it is not, the line keeps its mark and adds
+  `check: <path> not in the tree`, and the lesson stays in recall. If git cannot answer, the lesson stays.
+- **RETIRE.** `bash tests/patterns.sh --propose` prints, after `BRIEFS:`,
+  `RETIRE L<n>  check: <path> since <day> (<hash>)  no event after it — a human may delete the line …` and then
+  `RETIRES: k`. The start is the commit that signed the `check:` field (a later edit of the line does not move it).
+  It needs a readable `.cascade/decisions.log`, 3 or more hops of the lesson's scope since that commit, and no event
+  of the lesson in its scope since then. No evidence, no `RETIRE`.
+- **What the script does not do.** It runs no check, it proves nothing about what the check refuses (your signature
+  on `check:` is the claim), and it never edits `docs/cascade/lessons.md`: you delete the line.
+- **The code.** The rules are in `tests/lib/escalate.py` (B29), so `bash tests/mutants.sh` can test them.
+
+### B38. Laws on every PR (t138)
+
+Before 3.5.31 no shipped CI job ran your laws on a pull request: the farm runs `tests/dsharp_strength.sh` only in the
+merge gate, and the nightly run finds a RED law a day later. `control-line.yml` now has a job `laws`. It runs
+`bash tests/pr_laws.sh --base <the PR's base>` (on a push to `main`, the previous tip).
+
+- **Every law** (`PR LAWS full — <reason>`, then the `DSHARP` output) when the base is not a commit or not an
+  ancestor of `HEAD`, when the diff changes `docs/cascade/envelope.md` or a file under `docs/cascade/laws/` (an
+  untracked file counts), or when t66's selector (`tests/lib/affected.py --tsv`) gives the full set, fails, or gives
+  no verdict.
+- **No law** (`PR LAWS none — …`, exit 0) when no law guards a file the diff changes.
+- **Some laws** (`PR LAWS <m> of <n> — <ids>`, their lines, `PR LAWS k/m`), scored by `dsharp_strength.sh --part`,
+  the scorer the nightly parts use. A run that gives no verdict prints `PR LAWS FATAL` and fails.
+- A RED, THEATER or UNPROVEN law fails the job. The script reads only: the verdict cache is off.
+
+**Make it required.** In GitHub, add `laws` as a required status check in the branch protection rule for `main`. The
+pack does not change GitHub settings; you set the rule.
+
+**A green `laws` is not the merge bar.** It can only refuse a merge (S-AL3 as amended by t138). `/barbar merge` still
+runs every law and every red twin, and the nightly run stays the full sweep.
+
+### B39. Signed EDIT content (t139)
+
+Before 3.5.32 the hooks kept every old EDIT block but let an agent add a new one. Readers take a later block as yours:
+a new block in the envelope could turn `CRITIC_CROSS_MODEL` or `DRIFT_GATE` off, and a new `docs/cascade/11-prr.md`
+with `Verdict: READY` in a block passed the merge gate's READY check.
+
+**Signature files.** In these files, adding, changing, moving or deleting EDIT content needs your signature:
+
+- `docs/cascade/envelope.md` and `docs/cascade/hop-state.md`
+- `docs/cascade/laws/<name>.md` (not `laws/README.md`)
+- `docs/cascade/10-audit.md` (REFINED rows), `docs/cascade/11-prr.md` (the stage 11 verdict)
+- `docs/cascade/05b-<slice>-candidates.md` (the `[diverge]` pick)
+
+`tests/lib/edit_tags.py` is the one definition. The pre-commit hook, `.claude/hooks/hop_guard.py` and `tests/sign.sh`
+all read it. A rename, a deletion and a symlink in place of the file count as changes. Other documents keep the old
+rule: old blocks stay, new ones are free.
+
+**A placeholder is free.** An agent may still write a template: an EDIT block that is empty, or holds only `CHOSEN:`.
+Anything else is content, `{{…}}` and `…` included (a `{{Verdict: READY}}` would read as READY). Prose outside every
+block stays free.
+
+**How you sign.** Approve the permission dialog (Claude Code), or run `bash tests/sign.sh` and commit (it also signs a
+new, untracked signature file and a removed one), or commit with `CASCADE_HUMAN=1`. On Codex the patch is denied:
+make the change yourself.
+
+**Edges and installs.** An accepted autopilot edge frees only its `CURRENT_HOP`, `CURRENT_STAGE` and `CURRENT_SLICE`
+lines; other EDIT content in that commit still needs you. The install commit (HEAD has no envelope and no hop state
+yet) may add those two files with no key.
+
+### B40. A law names its documents (t140)
+
+A law's `path:` names the files it guards. The selector (t66), the PR check (t138) and the verdict cache (t65) read
+it. Before 3.5.33 it held one file. A law that also read a document (the prompt hook reads
+`docs/cascade/skill-binding.md`) could not name it, so a pull request that changed only that document printed
+`PR LAWS none` while the law was RED.
+
+**Several entries.** `path:` now takes a comma-separated list. Each entry is a file, or `file:symbol`:
+
+    path:   .claude/hooks/seam.py, docs/cascade/skill-binding.md
+
+- **Selection.** A change to any entry selects the law, a document included. A document that no law names still
+  selects nothing.
+- **Checks.** `tests/dsharp_strength.sh` warns for each missing file or symbol. `tests/laws_report.sh` names each
+  missing entry (`MISSING-PATH`) and each stale one.
+- **Cache.** The verdict cache hashes every entry, so a cached GREEN goes stale when a named document changes.
+- **Name what the law reads.** The selector does not trace code. If your check reads a file, put that file in `path:`.
+  A one-entry `path:` reads as before.

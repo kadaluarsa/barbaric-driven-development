@@ -145,14 +145,134 @@
   `bash tests/inv/D1_context_budget.sh --grow 400` stays green. The frozen oracle fails on the tree before the slice.
   Out of scope: automatic signing, an LLM step, a gate that reads patterns, prompt-hook changes beyond the existing
   lesson recall (D1).
-- t132-regress-dup-mutants: [bug-fix] requested 2026-12-18. Found on EXECUTE 05b t130: one `tests/loop.sh` run
-  took 4870 s. The goal runs `bash tests/mutants.sh`, and `docs/cascade/regress.md` (t109) also has
-  `REGRESS: bash tests/mutants.sh`, so the standing `bash tests/regress.sh # standing` line runs the same mutants a
-  second time on the same tree. Each mutant re-runs the slice's AC, which can be a full end-to-end loop. Fix: when
-  `tests/regress.sh` runs inside `tests/loop.sh` and the goal has a line with the same command, skip that REGRESS line
-  and print `SKIP  in goal  <line>`, counted apart like `gate-only`. Run it as usual outside a loop (merge gate, CI)
-  and when the goal has no such line. Do not change or remove any `REGRESS:` line (human-owned). Done when: a fixture
-  goal with `bash tests/mutants.sh` and a regress file with the same line runs mutants once per loop and prints the
-  SKIP line; `tests/regress.sh` alone and `--ci` still run it; a goal without the line still runs it in regress;
-  t109 and t110 acceptance suites stay green; D1 stays green; the frozen oracle fails on the tree before the slice.
-  Out of scope: a cache of mutant verdicts, a change to `MUTANTS_MAX`, prompt-hook changes (D1).
+- t133-cross-model-critic: [feature] requested 2026-12-19 (external review, claim 4). The spec critic (t57) is a
+  fresh subagent of the same model that wrote the spec. A fresh context removes the author's assumptions, not the
+  model's: the t57 spec says so itself (`docs/cascade/05b-t57-spec-critic.md:77`), and every critique file so far
+  says "fresh read-only subagent" with no model named. `tests/switch.sh` (t90) asks for a second review only when the
+  builder changed mid-hop, never by default. Fix: (a) a critique file names its critic on one line,
+  `critic: <host>/<model>`; (b) `tests/critique.sh` compares that model with the builders of this GENERATE hop
+  (`tests/lib/builders.py`, `.cascade/builders`) and fails when they are the same model, or when the line is missing;
+  (c) a human-signed `- CRITIC_SAME_MODEL: ok <reason>` inside `<EDIT>` in `envelope.md` turns the check off for an
+  install that has one model only, and the gate then prints `CRITIQUE same model (signed)`; (d) USAGE.md names one
+  portable way to run the critic on another host (for example `codex exec` with the brief, spec, plan and the
+  critic prompt). Honest limit, said in the spec: the `critic:` line is a claim, as the `claimed` line of
+  `handover.sh --as` is; the gate makes the claim explicit and checkable against the builders, it cannot prove it.
+  Done when: a fixture critique with `critic:` equal to the hop's builder model fails; a different model passes; a
+  missing line fails; the signed waiver passes with its own line; the t57 and t90 acceptance suites stay green; D1
+  stays green; the frozen oracle fails on the tree before the slice. Out of scope: calling a model from a script,
+  network calls, scoring the critic's findings, the switch review.
+- t134-scope-drift-gate: [feature] requested 2026-12-19 (external review, claim 1, part 1). On an EXECUTE accept edge
+  `stop_guard.py` `drift_note` (lines 166-179) logs the changed paths the plan does not list and lets the edge pass:
+  a notice, never a verdict. `.cascade/decisions.log` holds 31 DRIFT lines. Most name release bookkeeping
+  (`VERSION`, `CHANGELOG.md`, `.claude-plugin/*.json`, `.codex-plugin/plugin.json`), and t132 was accepted with
+  `VERSION` unlisted. So the signal is too noisy to block on, and a real out-of-scope product edit looks the same as a
+  version bump. Fix: (a) a human-signed `- DRIFT_ALLOW: <glob> …` line inside `<EDIT>` in `envelope.md` names the paths
+  every slice may change without listing them (the release files above); (b) after that filter, an unlisted path on
+  an EXECUTE accept edge is refused by `stop_guard.py` with the path names, the same way a missing loop receipt is
+  refused, and under autopilot it is an `AUTOPILOT HALT`; (c) the agent clears it by listing the path in the plan's
+  file list (a GENERATE change, so a send-back) or by reverting it. No `DRIFT_ALLOW` line keeps today's notice
+  (I18: no install gets a new refusal it did not sign). Done when: a fixture accept edge with an unlisted product path
+  is refused and names it; the same edge with only `DRIFT_ALLOW` paths passes; an install without the line still only
+  logs; the t84 and t130 acceptance suites stay green; D1 stays green; the frozen oracle fails on the tree before the
+  slice. Out of scope: line-level or AST diff checks (magic constants, new branches), stage 10.
+  SEND BACK 2026-12-19 (human, EXECUTE 1): LOOP 7/9 — eight mutant survivors (146584d5 16b48f13 3b9f83f8 4960f131
+  4cfb0d8e 63785da0 64a04e2e 6905c3b1) on guard and error paths the oracle never exercises. Re-GENERATE: one oracle
+  check per survivor (`## Send-back 1` in the spec). The first build is kept on branch t134-build-1 (8f56152): reuse it.
+- t135-law-twin-breadth: [feature] requested 2026-12-19 (external review, claim 1, part 2). A law has one `break:`
+  line (`docs/cascade/laws/context.md:8`, `tests/lib/laws.py`): one red twin proves the check can fail on one case.
+  The named ceiling (AUDIT.md, "the ceiling, named") is a tier a later slice invents: the twin cannot cover it. No
+  script in `tests/` asks for a law to be tested over many inputs. Fix: (a) a law may have more than one `break:`
+  line; each one must fail for the law to be GREEN, and `tests/dsharp_strength.sh` prints `GREEN (twins k/k)`; (b) a
+  law may declare `cases: <n>` with a check that is a property test (USAGE.md shows the shape for pytest-hypothesis,
+  jqwik and a bash loop over generated inputs); `dsharp_strength.sh` does not run a generator, it only reports the
+  declared case count with the verdict; (c) `tests/lint.sh` names a law that has one `break:` and no `cases:` as a
+  note, never a failure. A law with one `break:` stays GREEN as today (I18). Done when: a fixture law with two twins
+  where one passes is THEATER and names that twin; two failing twins are GREEN with `twins 2/2`; a one-twin law is
+  unchanged; the lint note prints; the t56, t66, t67 and t68 acceptance suites stay green; D1 stays green; the frozen
+  oracle fails on the tree before the slice. Out of scope: running fuzzers in the pack, changing an existing law.
+  SEND BACK 2026-12-20 (human, EXECUTE 1): LOOP 9/11 — eight mutant survivors (48aed304 6d5e146c 1ff1ca25 40d44762
+  696a6025 8c61e361 57fc3ed7 644ae008): the one-line law form, the exit codes of --twins/--cases/--notes, a file only
+  the check names, a join from another plan. Re-GENERATE: one oracle check per survivor (`## Send-back 1` in the
+  spec). The first build is kept on branch t135-build-1 (1d6072c): reuse it.
+- t136-strict-paths: [feature] requested 2026-12-19 (external review, claim 2). Autopilot is signed per slice, so the
+  human picks which slices skip edge review, but nothing looks at what a slice touched. A slice listed for autopilot
+  can change a hook, a law shard or a CI workflow and advance with no human on the edge. Fix: (a) a human-signed
+  `- STRICT_PATHS: <glob> …` line inside `<EDIT>` in `envelope.md` (USAGE.md suggests `.githooks/**`,
+  `.claude/hooks/**`, `.github/workflows/**`, `docs/cascade/laws/**`, `tests/inv/**`, and a product's billing, auth
+  or migration paths); (b) when the diff of an EXECUTE hop touches a strict path, autopilot does not take the accept
+  edge: it prints `AUTOPILOT HALT: strict path <path> — a human takes this edge`; (c) the tier is computed from the
+  diff by a script, never chosen by the agent; (d) a manual hop is unchanged. This only adds a human edge, it removes
+  none (I18). Done when: a fixture autopilot run whose diff touches a strict path halts and names it; a diff outside
+  the list advances; no line means no change; the t81, t87 and t130 acceptance suites stay green; D1 stays green; the
+  frozen oracle fails on the tree before the slice. Out of scope: a lighter route for low-risk slices (fewer gates).
+  SEND BACK 2026-12-21 (human, EXECUTE 1): MUTANTS 34/40 — six mutant survivors (41f75088 202c7bca 453d670d 32c08145
+  64a04e2e 63785da0): an unreadable HEAD, an envelope at HEAD that cannot be read, a hop-state history that cannot be
+  read, the `--strict` argument check, a strict path on an edge that is not an accept, a missing watchdog.py.
+  Re-GENERATE: one oracle check per survivor, or a proposed equivalent row (`## Send-back 1` in the spec). The first
+  build is kept on branch t136-build-1 (5ebf961): reuse it.
+- t137-lesson-retire: [feature] requested 2026-12-19 (external review, claim 3). t110 marks a lesson `ESCALATE` and
+  `--propose` drafts a brief for a check, but nothing connects the shipped check back to the lesson: the prompt line
+  stays in recall (`seam.py` `lessons_line`) after a check already refuses the event, and costs D1 bytes on every hop
+  of its scope. Fix: (a) a lesson may carry `| check: <command>`, added by the human when the check ships; (b)
+  `tests/patterns.sh` runs nothing but marks such a lesson `COMPILED` when the command exists in the tree (a test file
+  or script path), and `--recall` leaves `COMPILED` lessons out; (c) `--propose` prints `RETIRE L<n>` for each
+  `COMPILED` lesson with no event after its check's first commit, so the human can delete the line. The script never
+  edits `lessons.md` (B24). Done when: a fixture lesson with `check:` pointing at a file is `COMPILED` and absent from
+  recall; a missing file keeps it in recall; `RETIRE` prints; the t104, t106, t107 and t110 suites stay green; D1
+  stays green (recall output can only shrink); the frozen oracle fails on the tree before the slice. Out of scope:
+  writing the check, automatic deletion.
+- t138-pr-law-check: [feature] requested 2026-12-19 (external review, claim 5). On a product install, laws run on
+  every PR only through the farm and the merge gate the human runs; the shipped `control-line.yml` does not run
+  `tests/dsharp_strength.sh`, and `nightly.yml` runs all laws once a day (line 65). A PR that turns a law RED can be
+  merged in the GitHub UI before the nightly run sees it, unless branch protection is set by hand. Fix: (a) the
+  shipped `control-line.yml` runs `tests/dsharp_strength.sh` for the laws `tests/affected.sh --shards` names for the
+  PR's diff (all laws when the envelope or a shard changed); a RED, THEATER or UNPROVEN law fails the job; (b)
+  USAGE.md names this job as the required status check for branch protection; (c) the nightly run stays as the full
+  sweep. The 10-audit file stays agent-proposed: `audit.sh` already scores it from the tree (I7). Done when: a fixture
+  PR diff that breaks a law it touches fails the job; a diff that touches no law runs none; an envelope change runs
+  all; `tests/drift.sh` manifest is updated; the t66, t121 and t125 suites stay green; D1 stays green; the frozen
+  oracle fails on the tree before the slice. Out of scope: I11 and I12 (part of I12 cannot be decided by a script),
+  GitHub settings themselves.
+- t139-signed-settings: [fix] requested 2026-12-23 (agy audit of t133–t138, F1, reproduced). The `- KEY: value`
+  settings in the `<EDIT>` blocks of `docs/cascade/envelope.md` (`CRITIC_CROSS_MODEL`, `DRIFT_GATE`, `DRIFT_ALLOW`,
+  `STRICT_PATHS`, `SENDBACK_AUTO_MAX`, `GOAL_CARRY_MAX` and every other key a reader takes from there) are read last
+  line wins, but no layer guards them: `tests/lib/laws.py:37` `PROTECTED` names none of them, and
+  `tests/lib/edit_tags.py:29-31` only checks that the old `<EDIT>` blocks stay. Reproduced in a scratch clone with
+  the real pre-commit: a commit with no human signature that appends `<EDIT>\n- CRITIC_CROSS_MODEL: off\n- DRIFT_GATE:
+  off\n- DRIFT_ALLOW: *\n</EDIT>` lands, and `critique.cross_model_on()` goes from True to False. Fix: (a) a setting
+  line (`- KEY:` inside any `<EDIT>` block of the envelope) is human-owned in both the pre-commit hook and
+  `.claude/hooks/hop_guard.py` (and the Codex patch path): adding, changing, moving or deleting one needs the human
+  signature, by the one definition both layers read; (b) the merge gate re-proves it from git, so `--no-verify`
+  does not get around it (as t68 does for laws). Done when: a fixture commit that appends a new `<EDIT>` block with a
+  setting line is BLOCKED without a signature and lands with one; the same append through the agent hook asks for the
+  signature; a commit that adds prose (no setting line) inside a new `<EDIT>` block is unchanged; the merge gate
+  refuses a setting line no signed commit added; t57, t133, t134, t136 and enforcement stay green; D1 stays green; the
+  frozen oracle fails on the tree before the slice. Out of scope: the reader semantics (last line wins, `on` wins).
+  **Widened by the human, 2026-12-23 (this supersedes the fix and the done-when above).** The root cause is wider than
+  settings: text inside an EDIT block is read as the human's signature for every envelope setting, the stage 11 READY
+  verdict (`tests/lib/signed.py`, `tests/barbar.sh:34`), a REFINED audit row (`tests/audit.sh:31`) and a `[diverge]`
+  pick (`tests/lib/diverge.py`), and no layer guards NEW EDIT-block content (`tests/lib/edit_tags.py:29-31` keeps only
+  the old blocks; `.claude/hooks/hop_guard.py` returns early on a file with no EDIT block yet). Also reproduced: a
+  commit with no signature that adds `docs/cascade/11-prr.md` with `Verdict: READY` in an EDIT block lands, and
+  `signed.py` accepts it. Fix: in the files whose EDIT-block content a reader trusts (the envelope, hop state, law
+  shards, `10-audit.md`, `11-prr.md`, `05b-*-candidates.md`), adding, changing, moving or deleting EDIT-block content
+  needs the human signature, in the pre-commit hook and in `hop_guard.py` (a new file too; the Codex patch path
+  refuses), by one definition both layers read. An unfilled placeholder (an empty block, `CHOSEN:`, `{{…}}`, `…`) stays
+  free, so an agent can still write a template. Done when: both reproductions are BLOCKED without a signature and land
+  with one; the agent hook asks for the signature on the same edits; a placeholder block and prose in other docs are
+  unchanged; t57, t58, t133, t134, t136 and enforcement stay green; D1 stays green; the frozen oracle fails on the
+  tree before the slice. Also out of scope: proving a signature at the merge gate (the tokens live in `.git`, not in
+  history; agents cannot use `--no-verify`, T96).
+- t140-docs-law-paths: [fix] requested 2026-12-23 (agy audit of t133–t138, F5, reproduced). `tests/lib/affected.py`
+  skips every `docs/` and `*.md` path (t66 Ask 6), so a law whose `path:` names a document is never selected by a diff
+  that changes only that document. The PR `laws` check (t138) then prints `PR LAWS none` and exits 0 while the law is
+  RED. Reproduced in a scratch clone: a PR that grows `docs/cascade/skill-binding.md` (read by `.claude/hooks/seam.py`)
+  makes `tests/pr_laws.sh` print `PR LAWS none`, exit 0, while `bash tests/inv/D1_context_budget.sh --grow 400`
+  fails (BUDGET 20/24). Fix: (a) the selector keeps skipping a document no law names, but a changed path that a law's
+  `path:` names exactly is matched like any other path, so that law is affected (t66 S-AL4 already says a law that
+  guards a document names it in `path:`); (b) the agent proposes, at the GENERATE edge, a D1 `path:` that also names
+  `docs/cascade/skill-binding.md` and `docs/cascade/lessons.md` — a law line, so the human signs it or not; the slice
+  does not depend on that signature. Done when: a fixture law with `path: docs/x.md` is affected by a diff that changes
+  only `docs/x.md`, and `tests/pr_laws.sh` runs it; a docs change no law names still selects nothing; the t66 and
+  t138 suites stay green; D1 stays green; the frozen oracle fails on the tree before the slice. Out of scope: reading
+  which files a law's code opens (a law names its files; the selector does not trace code).

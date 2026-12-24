@@ -27,7 +27,7 @@ counter ticking, not drift. It is kept apart from `envelope.md` so your laws kee
 ```
 CURRENT_HOP: NONE
 CURRENT_STAGE: 05b
-CURRENT_SLICE: t132-regress-dup-mutants
+CURRENT_SLICE: t140-docs-law-paths
 ```
 
 `NONE` means no cascade is running. `GENERATE` writes spec, plan and (on 05b) the slice's frozen oracle; `EXECUTE` builds one named

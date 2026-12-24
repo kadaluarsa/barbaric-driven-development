@@ -159,3 +159,33 @@ REGRESS: bash tests/ac/t131_gate_pre_edge_hop.sh
 
 ### t130-autopilot-sendback
 REGRESS: bash tests/ac/t130_autopilot_sendback.sh
+
+### t132-regress-dup-mutants
+REGRESS: bash tests/ac/t132_regress_dup_mutants.sh
+
+### t133-cross-model-critic
+REGRESS: bash tests/ac/t133_cross_model_critic.sh
+REGRESS: bash tests/ac/t57_spec_critic.sh
+
+### t134-scope-drift-gate
+REGRESS: bash tests/ac/t134_scope_drift_gate.sh
+
+### t135-law-twin-breadth
+REGRESS: bash tests/ac/t135_law_twin_breadth.sh
+REGRESS: bash tests/ac/t65_verdict_cache.sh
+REGRESS: bash tests/ac/t66_affected_laws.sh
+REGRESS: bash tests/ac/t68_law_retirement.sh
+REGRESS: bash tests/ac/t69_gradle_tuning.sh
+
+### t136-strict-paths
+REGRESS: bash tests/ac/t136_strict_paths.sh
+
+### t137-lesson-retire
+REGRESS: bash tests/ac/t137_lesson_retire.sh
+
+### t138-pr-law-check
+REGRESS: bash tests/ac/t138_pr_law_check.sh
+
+### t139-signed-settings
+REGRESS: bash tests/ac/t139_signed_settings.sh
+REGRESS: bash tests/ac/t58_divergence.sh

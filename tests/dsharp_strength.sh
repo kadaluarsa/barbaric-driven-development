@@ -85,6 +85,19 @@ while IFS='|' read -r id law val twin reason path tier; do
   reasons+=("$reason"); paths+=("$path"); tiers+=("$tier")
 done < <(python3 -B "$HERE/lib/laws.py" "$ENV_FILE" --declared --shards "$SHARDS" 2>/dev/null | tee "$TMP/declared" || true)
 n="${#ids[@]}"
+# t135: every red twin of every law, in file order, joined with RS ($'\036') — twin 1 is the one above. And cases:.
+RS=$'\036'; allt=(); ntw=(); cases=()
+for ((i = 0; i < n; i++)); do allt[$i]="${twins[$i]}"; ntw[$i]=1; [[ -n "${twins[$i]}" ]] || ntw[$i]=0; cases[$i]=""; done
+idx_of() { local j; for ((j = 0; j < n; j++)); do [[ "${ids[$j]}" == "$1" ]] && { echo "$j"; return; }; done; }
+while IFS='|' read -r tid tk ttw; do
+  [[ -n "$tid" && "$tk" =~ ^[0-9]+$ && "$tk" -ge 2 ]] || continue
+  j="$(idx_of "$tid")"; [[ -n "$j" ]] || continue
+  allt[$j]="${allt[$j]}$RS$(trim "$ttw")"; ntw[$j]=$((ntw[$j] + 1))
+done < <(python3 -B "$HERE/lib/laws.py" "$ENV_FILE" --twins --shards "$SHARDS" 2>/dev/null | tee "$TMP/twins" || true)
+while IFS='|' read -r cid cn; do
+  j="$(idx_of "$cid")"; [[ -n "$j" ]] && cases[$j]="$(trim "$cn")"
+done < <(python3 -B "$HERE/lib/laws.py" "$ENV_FILE" --cases --shards "$SHARDS" 2>/dev/null | tee "$TMP/cases" || true)
+case_ok() { [[ "$1" =~ ^[1-9][0-9]*$ ]]; }
 
 # Mismatch check: if laws.py declares a different count than what we parsed,
 # the parser may have silently failed. Fail closed (I18).
@@ -131,8 +144,16 @@ res_for() {  # res_for <status> <index>
     RED)      line="RED       $id  $law  — validator failed: $val"; detail="$id $law — check failed: $val" ;;
     ZERO)     local why; why="$(cat "$TMP/why.$i" 2>/dev/null)"
               line="RED       $id  $law  — validator ran no tests (${why:-none executed}): $val"; detail="$id $law — check ran no tests: $val" ;;
-    THEATER)  line="THEATER   $id  $law  — red twin passed, validator cannot fail: $twin"; detail="$id $law — break passed, so the check cannot fail: $twin" ;;
-    GREEN)    line="GREEN     $id  $law" ;;
+    THEATER)  local tk tn="${ntw[$2]}"; tk="$(cat "$TMP/tw.$i" 2>/dev/null)"; [[ "$tk" =~ ^[0-9]+$ ]] || tk=1
+              if [[ "$tn" -gt 1 ]]; then
+                twin="$(printf '%s' "${allt[$2]}" | tr "$RS" '\n' | sed -n "${tk}p")"
+                line="THEATER   $id  $law  — red twin $tk of $tn passed, validator cannot fail: $twin"
+              else line="THEATER   $id  $law  — red twin passed, validator cannot fail: $twin"; fi
+              detail="$id $law — break passed, so the check cannot fail: $twin" ;;
+    GREEN)    local extra=""
+              [[ "${ntw[$2]}" -gt 1 ]] && extra="twins ${ntw[$2]}/${ntw[$2]}"
+              case_ok "${cases[$2]}" && extra="${extra:+$extra, }cases ${cases[$2]}"
+              line="GREEN     $id  $law${extra:+  ($extra)}" ;;
   esac
   if [[ "$1" == ZERO ]]; then printf 'RED\n'; else printf '%s\n' "$1"; fi; printf '%s\n' "$line"; printf '%s\n' "$detail"
 }
@@ -147,16 +168,18 @@ score_one() {
     status=RED
   elif [[ "$cp" -eq 2 ]]; then
     status=ZERO
-  elif ( cd "$ROOT" && eval "$twin" ) >/dev/null 2>&1; then
-    status=THEATER
   else
-    status=GREEN
+    status=GREEN; local k=0 tw
+    while IFS= read -r tw; do   # t135: every twin must fail; the first that passes is named
+      k=$((k + 1))
+      if ( cd "$ROOT" && eval "$tw" ) </dev/null >/dev/null 2>&1; then status=THEATER; echo "$k" > "$TMP/tw.$i"; break; fi
+    done < <(printf '%s\n' "${allt[$i]}" | tr "$RS" '\n')
   fi
   res_for "$status" "$i" > "$TMP/res.$i"
 }
 
 sha_of() { python3 -B -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>/dev/null; }
-LAWS_SHA="$(sha_of "$TMP/declared")"; PLAN_SHA=""; [[ "$MODE" == full ]] || PLAN_SHA="$(sha_of "$PLAN")"
+cat "$TMP/declared" "$TMP/twins" "$TMP/cases" > "$TMP/lawset" 2>/dev/null; LAWS_SHA="$(sha_of "$TMP/lawset")"; PLAN_SHA=""; [[ "$MODE" == full ]] || PLAN_SHA="$(sha_of "$PLAN")"
 # t69: the plan must name these laws, each once, at the index this script gave it. Anything else is not this plan.
 if [[ "$MODE" != full ]]; then
   planned=(); bad=""
@@ -199,7 +222,7 @@ elif [[ "$MODE" == join ]]; then
       found=0; st=""
       for d in "${JOIN_DIRS[@]}"; do
         [[ -f "$d/res.$i" ]] || continue
-        found=$((found + 1)); st="$(head -1 "$d/res.$i")"
+        found=$((found + 1)); st="$(head -1 "$d/res.$i")"; sed -n 2p "$d/res.$i" > "$TMP/tw.$i"
         [[ "$(sed -n 's/^part //p' "$d/manifest")" == "${planned[$i]}" ]] || bad="law ${ids[$i]} has a result outside its part ${planned[$i]}"
       done
       [[ -n "$bad" ]] && break
@@ -233,7 +256,7 @@ if [[ "$CACHE" == on && "$n" -gt 0 && -f "$HERE/lib/verdict_cache.py" ]]; then
     esac
   done < <(for ((i = 0; i < n; i++)); do
              [[ -n "${checks[$i]}" && -n "${twins[$i]}" ]] || continue
-             printf 'L\t%s\t%s\t%s\t%s\t%s\n' "$i" "${ids[$i]}" "${checks[$i]}" "${twins[$i]}" "${paths[$i]}"
+             printf 'L\t%s\t%s\t%s\t%s\t%s\n' "$i" "${ids[$i]}" "${checks[$i]}" "${allt[$i]}" "${paths[$i]}"
            done | python3 -B "$HERE/lib/verdict_cache.py" keys "$ROOT" "$ENV_FILE" "$CDIR" 2>/dev/null || echo "OFF	the key script failed")
   [[ -z "$f1" && -z "$cache_note" ]] && cache_note="CACHE     off — no worktree fingerprint"
 fi
@@ -245,8 +268,9 @@ fi
 if [[ "${DSHARP_HARNESS:-}" != off && "$MODE" != join && -f "$HERE/lib/law_harness.py" && "$n" -gt 0 ]]; then
   while IFS=$'\t' read -r hi hv; do
     [[ "$hv" == GREEN && "$hi" =~ ^[0-9]+$ && "$hi" -lt "$n" ]] || continue
-    { printf 'GREEN\n'; printf 'GREEN     %s  %s\n' "${ids[$hi]}" "${laws[$hi]}"; printf '\n'; } > "$TMP/res.$hi"
+    res_for GREEN "$hi" > "$TMP/res.$hi"
   done < <(for ((i = 0; i < n; i++)); do [[ -f "$TMP/res.$i" ]] && continue   # a cached GREEN needs no build (t65)
+             [[ "${ntw[$i]}" -gt 1 ]] && continue   # t135: the harness proves one twin; a law with more is scored below
              printf 'L\t%s\t%s\t%s\t%s\n' "$i" "${ids[$i]}" "${checks[$i]}" "${twins[$i]}"; done \
              | python3 -B "$HERE/lib/law_harness.py" "$ROOT" "$ENV_FILE" "$ROOT/.cascade/laws" 2>/dev/null)
 fi
@@ -333,7 +357,7 @@ if [[ "$MODE" == part ]]; then
   rm -f "$OUT"/res.* "$OUT/manifest"
   for ((i = 0; i < n; i++)); do
     IFS= read -r status < "$TMP/res.$i"
-    [[ "$status" == SKIP ]] || printf '%s\n' "$status" > "$OUT/res.$i"
+    [[ "$status" == SKIP ]] || { printf '%s\n' "$status"; cat "$TMP/tw.$i" 2>/dev/null; } > "$OUT/res.$i"
   done
   printf 'laws %s\nplan %s\npart %s\n' "$LAWS_SHA" "$PLAN_SHA" "$PART" > "$OUT/manifest"
   echo "DSHARP PART $PART: $k/$m — not a verdict; join the parts"
@@ -407,25 +431,26 @@ for ((i = 0; i < n; i++)); do
     fi
   fi
 
-  # Validate path: file exists
-  if [[ -n "$path" ]]; then
-    # Split file and optional symbol (file.py:function)
-    filepart="${path%%:*}"
-    symbol="${path#*:}"
-    [[ "$symbol" == "$filepart" ]] && symbol=""  # no colon -> no symbol
+  # Validate path: every file it names exists (t140: comma-separated entries, each file or file:symbol; laws.py splits)
+  while IFS=$'\t' read -r filepart symbol; do
     absfile="$ROOT/$filepart"
-    if [[ ! -f "$absfile" ]]; then
+    if [[ ! -e "$absfile" ]]; then   # t140: an entry may be a directory (USAGE §B11); a symbol is looked up in a file
       echo "WARNING   $id  path: \"$filepart\" — file not found in repo"
       validation_fail=$((validation_fail + 1))
-    elif [[ -n "$symbol" ]]; then
+    elif [[ -n "$symbol" && -f "$absfile" ]]; then
       # Symbol check: grep for def/class/val/fun matching the symbol name
       if ! grep -qE "(def |class |fun |val |var |object )\b${symbol}\b" "$absfile" 2>/dev/null; then
         echo "WARNING   $id  path: \"$filepart:$symbol\" — symbol \"$symbol\" not found in file"
         validation_fail=$((validation_fail + 1))
       fi
     fi
-  fi
+  done < <(python3 -B "$HERE/lib/laws.py" --path-entries "$path")
 done
 
+# t135: cases: is a whole number above 0, or it is a metadata error.
+for ((i = 0; i < n; i++)); do
+  [[ -z "${cases[$i]}" ]] || case_ok "${cases[$i]}" || {
+    echo "WARNING   ${ids[$i]}  cases: \"${cases[$i]}\" is not a whole number above 0"; validation_fail=$((validation_fail + 1)); }
+done
 [[ "$validation_fail" -gt 0 ]] && echo "METADATA  $validation_fail GREEN law(s) have invalid metadata — fix reason:/path: in docs/cascade/envelope.md or the law's shard (docs/cascade/laws/)"
 [[ "$k" -eq "$n" && "$validation_fail" -eq 0 ]]

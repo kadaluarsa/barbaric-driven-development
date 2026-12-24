@@ -7,6 +7,6 @@ Every prompt pays for what the prompt hook adds. A slice that grows it needs the
 check:  bash tests/inv/D1_context_budget.sh --grow 400
 break:  BUDGET_PAD=1024 bash tests/inv/D1_context_budget.sh --grow 400
 reason: ALLOWED_OVERFLOW — the prompt hook adds 1 KB to every context it prints
-path:   .claude/hooks/seam.py
+path:   .claude/hooks/seam.py, docs/cascade/skill-binding.md
 tier:   all
 </EDIT>

@@ -20,7 +20,8 @@ no --shards it is <envelope's dir>/laws, but only for a path ending in docs/casc
 elsewhere reads no shards (it must never pick up a stray $TMPDIR/laws). One id twice anywhere is FATAL: every
 mode prints nothing on stdout, `FATAL duplicate D7: <file>, <file>` on stderr, and exits 2.
 
-usage: laws.py <envelope> [--declared|--in-force|--unproven|--protected|--count|--sources|--summary|--retired] [--shards DIR]
+usage: laws.py --path-entries <path value>     prints one `file<TAB>symbol` line per entry (t140)
+       laws.py <envelope> [--declared|--in-force|--unproven|--protected|--count|--sources|--summary|--retired] [--shards DIR]
         each prints one normalized `id|law|check|break` line ( --unproven prints `id|law|why`,
         --sources prints `id|file`, --summary prints `file|count|first id|last id` per shard ).
 """
@@ -32,12 +33,25 @@ import re
 import sys
 
 HEAD = re.compile(r"^###\s*(D\d+)\s*[—–-]\s*(.+?)\s*$")
-FIELD = re.compile(r"^\s*(check|break|reason|path|tier|retired)\s*:\s*(.*?)\s*$", re.I)
+FIELD = re.compile(r"^\s*(check|break|reason|path|tier|retired|cases)\s*:\s*(.*?)\s*$", re.I)
 LEGACY = re.compile(r"^(D\d+)\s*\|(.*)$")
 # Lines a human owns: a law heading, its check/break/retired, the legacy one-liner, hop state, the autopilot list.
-PROTECTED = re.compile(r"^(###\s*D\d+\b|\s*(check|break|retired)\s*:|D\d+\s*\||CURRENT_(HOP|STAGE|SLICE):|AUTOPILOT:|LESSON\s|\|\s*[0-9a-f]{8}\s*\|\s*equivalent\b)", re.I)
+PROTECTED = re.compile(r"^(###\s*D\d+\b|\s*(check|break|retired|cases)\s*:|D\d+\s*\||CURRENT_(HOP|STAGE|SLICE):|AUTOPILOT:|LESSON\s|\|\s*[0-9a-f]{8}\s*\|\s*equivalent\b)", re.I)
 # t68: `retired: <YYYY-MM-DD> — superseded by D<N>` or `retired: <YYYY-MM-DD> — removed — <reason>` (` - ` too).
 RETIRED = re.compile(r"^(\d{4}-\d{2}-\d{2})\s+[—–-]\s+(?:superseded by\s+(D\d+)|removed\s+[—–-]\s+(\S.*?))\s*$", re.I)   # em, en or hyphen, as HEAD
+
+
+def path_entries(value: str) -> list[tuple[str, str]]:
+    """t140: a law's `path:` names one or more files, comma-separated; each entry is `file` or `file:symbol`.
+    Returns [(file, symbol)] in order, with a leading `./` or `/` dropped and blanks skipped."""
+    out = []
+    for part in (value or "").split(","):
+        f, _, sym = part.strip().partition(":")
+        f = f.strip()
+        f = f[2:] if f.startswith("./") else f.lstrip("/")
+        if f:
+            out.append((f, sym.strip()))
+    return out
 
 
 def _blank(cmd: str) -> bool:
@@ -53,12 +67,18 @@ def laws(text: str) -> list[dict]:
             if cur:
                 out.append(cur)
             cur = {"id": m.group(1), "law": m.group(2), "check": "", "break": "", "reason": "", "path": "", "tier": "",
-                   "retired": ""}
+                   "retired": "", "breaks": [], "cases": ""}
             continue
         if cur:
             f = FIELD.match(raw)
             if f:
-                cur[f.group(1).lower()] = f.group(2)
+                key = f.group(1).lower()
+                if key == "break":   # t135: every break: line is a red twin; `break` stays the first
+                    if not _blank(f.group(2)):
+                        cur["breaks"].append(f.group(2))
+                    cur["break"] = cur["break"] or f.group(2)
+                else:
+                    cur[key] = f.group(2)
                 continue
             if raw.startswith("#") or (raw.strip() and not raw.startswith((" ", "\t"))):
                 out.append(cur); cur = None
@@ -68,7 +88,8 @@ def laws(text: str) -> list[dict]:
             out.append({"id": g.group(1), "law": parts[0] if parts else "",
                         "check": parts[1] if len(parts) > 1 else "",
                         "break": parts[2] if len(parts) > 2 else "",
-                        "reason": "", "path": "", "tier": "", "retired": ""})
+                        "reason": "", "path": "", "tier": "", "retired": "",
+                        "breaks": [parts[2]] if len(parts) > 2 and not _blank(parts[2]) else [], "cases": ""})
     if cur:
         out.append(cur)
     return [d for d in out if "{{" not in (d["law"] + d["check"] + d["break"])]
@@ -159,6 +180,10 @@ def summary(declared: list[dict], envelope: str) -> list[tuple[str, int, str, st
 
 def main() -> int:
     args = sys.argv[1:]
+    if args[:1] == ["--path-entries"]:
+        for f, sym in path_entries(" ".join(args[1:])):
+            print(f"{f}\t{sym}")
+        return 0
     if not args:
         print(__doc__.strip().splitlines()[-4], file=sys.stderr)
         return 64
@@ -198,6 +223,21 @@ def main() -> int:
         return 0
     if mode == "--count":
         print(len(declared))
+        return 0
+    if mode == "--twins":   # t135: one `id|k|twin` line per red twin, in file order
+        for d in declared:
+            for k, b in enumerate(d["breaks"], 1):
+                print(f"{d['id']}|{k}|{b}")
+        return 0
+    if mode == "--cases":   # t135: `id|n` for a law with a cases: line, as written
+        for d in declared:
+            if (d.get("cases") or "").strip():
+                print(f"{d['id']}|{d['cases'].strip()}")
+        return 0
+    if mode == "--notes":   # t135: a law with one red twin and no cases: — a note, never a failure
+        for d in declared:
+            if len(d["breaks"]) == 1 and not (d.get("cases") or "").strip():
+                print(f"{d['id']}|{d['law']}|one red twin and no cases:")
         return 0
     if mode == "--sources":
         for d in declared:

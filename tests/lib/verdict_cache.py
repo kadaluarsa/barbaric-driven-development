@@ -155,11 +155,14 @@ def pack_version(root: str) -> str:
     return ""
 
 
+TWIN_SEP = "\x1e"   # t135: dsharp_strength.sh joins a law's red twins with this in the break column
+
+
 def named_files(root: str, law: dict) -> list[tuple[str, bool]]:
     """Every existing file a law's commands name, whatever its suffix (`grep -q X docs/api.md`). t66's file_parts
     keeps to source suffixes for hop selection; a cache key must not miss an input a command spells out."""
     out = []
-    for cmd in (law.get("check") or "", law.get("break") or ""):
+    for cmd in [law.get("check") or ""] + (law.get("break") or "").split(TWIN_SEP):   # t135: every twin
         try:
             toks = shlex.split(cmd)
         except ValueError:

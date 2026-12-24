@@ -7,6 +7,10 @@ The critic only advises. Nothing here judges whether a finding is *right*: it ch
 exists, keeps its shape, was not rewritten after it was committed, and that every finding was *answered*.
 A script that graded the critic's opinions would be a new "trust me" (I17).
 
+t133: with a signed `- CRITIC_CROSS_MODEL: on` inside <EDIT> in the envelope (HEAD or working tree: on wins), one
+more check: exactly one `critic: <host>/<model>` line above `## Brief`, the same in the rows commit, whose model family
+(the id up to its first `-`) is no family of this hop's builders (tests/lib/builders.py). Unsigned: a NOTE line only.
+
 Prints one PASS/FAIL line per check and `CRITIQUE k/n`; exit 0 iff k == n. Any hop other than
 GENERATE 05b prints `CRITIQUE n/a` and exits 0 — the critique gates the spec edge, not the build.
 """
@@ -138,10 +142,89 @@ def main() -> int:
         check(same, f"critic rows are verbatim since {sha[:7]}"
               + ("" if same else f" — changed or removed: {', '.join(diff)}"))
 
+    cross_model(root, crit, first if sha else None, results)
+
     human = [cid for cid in rows if answers.get(cid, "").startswith("human")]
     if human:
         print(f"HUMAN   questions for the edge: {', '.join(human)}")
     return report(results)
+
+
+ENVELOPE = os.path.join("docs", "cascade", "envelope.md")
+EDIT_BLOCK = re.compile(r"<EDIT>(.*?)</EDIT>", re.S)
+CROSS_SETTING = re.compile(r"^\s*-\s*CRITIC_CROSS_MODEL:\s*(\S+)\s*$")
+CRITIC_LINE = re.compile(r"^critic:\s*([^\s/]+)/(\S+)$")
+HANDOVER = "no builder with a model family is recorded for this hop — run bash tests/handover.sh --as <host>/<model>"
+
+
+def cross_model_on(root: str) -> bool:
+    """t133: the last `- CRITIC_CROSS_MODEL:` inside <EDIT> is `on` at HEAD or in the working tree. On wins in either
+    place, so an unsigned working-tree edit can tighten the gate, never turn a committed `on` off (C5)."""
+    def last(text: str) -> str:
+        got = ""
+        for block in EDIT_BLOCK.findall(text):
+            for line in block.splitlines():
+                m = CROSS_SETTING.match(line)
+                if m and "{{" not in line:
+                    got = m.group(1)
+        return got
+    path = os.path.join(root, ENVELOPE)
+    now = last(open(path, encoding="utf-8", errors="replace").read()) if os.path.isfile(path) else ""
+    rc, head = git(root, "show", f"HEAD:{ENVELOPE}")
+    return now == "on" or (rc == 0 and last(head) == "on")
+
+
+def critic_of(text: str) -> tuple[str | None, tuple[str, str] | None]:
+    """t133: (the `critic:` line, (host, model)) above `## Brief`. Zero or two or more such lines, or a line that is not
+    `critic: <host>/<model>`, give no (host, model) (C10)."""
+    top = re.split(r"^## Brief\b", text, maxsplit=1, flags=re.M)[0]
+    found = [l.strip() for l in top.splitlines() if l.startswith("critic:")]
+    if len(found) != 1:
+        return (found[0] if found else None), None
+    m = CRITIC_LINE.match(found[0])
+    return found[0], ((m.group(1), m.group(2)) if m else None)
+
+
+def family(model: str) -> str:
+    """t133: the model id in lower case up to its first `-`; '' for unknown or empty."""
+    m = (model or "").strip().lower()
+    return "" if m in ("", "unknown") else m.split("-", 1)[0]
+
+
+def cross_model(root: str, crit: str, first: str | None, results: list[tuple[bool, str]]) -> None:
+    """t133: a critic of another model family than every builder of this hop — counted only when the human signed
+    `- CRITIC_CROSS_MODEL: on`; otherwise one NOTE line, never a check. Never passes on an error."""
+    try:
+        import builders as _builders   # noqa: PLC0415  (sibling: tests/lib ships as one directory)
+        hop_builders, err = _builders.builders(root), ""
+    except Exception as e:   # noqa: BLE001
+        hop_builders, err = None, f"{type(e).__name__}: {e}"
+    line, who = critic_of(crit)
+    if not cross_model_on(root):
+        named = f"{who[0]}/{who[1]}" if who else "not named"
+        print(f"NOTE    critic: {named}; builders: {', '.join(hop_builders) if hop_builders else 'none'}; "
+              f"CRITIC_CROSS_MODEL is not signed")
+        return
+
+    def fail(msg: str) -> None:
+        results.append((False, msg))
+
+    if who is None:
+        return fail("critic: <host>/<model> line is missing or malformed (exactly one, above ## Brief)")
+    if first is None or critic_of(first)[0] != line:
+        return fail("critic: line is not in the rows commit (write it with the critic's rows, before any answer)")
+    fam = family(who[1])
+    if not fam:
+        return fail(f"critic {who[0]}/{who[1]} has no model family")
+    if hop_builders is None:
+        return fail(f"builders cannot be read: {err}")
+    known = [b for b in hop_builders if family(b.split("/", 1)[-1])]
+    if not known:
+        return fail(HANDOVER)
+    same = [b for b in known if family(b.split("/", 1)[-1]) == fam]
+    if same:
+        return fail(f"critic family {fam} is a builder's family: {', '.join(same)}")
+    results.append((True, f"critic {who[0]}/{who[1]} (family {fam}) is not a builder's family ({', '.join(known)})"))
 
 
 def report(results: list[tuple[bool, str]]) -> int:

@@ -162,6 +162,18 @@ def annotate(text: str, root: str, short: bool = False, idx: dict | None = None)
     return f"{text.rstrip()}\nCodes:\n{rows}{end}"
 
 
+# The file that defines each pipeline family. An installed repo has no USAGE.md, and a fixture may have no conductor:
+# --check-sources checks a family only where its defining file is present, so an absent file is not an unknown code.
+FAMILY_FILE = (("§B", "USAGE.md"), ("S-", "docs/cascade"), ("I", "docs/cascade/product-e2e-gre-pipeline.md"),
+               ("T", "CONTROL-LINE.md"))
+
+
+def _checkable(code: str, root: str) -> bool:
+    if not PIPELINE.match(code):
+        return False
+    return any(code.startswith(pre) and os.path.exists(os.path.join(root, f)) for pre, f in FAMILY_FILE)
+
+
 def _source_messages(root: str) -> str:
     """The string literals that the edge sources print; comment lines and docstrings are left out."""
     out = []
@@ -192,7 +204,7 @@ def main(argv: list[str]) -> int:
         else:
             text = sys.stdin.read()
         idx = index(root)
-        bad = [c for c in codes_in(text) if c not in idx and (argv[0] == "--check" or PIPELINE.match(c))]
+        bad = [c for c in codes_in(text) if c not in idx and (argv[0] == "--check" or _checkable(c, root))]
         for c in bad:
             print(f"UNKNOWN {c}")
         print(f"CODES {'ok' if not bad else 'unknown ' + str(len(bad))}")

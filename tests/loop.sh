@@ -12,6 +12,12 @@ set -uo pipefail
 # redirect it at the real repo (this once flipped a product to core.bare=true and re-pointed a worktree's HEAD).
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+refused() {   # t141: a refusal names each code with its meaning and its line; any failure prints the plain text
+  local m="LOOP REFUSED: $*" out
+  out="$(CODES_ROOT="$ROOT" python3 -B "$ROOT/tests/lib/codes.py" --annotate <<<"$m" 2>/dev/null)" || out="$m"
+  [[ -n "$out" ]] || out="$m"
+  echo "$out" >&2
+}
 # shellcheck source=tests/lib/cascade.sh
 . "$ROOT/tests/lib/cascade.sh"
 
@@ -30,7 +36,7 @@ hop="$(cascade_hop)"
 stage="$(cascade_stage)"
 
 if [[ "$hop" == "GENERATE" ]]; then
-  echo "LOOP REFUSED: /loop is illegal on a GENERATE hop (I15)." >&2
+  refused "/loop is illegal on a GENERATE hop (I15)."
   echo "  GENERATE stops at spec + plan. Get 'approved, execute stage $stage' first." >&2
   exit 3
 fi
@@ -40,11 +46,11 @@ if [[ "$hop" == "NONE" ]]; then
 fi
 case "$stage" in
   01|02|03|04|11)
-    echo "LOOP REFUSED: /loop is illegal on stage $stage (I15). Build hops are 05b / 06-09 / 10 punch." >&2
+    refused "/loop is illegal on stage $stage (I15). Build hops are 05b / 06-09 / 10 punch."
     exit 3 ;;
 esac
 if [[ ! -f "$GOAL" ]]; then
-  echo "LOOP REFUSED: no /goal file at $GOAL. Set this hop's DoD first (I9)." >&2
+  refused "no /goal file at $GOAL. Set this hop's DoD first (I9)."
   exit 3
 fi
 
@@ -88,7 +94,7 @@ while IFS='|' read -r id law why; do
   unproven+=("$id  $law  ($why)")
 done < <(cascade_dsharp_unproven)
 if [[ ${#unproven[@]} -gt 0 && "$LIST_ONLY" -eq 0 ]]; then
-  echo "LOOP REFUSED: a declared D# is not in force — its validator/twin are undecided (TODO or placeholder), which is a human decision, not work (I13):" >&2
+  refused "a declared D# is not in force — its validator/twin are undecided (TODO or placeholder), which is a human decision, not work (I13):"
   printf '  %s\n' "${unproven[@]}" >&2
   echo "" >&2
   echo "  BOTTLENECK:  that D# line (in docs/cascade/envelope.md or its shard in docs/cascade/laws/) has no runnable validator and red twin." >&2
@@ -156,7 +162,7 @@ if [[ "$LIST_ONLY" -eq 1 ]]; then
 fi
 
 if [[ ${#validators[@]} -eq 0 && ${#omitted[@]} -eq 0 ]]; then
-  echo "LOOP REFUSED: /goal has no VALIDATOR lines. A hop with no bar is not a hop (I9)." >&2
+  refused "/goal has no VALIDATOR lines. A hop with no bar is not a hop (I9)."
   exit 3
 fi
 

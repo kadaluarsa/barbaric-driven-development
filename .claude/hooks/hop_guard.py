@@ -16,7 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
-    from _common import already_handled, ask, git_dir, guarded, hopstate, log, repo_root
+    from _common import already_handled, ask, explain, git_dir, guarded, hopstate, log, repo_root
 except Exception as _exc:   # a guard that cannot load must not let the call through
     decision = "deny" if os.environ.get("BDD_HOOK_HOST") == "codex" or os.environ.get("PLUGIN_ROOT") else "ask"
     json.dump({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision,
@@ -55,8 +55,8 @@ def sign_or_deny(reason: str, ev: dict, root: str, rel: str, after: str | None) 
         {"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "ask",
-            "permissionDecisionReason": "HUMAN SIGNATURE NEEDED — approving this edit signs it as the human "
-                                        "(the agent cannot). Deny to send it back. " + reason,
+            "permissionDecisionReason": explain("HUMAN SIGNATURE NEEDED — approving this edit signs it as the human "
+                                                "(the agent cannot). Deny to send it back. " + reason, short=True),
         }},
         sys.stdout,
     )
@@ -68,7 +68,7 @@ def deny(reason: str) -> None:
         {"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": reason,
+            "permissionDecisionReason": explain(reason, short=True),
         }},
         sys.stdout,
     )

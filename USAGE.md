@@ -1241,3 +1241,25 @@ it. Before 3.5.33 it held one file. A law that also read a document (the prompt 
 - **Cache.** The verdict cache hashes every entry, so a cached GREEN goes stale when a named document changes.
 - **Name what the law reads.** The selector does not trace code. If your check reads a file, put that file in `path:`.
   A one-entry `path:` reads as before.
+
+### B41. Reading a code at the edge (t141)
+
+A hop edge names a rule by a short code. The code index tells you what each code means and where it is defined.
+
+- **The families.** `D#` a law, `I#` an invariant, `T#` an enforcement test, `L#` a lesson, `§B#` a section of this
+  manual, `S-…` a locked decision, and `AC#` and `C#` an acceptance criterion and a critic finding of the current slice.
+- **Look one up.** `bash tests/codes.sh D1 I14 T80` prints one `CODE<TAB>meaning<TAB>path:line` line per code. An
+  unknown code prints `UNKNOWN <code>` and the exit is 1.
+- **At the edge.** The Stop hook's messages and the `LOOP REFUSED` lines stay as they are, and a `Codes:` footer
+  follows them: one line per code, in order of first use, for example
+  `  I1  One hop per reply. GENERATE or EXECUTE of one stage — docs/cascade/product-e2e-gre-pipeline.md:32`. In
+  Claude Code the `path:line` opens the file at that line. The permission dialog gets one `Codes: I4 = …; I15 = …`
+  sentence with the meanings only.
+- **Two definitions.** An id that two files define (for example `S-SH1`) says `2 definitions; first: …` and names
+  the first file.
+- **Always current.** The index reads each meaning from the file that defines the code, each time. Change the source
+  line and the next message shows the new meaning.
+- **Checked.** `bash tests/codes.sh --check <file>` lists the codes in a file that do not resolve.
+  `tests/lint.sh` fails when a hook or `tests/loop.sh` prints a pipeline code (`I#`, `T#`, `§B#`, `S-…`) that the
+  index cannot resolve.
+- **Never a verdict.** If the index cannot load, the message prints with no explanation; no gate changes.

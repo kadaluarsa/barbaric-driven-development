@@ -14,18 +14,8 @@ a cap (10, or a `GOAL_CARRY_MAX` the human signs in the envelope) — see USAGE.
 
 ```
 GOAL_STAGE: 05b
-GOAL_SLICE: t140-docs-law-paths
+GOAL_SLICE: t141-code-index
 ```
-
-VALIDATOR: bash tests/ac/t140_docs_law_paths.sh
-VALIDATOR: bash tests/mutants.sh
-VALIDATOR: bash tests/ac/t66_affected_laws.sh
-VALIDATOR: bash tests/ac/t138_pr_law_check.sh
-VALIDATOR: bash tests/ac/t65_verdict_cache.sh
-VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400
-VALIDATOR: bash tests/lint.sh # standing
-VALIDATOR: bash tests/enforcement.sh # standing
-VALIDATOR: bash tests/regress.sh # standing
 
 ## Format
 
@@ -38,3 +28,12 @@ Only lines starting at column 0 are read. The examples below are indented, so no
 - `GOAL_SLICE` must be this hop's `CURRENT_SLICE`; a goal for another slice is refused.
 - Every in-force D# from `envelope.md` must appear as a validator (its `check:` command, verbatim) or be waived (I13).
 - Clear this file on send-back (I9): `bash tests/goal.sh reset`.
+VALIDATOR: bash tests/ac/t141_code_index.sh
+VALIDATOR: bash tests/mutants.sh
+VALIDATOR: bash tests/ac/t105_question_not_a_hop.sh
+VALIDATOR: bash tests/ac/t139_signed_settings.sh
+VALIDATOR: bash tests/ac/t80_carry_matching.sh
+VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400
+VALIDATOR: bash tests/lint.sh # standing
+VALIDATOR: bash tests/enforcement.sh # standing
+VALIDATOR: bash tests/regress.sh # standing

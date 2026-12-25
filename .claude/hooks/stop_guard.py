@@ -26,8 +26,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
-    from _common import (already_event, clear_nudges, git_dir, hopstate, hopstate_field, log, nudges_path, repo_root,
-                         wrote_this_prompt)
+    from _common import (already_event, clear_nudges, explain, git_dir, hopstate, hopstate_field, log, nudges_path,
+                         repo_root, wrote_this_prompt)
 except Exception:
     raise SystemExit(0)   # a Stop hook that always blocks traps the session; degrade to silent
 
@@ -52,6 +52,7 @@ def nudgecap_msg(text: str) -> str:
 def emit(to_agent: str = "", to_human: str = "") -> int:
     """End the stop: at most one JSON object on stdout, always exit 0. Nothing at all when both are empty."""
     out: dict = {}
+    to_agent, to_human = explain(to_agent), explain(to_human)   # t141: each code with its meaning and its line
     if to_agent and (os.environ.get("BDD_HOOK_HOST") == "codex" or os.environ.get("PLUGIN_ROOT")):
         # Codex requires decision=block to create a continuation; additionalContext alone is only context.
         out["decision"] = "block"

@@ -510,8 +510,8 @@ def main() -> int:
     # T143: docs/cascade/discovery-decisions.md is append-only; rewriting, deleting or reordering prior DECISION lines is denied.
     if rel == "docs/cascade/discovery-decisions.md" and current:
         after_dec = projected(ev["tool_name"], ti, current)
-        old_decs = [ln.rstrip() for ln in current.splitlines() if ln.lstrip().startswith("DECISION:")]
-        new_decs = [ln.rstrip() for ln in (after_dec or "").splitlines() if ln.lstrip().startswith("DECISION:")]
+        old_decs = [ln.strip() for b in EDIT_BLOCK.findall(current) for ln in b.splitlines() if ln.strip().startswith("DECISION:")]
+        new_decs = [ln.strip() for b in EDIT_BLOCK.findall(after_dec or "") for ln in b.splitlines() if ln.strip().startswith("DECISION:")]
         it = iter(new_decs)
         if after_dec is None or not all(item in it for item in old_decs):
             log(root, ACTOR, "DENY", f"{rel} — append-only rewrite or deletion of prior DECISION lines")

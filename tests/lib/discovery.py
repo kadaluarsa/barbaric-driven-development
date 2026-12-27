@@ -254,7 +254,7 @@ def finding_digest(payload: dict) -> str:
 
 
 def decision_raw_lines(text: str) -> list[str]:
-    return [ln.rstrip() for ln in text.splitlines() if ln.lstrip().startswith("DECISION:")]
+    return [ln.strip() for b in EDIT_RE.findall(text) for ln in b.splitlines() if ln.strip().startswith("DECISION:")]
 
 
 def is_subsequence(before: list[str], after: list[str]) -> bool:

@@ -172,3 +172,21 @@
   supported leads into t143 proposals. Measure review, promotion, decline, age and recurrence. Done when
   failure, missing history and zero findings are distinguishable, repeated runs avoid duplicates, untrusted
   text is safe, offline installs work and the existing nightly law proof and D1 budget remain intact.
+- opus-5-6-alignment-and-cold-resume: [feature] requested 2026-12-28. Align the BDD plugin with Claude Opus 5.6
+  (`claude-opus-5-6`, 1M context, always-on adaptive thinking, `output_config.effort` in `low|medium|high|xhigh|max`)
+  and close the cold-resume gap after power/internet interruptions or returning weeks later. (1) Extend `preserve.py`
+  and `tests/lib/recall.py` so a fresh `startup` session gets a bounded recall block (<=25 lines, timeout-guarded):
+  on an open hop (`GENERATE`/`EXECUTE`), emit the recall index + bounded dirty-worktree summary (`git status --short`)
+  + latest commit; on `CURRENT_HOP: NONE`, emit last slice, pending `AUTOPILOT:` entries, dirty files, and last 3
+  commits; silent outside a cascade repo. (2) Add an Opus 5.6 capability profile in `tests/lib/effort.py`
+  (`low|medium|high|xhigh|max`, always-on adaptive thinking) mapping routine `EXECUTE` to `medium` and complex/long-horizon
+  high-risk work to `high`/`xhigh`, preserving all existing T93 invariants and red twins. Update
+  `docs/cascade/product-e2e-gre-pipeline.md` (and seam defaults) to recommend staying on Opus 5.6 (`medium` EXECUTE,
+  `high`/`xhigh` complex GENERATE/debugging) instead of Opus->Sonnet handoffs, avoiding unnecessary prompt-cache busts
+  and `switch.sh` multi-builder triggers. (3) Prefer outcome-oriented 05b specs (Goal + Constraints + D# laws + Frozen
+  Oracle), instruct EXECUTE to rely on `bash tests/loop.sh` as the single verification command, and commit small
+  crash-safe checkpoints during long runs. Keep all Layer 0/1 hard gates, D# laws + red twins, frozen oracles, `loop.sh`,
+  T79, `regress.sh`, `audit.sh`, `<EDIT>` protection, `AUTOPILOT:`, and `watchdog.py` unchanged. Done when cold `startup`
+  orientation passes on open hops and `NONE` (silent outside cascade repos), `tests/effort.sh` resolves Opus 5.6
+  profiles and rejects red-twin invalid/downgraded mappings, conductor docs reflect Opus 5.6 single-model calibration
+  and checkpointing without weakening Layer 0/1 gates or D1 budget, and T85, T90, T93, and `bash tests/barbar.sh` pass.

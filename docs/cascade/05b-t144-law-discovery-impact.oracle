@@ -1,0 +1,4 @@
+# t144-law-discovery-impact frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+705953ccafaaef80c4b08180034dc738ed11af5333d67f95d4e51287ea6764dd  tests/ac/t144_discovery_impact.sh
+run: bash tests/ac/t144_discovery_impact.sh
+run: bash tests/mutants.sh

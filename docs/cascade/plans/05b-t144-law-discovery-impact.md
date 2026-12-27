@@ -4,9 +4,8 @@
 
 Deliver the [T144 contract](../05b-t144-law-discovery-impact.md) by adding
 `bash tests/discovery.sh impact --plan [--head | --edge]` and plan-impact disposition validation in
-`tests/lib/discovery.py`, reusing `tests/lib/laws.py`, `tests/lib/affected.py`, and
-`tests/lib/watchdog.py` without modifying existing `affected.py` selection verdicts or prompt-hook
-output (D1).
+`tests/lib/discovery.py`, reusing `tests/lib/laws.py` and `tests/lib/affected.py` without modifying
+`tests/lib/affected.py` or prompt-hook output (D1).
 
 ## In scope this execute
 
@@ -14,25 +13,32 @@ output (D1).
   `docs/cascade/regress.md` and brief archival, write `docs/cascade/goal.md` with the validators
   below, and confirm `bash tests/ac/t144_discovery_impact.sh` fails before implementation.
 - [ ] Extend `tests/lib/discovery.py` with:
-  - plan path extraction (`## In scope this execute` from `docs/cascade/plans/05b-<slug>.md` or
-    `docs/cascade/05b-<slug>.md`) failing closed when missing or empty;
-  - Gradle module dependency tracing via `affected.module_map`, `owner`, `closure`, `module_of`
-    (with materialized snapshot temp dir for `--head`/`--edge`, cycle-safe forward + reverse
-    traversal, `missing-map` unknown for non-Gradle or map errors, and `unmapped-path` unknown);
+  - strict planned-path extraction (`## In scope this execute` from `docs/cascade/plans/05b-<slug>.md`
+    or `docs/cascade/05b-<slug>.md`, filtering out non-path tokens like `D1` or `validate()`, failing
+    closed when missing or empty);
+  - hop-opening base resolution (falling back to `HEAD` + `ambiguous-status` unknown on shallow
+    repos in `impact --plan`, keeping T142 `due()` fail-closed in `review`);
+  - Gradle module dependency tracing via `affected.module_map`, `owner`, `closure`, `module_of`,
+    `is_build_logic` run in repo root (checking snapshot/worktree build-file parity on `--head`/`--edge`,
+    cycle-safe forward + reverse traversal, `missing-map` unknown for non-Gradle/failed/diverged maps,
+    and `unmapped-path` unknown);
   - strict accepted-vs-draft classification via `envelope.md` `## Accepted artifacts` `<EDIT>` and
-    hop-state git history (emitting `ambiguous-status` unknown on shallow repos);
-  - static (zero-execution) matching across active laws/shards, accepted/draft prior specs, locked
-    decisions, signed discovery decisions, `docs/cascade/regress.md` commands, T143 pending
-    proposals, and advisory text hints;
-  - deterministic row IDs, sorting, 100-row cap with `truncated` unknown, `input_digest`, and
+    hop-state git history (`EXECUTE -> NONE`/other slice = accepted; `EXECUTE -> GENERATE` send-back =
+    draft; shallow history = `ambiguous-status` unknown);
+  - zero-execution static matching across active laws/shards, accepted/draft prior specs, locked
+    decisions, signed discovery decisions, `docs/cascade/regress.md` commands, static T143 pending
+    proposals (`execute_laws=False`), and advisory text hints;
+  - deterministic row IDs, explicit `confidence_rank` (`direct < dependency < unknown < hint`),
+    100-row cap dropping hints first with `truncated` unknown, `input_digest`, and
     `impact --plan [--head | --edge]` CLI output;
-  - `validate()` integration checking `impact.digest` and required dispositions for `direct`,
-    `dependency` and `unknown` rows when a plan or `impact` block is present, keeping T142/T143
-    plan-less fixtures unchanged.
+  - `validate()` integration checking `impact.digest` and dispositions across `review`, `--head`,
+    and `--edge` (requiring `subject` on `finding`, law citation in `laws` on law `covered`,
+    disallowing `unrelated` on critical pending proposals, requiring `scope_reviewed` on unknowns),
+    keeping T142/T143 plan-less fixtures unchanged.
 - [ ] Document `impact --plan` and `impact.dispositions` in `USAGE.md`.
 - [ ] Run `bash tests/loop.sh` until `LOOP 5/5` (with `t144_discovery_impact.sh`, `mutants.sh`,
-  `D1`, `lint.sh`, `enforcement.sh`), also verify `t142_discovery.sh`, `t143_discovery_decisions.sh`,
-  and `t66_affected_laws.sh`, check `bash tests/scorecard.sh` and `git diff`, and commit.
+  `D1`, `lint.sh`, `enforcement.sh`), verify `t142_discovery.sh`, `t143_discovery_decisions.sh`, and
+  `t66_affected_laws.sh`, check `bash tests/scorecard.sh` and `git diff`, and commit.
 
 ## Out of scope this execute
 
@@ -54,8 +60,8 @@ bash tests/enforcement.sh
 
 ## Risks / UNKNOWNs that still block
 
-None. Keep `tests/lib/discovery.py` impact helpers concise with every branch exercised by
-`tests/ac/t144_discovery_impact.sh` so `tests/mutants.sh` kills 100% of sampled mutations.
+None. Keep `tests/lib/discovery.py` impact helpers concise so `tests/mutants.sh` kills 100% of
+sampled mutations against the frozen oracle.
 
 ## Ask of you
 

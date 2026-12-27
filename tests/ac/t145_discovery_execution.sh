@@ -254,6 +254,7 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.copytree(installed / folder, repo / folder)
     for name in ("critique", "diverge"):
         (repo / f"tests/{name}.sh").write_text("exit 0\n")
+    (repo / "tests/mutants.sh").unlink()
     run("git", "config", "core.hooksPath", ".githooks", cwd=repo)
 
     docs = repo / "docs/cascade"
@@ -361,9 +362,9 @@ with tempfile.TemporaryDirectory() as tmp:
     #      stop_hook_active=True (C10) + T143 decision reuse + advisory
     # =========================================================================
     (repo / "retry/src/retry.py").write_text("def run_retry():\n    debit_again()\n    return 'ok'\n")
-    write_goal(repo, "retry-exec", ["bash tests/ac/retry_ac.sh", "echo law-d7"])
+    write_goal(repo, "retry-exec", ["bash tests/ac/retry_ac.sh", "echo law-d7", "echo law-d8", "echo law-d9"])
     git_commit(repo, "add second debit inside planned file")
-    run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 2/2")
+    run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 4/4")
 
     hdr1, rows1 = parse_diff_impact(run("bash", "tests/discovery.sh", "impact", "--diff", cwd=repo))
     pb_rows = [r for r in rows1 if r["rel"] == "planned-behavior" and r["target"] == "retry/src/retry.py"]
@@ -388,8 +389,8 @@ with tempfile.TemporaryDirectory() as tmp:
     run("git", "add", "docs/cascade/hop-state.md", cwd=repo)
     run("bash", "tests/discovery.sh", "review-exec", "--edge", cwd=repo, ok=False, needle="execution-review")
     run("bash", ".githooks/pre-commit", cwd=repo, ok=False, needle="discovery", extra_env={"CASCADE_HUMAN": "1"})
-    run("git", "checkout", "--", "docs/cascade/hop-state.md", cwd=repo)
     run("git", "reset", "-q", "HEAD", "--", "docs/cascade/hop-state.md", cwd=repo)
+    run("git", "checkout", "--", "docs/cascade/hop-state.md", cwd=repo)
 
     # C1: planned-behavior attestation omitting evidence OR citing an unchanged line fails closed!
     exec_rev = docs / "05b-retry-exec-execution-review.md"
@@ -434,7 +435,7 @@ with tempfile.TemporaryDirectory() as tmp:
         }),
     ))
     git_commit(repo, "commit execution review with critical finding")
-    run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 2/2")
+    run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 4/4")
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="double-debit")
     ag, _, raw = stop_hook(repo)
     if "signed edges remain" in raw or "double-debit" not in ag.lower():
@@ -522,7 +523,7 @@ with tempfile.TemporaryDirectory() as tmp:
         findings=[],
     ))
     git_commit(repo, "commit clean execution review")
-    run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 2/2")
+    run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 4/4")
 
     # Parity across worktree, --head, and --edge
     hdr2_wt, _ = parse_diff_impact(run("bash", "tests/discovery.sh", "impact", "--diff", cwd=repo))
@@ -530,8 +531,8 @@ with tempfile.TemporaryDirectory() as tmp:
     (docs / "hop-state.md").write_text(hs_exec.replace("CURRENT_HOP: EXECUTE", "CURRENT_HOP: NONE"))
     run("git", "add", "docs/cascade/hop-state.md", cwd=repo)
     hdr2_ed, _ = parse_diff_impact(run("bash", "tests/discovery.sh", "impact", "--diff", "--edge", cwd=repo))
-    run("git", "checkout", "--", "docs/cascade/hop-state.md", cwd=repo)
     run("git", "reset", "-q", "HEAD", "--", "docs/cascade/hop-state.md", cwd=repo)
+    run("git", "checkout", "--", "docs/cascade/hop-state.md", cwd=repo)
     for k in ("design_digest", "inputs_digest", "diff_digest", "impact_digest"):
         if not (hdr2_wt[k] == hdr2_hd[k] == hdr2_ed[k]):
             sys.exit(f"FAIL AC2 digest {k} mismatch across worktree/head/edge: {hdr2_wt[k]} / {hdr2_hd[k]} / {hdr2_ed[k]}")
@@ -551,7 +552,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (docs / "regress.md").write_text(reg_orig)
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, needle="PASS")
     git_commit(repo, "review-only wording polish")
-    run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 2/2")
+    run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 4/4")
 
     # C9: Mode-only post-review edit (chmod +x) invalidates diff_digest
     (repo / "retry/src/retry.py").chmod(0o755)
@@ -583,7 +584,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # Staged-only index edit (worktree restored!) caught by --edge and pre-commit
     run("git", "add", "retry/src/retry.py", cwd=repo)
-    run("git", "checkout", "--", "retry/src/retry.py", cwd=repo)
+    (repo / "retry/src/retry.py").write_text("def run_retry():\n    return 'ok-unchanged'\n")
     (docs / "hop-state.md").write_text(hs_exec.replace("CURRENT_HOP: EXECUTE", "CURRENT_HOP: NONE"))
     run("git", "add", "docs/cascade/hop-state.md", cwd=repo)
     run("bash", "tests/discovery.sh", "review-exec", "--edge", cwd=repo, ok=False, needle="diff_digest")
@@ -836,18 +837,21 @@ with tempfile.TemporaryDirectory() as tmp:
         design_doc("drift-slice", ["retry/src/retry.py:1"], ["D7"], dp_hdr, dp_rows)
         + "\n## In scope this execute\n\n- `retry/src/retry.py`\n"
     )
+    (drift_clone / "tests/ac/drift_ac.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
+    (drift_clone / "tests/ac/drift_ac.sh").chmod(0o755)
+    run("bash", "tests/oracle.sh", "--write", "--run", "bash tests/ac/drift_ac.sh", "tests/ac/drift_ac.sh", cwd=drift_clone)
     git_commit(drift_clone, "commit drift-slice design", no_hooks=True)
     d_hs.write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: drift-slice\n\n<EDIT>\nAUTOPILOT: 05b drift-slice, 05b next-slice\n</EDIT>\n")
     git_commit(drift_clone, "open EXECUTE drift-slice", human=True, no_hooks=True)
     (drift_clone / "retry/src/retry.py").write_text("def run_retry():\n    return 'drift-test'\n")
-    write_goal(drift_clone, "drift-slice", ["true", "echo law-d7"])
+    write_goal(drift_clone, "drift-slice", ["bash tests/ac/drift_ac.sh", "echo law-d7", "echo law-d8", "echo law-d9"])
     git_commit(drift_clone, "edit retry.py in drift-slice")
     dhdr, drows = parse_diff_impact(run("bash", "tests/discovery.sh", "impact", "--diff", cwd=drift_clone))
     (drift_clone / "docs/cascade/05b-drift-slice-execution-review.md").write_text(
         exec_doc("drift-slice", dhdr, drows, ["retry/src/retry.py:2"], ["D7"])
     )
     git_commit(drift_clone, "commit valid execution review not listed in plan")
-    run("bash", "tests/loop.sh", cwd=drift_clone, needle="LOOP 2/2")
+    run("bash", "tests/loop.sh", cwd=drift_clone, needle="LOOP 4/4")
     run("bash", "tests/discovery.sh", "review-exec", cwd=drift_clone, needle="PASS")
     ag, _, _ = stop_hook(drift_clone)
     if "DRIFT REFUSED" not in ag or "05b-drift-slice-execution-review.md" not in ag:
@@ -873,13 +877,15 @@ with tempfile.TemporaryDirectory() as tmp:
     # 5c: Loop failure blocks independently even when execution review is valid
     loop_clone = Path(tmp) / "loop-clone"
     shutil.copytree(repo, loop_clone)
-    write_goal(loop_clone, "expand-exec", ["false", "echo law-d7", "echo law-d8", "echo law-d9"])
+    write_goal(loop_clone, "expand-exec", ["bash tests/ac/expand_ac.sh", "false", "echo law-d7", "echo law-d8", "echo law-d9"])
     run("bash", "tests/loop.sh", cwd=loop_clone, ok=False, needle="FAIL  false")
     run("bash", "tests/discovery.sh", "review-exec", cwd=loop_clone, needle="PASS")
+    autopilot_check(loop_clone, "GENERATE", "05b", "next-slice", ok=False, needle="loop.sh is not n/n")
+    lc_hs = loop_clone / "docs/cascade/hop-state.md"
+    lc_hs.write_text(re.sub(r"^AUTOPILOT:.*$", "AUTOPILOT:", lc_hs.read_text(), flags=re.M))
     ag, _, _ = stop_hook(loop_clone)
     if "without evidence" not in ag.lower() and "loop.sh" not in ag.lower():
         sys.exit(f"FAIL AC5 failing loop must still block stop_guard independently: {ag}")
-    autopilot_check(loop_clone, "GENERATE", "05b", "next-slice", ok=False, needle="loop.sh is not n/n")
 
     # 5d: pre-commit tripwire proves review-exec --edge runs BEFORE CASCADE_HUMAN=1
     trip_clone = Path(tmp) / "trip-clone"
@@ -893,7 +899,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (trip_clone / "docs/cascade/05b-expand-exec-execution-review.md").unlink()
     t_hs = trip_clone / "docs/cascade/hop-state.md"
     t_hs.write_text(t_hs.read_text().replace("CURRENT_HOP: EXECUTE", "CURRENT_HOP: NONE"))
-    run("git", "add", "-A", cwd=trip_clone)
+    run("git", "add", "docs/cascade/hop-state.md", "docs/cascade/05b-expand-exec-execution-review.md", cwd=trip_clone)
     out_bad = run("bash", ".githooks/pre-commit", cwd=trip_clone, ok=False, needle="discovery")
     if "REACHED_AUTH" in out_bad:
         sys.exit("FAIL AC5 pre-commit reached CASCADE_HUMAN=1 before review-exec --edge refused")
@@ -941,6 +947,8 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.copytree(installed / folder, old_repo / folder)
     (old_repo / "tests/discovery.sh").unlink()
     (old_repo / "tests/lib/discovery.py").unlink()
+    (old_repo / "tests/oracle.sh").unlink()
+    (old_repo / "tests/lib/oracle.py").unlink()
     run("git", "config", "core.hooksPath", ".githooks", cwd=old_repo)
     (old_repo / "docs/cascade").mkdir(parents=True)
     (old_repo / ".gitignore").write_text(".cascade/\n")

@@ -64,7 +64,7 @@ flowchart LR
   "reason": "D1 prompt budget is untouched because seam.py is not modified. Prospective exec_due checks one exact opening-commit marker (tests/discovery.sh and tests/lib/discovery.py containing review-exec) so pre-T145 repos and plugin-mode skew stay n/a while due hops fail closed even when a plan is omitted. Current-pack fixtures in tests/enforcement.sh and t81_autopilot_edge_envelope.sh are updated in scope without weakening assertions.",
   "findings": [],
   "impact": {
-    "digest": "ea252fdb13a8635236ac9591614d607cd43be3e6fe1287a2a7920caebb3dde55",
+    "digest": "312527f4920ac31cf49928d4cdbb5878a0305f7ec751c31462831ecde5fc7b80",
     "dispositions": {
       "IMP-10c13947": {
         "status": "covered",
@@ -78,13 +78,17 @@ flowchart LR
         "status": "covered",
         "reason": "T145 reuses T144 planned-impact helpers to compare observed diffs against the frozen plan while keeping impact --plan and t144_discovery_impact.sh unchanged."
       },
+      "IMP-fbab12cf": {
+        "status": "covered",
+        "reason": "docs/cascade/regress.md:206 runs tests/ac/t144_discovery_impact.sh, whose historical hist-acc seed commit is updated in scope so every existing T144 assertion remains green."
+      },
       "IMP-3ab4480f": {
         "status": "covered",
         "reason": "docs/cascade/regress.md:31 runs tests/ac/t81_autopilot_edge_envelope.sh, whose current-pack EXECUTE 05b fixture is updated in scope so every existing T81 assertion remains green."
       },
       "UNK-18a8d59b": {
         "status": "scope_reviewed",
-        "reason": "The pack repo is non-Gradle; all planned paths (discovery.py, pre-commit, stop_guard.py, autopilot.py, tests/enforcement.sh, t81_autopilot_edge_envelope.sh, USAGE.md, and T145's execution review) were reviewed manually."
+        "reason": "The pack repo is non-Gradle; all planned paths (discovery.py, pre-commit, stop_guard.py, autopilot.py, tests/enforcement.sh, t81_autopilot_edge_envelope.sh, t144_discovery_impact.sh, USAGE.md, and T145's execution review) were reviewed manually."
       },
       "UNK-9e7a0cee": {
         "status": "scope_reviewed",

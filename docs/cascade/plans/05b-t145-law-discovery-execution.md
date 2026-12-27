@@ -46,9 +46,9 @@ scope, frozen-oracle, loop, send-back, cancellation, or D1 prompt-budget enforce
 - [ ] Update `tests/lib/autopilot.py` to enforce `review-exec` on `EXECUTE 05b -> next` against the
   pre-edge hop state (checking the opening commit via git before failing closed on a missing reader)
   while keeping t130 autopilot send-back (`EXECUTE X -> GENERATE X`) unblocked.
-- [ ] Update current-pack EXECUTE 05b fixtures in `tests/enforcement.sh` and
-  `tests/ac/t81_autopilot_edge_envelope.sh` so due T145 fixtures carry a slice plan and execution
-  review without weakening any existing assertion.
+- [ ] Update current-pack EXECUTE 05b fixtures in `tests/enforcement.sh`,
+  `tests/ac/t81_autopilot_edge_envelope.sh`, and `tests/ac/t144_discovery_impact.sh` so due T145
+  fixtures carry a slice plan and execution review without weakening any existing assertion.
 - [ ] Document `impact --diff`, `review-exec`, the separate execution review file schema, plan
   allowlisting, and the two-step abandon/send-back workflow in `USAGE.md`.
 - [ ] Author and commit `docs/cascade/05b-t145-law-discovery-execution-review.md` reconciling this

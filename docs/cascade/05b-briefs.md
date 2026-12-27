@@ -161,3 +161,34 @@
   meaning changes in its source file prints the new meaning with no other edit; D1 stays green; the frozen oracle
   fails on the tree before the slice. Out of scope (a later slice): permalinks with inline previews in the PR body,
   and hover tooltips in the canvas.
+- t142-law-discovery-review: [feature] Level 1, first of six. Read [t142](law-discovery-spec.md#t142).
+  Require a structured risk review on new 05b designs through one reader shared by git, Stop and autopilot.
+  Verify the slice, scenario, cited files and laws, reasoning and findings against the reviewed snapshot.
+  Halt on conflicts and unresolved critical risks. Done when a justified zero-proposal review passes, missing,
+  stale, malformed or unstaged-only evidence fails, and upgrades preserve historical slices and recovery paths.
+  Cover installed packs and keep D1 green. No automatic law edits or proposal quota.
+- t143-law-discovery-decisions: [feature] Level 1, after t142. Read [t143](law-discovery-spec.md#t143).
+  Project pending proposals from committed reviews and human-owned append-only decisions. Bind each resolution
+  to the exact property, risk and evidence. Done when a duplicate retains both sources, a forged or stale
+  approval fails, a signed decision resolves only its finding, and a decline cannot override a law. Advisory
+  findings remain visible without blocking. Preserve decisions across repeated /barbar init runs.
+- t144-law-discovery-impact: [feature] Level 2, after t143. Read [t144](law-discovery-spec.md#t144).
+  Trace planned paths and module dependencies to existing features, law shards, decisions, regressions and
+  pending proposals. Require a disposition for direct and dependency matches. Done when a retry plan reaches
+  the ledger and cancellation evidence, an omitted match fails, text hints stay advisory and incomplete maps
+  require explicit scope review. Preserve the existing full fallback and support non-Gradle projects.
+- t145-law-discovery-execution: [feature] Level 2, after t144. Read [t145](law-discovery-spec.md#t145).
+  Reconcile planned risks with the final implementation at EXECUTE acceptance. Bind a separate review to the
+  actual diff and decision inputs. Done when an undisclosed new interaction, stale review or critical finding
+  blocks acceptance even with a passing loop, an unchanged scope can pass with evidence and an oracle change
+  requires send-back. Test manual and automatic edges, renames, deletions and same-file behavior changes.
+- t146-law-discovery-history: [feature] Level 3, after t145. Read [t146](law-discovery-spec.md#t146).
+  Produce a deterministic offline report of recurring product risks across distinct completed slices. Link
+  reviews, regression evidence, send-backs and survivor references. Separate explicit properties from hints.
+  Done when retries count once, two slices qualify, unrelated properties stay separate, new evidence reopens
+  a dismissed lead and shallow history is marked incomplete. No writes, model calls or new gate.
+- t147-law-discovery-nightly: [feature] Level 3, after t146. Read [t147](law-discovery-spec.md#t147).
+  Deliver a separate read-only nightly summary and artifact, plus a local review path for agents to turn
+  supported leads into t143 proposals. Measure review, promotion, decline, age and recurrence. Done when
+  failure, missing history and zero findings are distinguishable, repeated runs avoid duplicates, untrusted
+  text is safe, offline installs work and the existing nightly law proof and D1 budget remain intact.

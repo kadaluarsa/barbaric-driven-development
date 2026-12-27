@@ -26,12 +26,13 @@ and one Python standard-library reader. Keep every existing ownership and readin
   the optional-script skip logic. Keep timeouts and actionable diagnostics. Use committed
   pre-edge state at automatic readiness. Preserve all unrelated gates.
 - [ ] In .githooks/pre-commit run the edge check before the first human shortcut, returning immediately on refusal and respecting the
-  actual index. Verify manual and automatic paths independently. Run AC4–7 including a staged
+  actual index. Verify manual and automatic paths independently. Run AC4–8 including a staged
   omission with a clean working copy. Ensure failed checks cannot consume signature tokens.
-  Check for a staged hop-state file change first. If the file is absent in both snapshots,
-  check the envelope instead. Creation or removal already counts as a hop-state file change.
-  This removes the redundant condition exposed by survivor `27ce1792`. Verify all three
-  cases and rerun the mutation gate on the resulting diff.
+  Run `git diff --cached --quiet -- docs/cascade/hop-state.md`. Exit 1 invokes discovery
+  immediately for creation, edits or removal. On exit 0 inspect only the index for that path.
+  Only if absent, check the staged envelope diff and invoke discovery on change. Fail closed
+  on Git errors. Exercise all transitions and rerun the mutation gate to verify that removing
+  the redundant HEAD lookup resolves survivor `27ce1792`.
 - [ ] Update tests/enforcement.sh fixture setup to copy the wrapper alongside the reader in
   current-pack fixtures. Give T27 checkout and other newly subject positive fixtures real
   tracked evidence and a valid review. Preserve the original missing-spec diagnostic alongside

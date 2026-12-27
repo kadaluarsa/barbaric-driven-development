@@ -21,14 +21,15 @@ After T142 all paths call one reader. Authorization and existing checks remain i
 
 ```mermaid
 flowchart LR
-  Worktree --> Review[Review evidence]
-  HEAD --> Review
-  Index --> Review
-  Review -->|invalid, critical or conflict| Block[Explain and stop]
-  Review -->|valid| Existing[Keep all existing gates]
-  Existing --> Stop
-  Existing --> Autopilot
-  Existing --> Git
+  Worktree --> W[CLI and Stop review]
+  HEAD --> H[Autopilot review]
+  Index --> I[Pre-commit review against HEAD opening]
+  W -->|valid or n/a| Stop[Return to CLI or Stop gates]
+  H -->|valid or n/a| Auto[Continue autopilot gates]
+  I -->|valid or n/a| Git[Continue ownership checks]
+  W & H & I -->|invalid, critical or conflict| Block[Explain and stop]
+  NA[Non-05b or legacy opening] -. n/a .-> W & H & I
+  Cancel[Cancellation or send-back] -. n/a .-> Git
 ```
 
 ## Benefits and trade-offs
@@ -69,9 +70,11 @@ flowchart LR
    submodules, deleted or untracked targets. Read only the selected snapshot. Parse the envelope
    and shards together via tests/lib/laws.py. Missing envelope, duplicate IDs, unreadable
    registry or unknown/inactive citations fail. Empty registry is legitimate.
-3. Clear allows no uncovered risk. Covered requires in-force IDs and cites their protection in
-   examined and reason. Both require empty findings. Conflict requires a cited law and names
-   the conflicting step in interaction. Always refuse it. Proposed requires nonempty findings.
+3. Clear and covered require empty findings. Covered and conflict require at least one
+   in-force law ID. Conflict always blocks. The author and critic judge whether clear leaves
+   no uncovered risk, whether examined and reason show how the cited protection covers the
+   interaction, and whether a conflict identifies the offending step in interaction.
+   The reader validates fields and references. Proposed requires nonempty findings.
    Each has unique subject, severity (advisory or critical), property, sequence, impact,
    evidence (same rules as examined), check and twin strings. Treat these as inert text.
    Advisory passes. Any critical finding blocks until redesign or a revised review citing a
@@ -102,12 +105,12 @@ fallible. Include the discovery section explicitly in the 05b critic instruction
 
 | ID | Observable evidence in tests/ac/t142_discovery.sh |
 |---|---|
-| AC1 | Installed review passes clear and covered. Missing, duplicate, malformed or wrong-slice evidence fails by field. |
-| AC2 | Shard lookup succeeds. Unknown IDs, duplicate declarations, out-of-range or signed line numbers, traversal and symlinks fail. |
-| AC3 | Advisory succeeds without running its text. Missing twin, contradiction, conflict and critical fail. |
+| AC1 | Installed review passes clear and covered. Missing or unknown fields, duplicate keys, malformed or oversized JSON, boolean version and wrong-slice evidence fails by field. |
+| AC2 | Shard lookup succeeds. Unknown or inactive IDs, duplicate declarations, out-of-range or signed line numbers, traversal and symlinks fail. |
+| AC3 | Advisory succeeds without running its text. Duplicate subjects, invalid evidence, missing twin, contradiction, conflict and critical fail. |
 | AC4 | Stop and autopilot reject missing evidence. A working-only repair cannot clear HEAD. A committed repair passes even when unrelated gate scripts are absent. |
 | AC5 | The hook refuses invalid staged contents or indexed symlinks even with a valid HEAD and working copy. A clean edge passes. A different slice requires its own committed GENERATE opening. |
-| AC6 | Missing reader blocks readiness. Non-05b returns n/a. An older opening survives an upgrade. Both a fresh opening and a send-back require a committed opening. Cancellation stays available through ownership checks if the module is unavailable. |
+| AC6 | Missing reader blocks readiness. Non-05b returns n/a. An older opening survives an upgrade. A fresh opening and a direct same-slice EXECUTE to GENERATE send-back require review. A shallow clone hiding the opening fails until history is fetched. Cancellation stays available through ownership checks if the module is unavailable. |
 | AC7 | On a manual edge, rejection precedes the authorization boundary. A valid review still reaches ownership checks. |
 | AC8 | An unsupported CLI option, a JSON fence outside the section and a non-JSON fence inside it each fail with a diagnostic. |
 

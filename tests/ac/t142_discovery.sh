@@ -98,14 +98,23 @@ with tempfile.TemporaryDirectory() as tmp:
     auto(True)
     check(block())
     run("bash","tests/discovery.sh","review","--unknown",ok=False,needle="usage:")
-    check(block(verdict="covered",laws=["D7"]))
-    for key,val in [("version",2),("phase","build"),("slice","other"),("examined",[]),
+    check(block(verdict="covered", laws=["D7"],
+                examined=["ledger.txt:1", "docs/cascade/laws/ledger.md:1"],
+                reason="D7 protects receipt immutability. The retry only reads the saved receipt."))
+    for key,val in [("version",2),("version",True),("phase","build"),("slice","other"),("examined",[]),
                     ("examined",["ledger.txt:2"]),("examined",["ledger.txt:+1"]),
                     ("examined",["../ledger.txt:1"]),
                     ("examined",["alias:1"]),("interaction"," "),("reason","TODO"),
                     ("laws",["D8"]),("verdict","maybe"),("findings",["bogus"])]:
         check(block(**{key:val}),key)
     check("", "discovery")
+    check(block().replace('{"version"', '{bad "version"'), "discovery")
+    check(block().replace('"version": 1, ', ''), "version")
+    check(block(approved=True), "approved")
+    check(block(reason="x" * 16384), "16 KiB")
+    shard.write_text(law + "D8 | Draft constraint | true | TODO\n")
+    check(block(verdict="covered", laws=["D8"]), "laws")
+    shard.write_text(law)
     discovery_heading, review_json = block().split("\n", 1)
     check("## Example\n"+review_json+discovery_heading+"\n", "JSON fence")
     check(block().replace("```json", "```text"), "JSON fence")
@@ -113,11 +122,16 @@ with tempfile.TemporaryDirectory() as tmp:
     check(block().replace('{"version"', '{"version": 1, "version"'),"duplicate")
     check(block(verdict="proposed"),"findings")
     check(block(verdict="covered"),"laws")
-    check(block(verdict="conflict",laws=["D7"]),"conflict")
+    conflict = block(verdict="conflict", laws=["D7"],
+                     interaction="Step 2 overwrites a stored receipt after a timeout.",
+                     reason="The overwrite violates D7 receipt immutability.")
+    check(conflict,"conflict")
     finding=dict(subject="retry-debit",severity="advisory",property="Replays produce one notification",
                  sequence="A timeout repeats delivery",impact="Duplicate notice",evidence=["ledger.txt:1"],
                  check="touch EXECUTED",twin="Disable suppression")
     check(block(verdict="proposed",findings=[finding]))
+    check(block(verdict="proposed",findings=[finding, finding]), "duplicate subject")
+    check(block(verdict="proposed",findings=[dict(finding,evidence=["ledger.txt:2"])]), "evidence")
     check(block(findings=[finding]),"findings")
     check(block(verdict="proposed",findings=[dict(finding,twin="")]),"twin")
     check(block(verdict="proposed",findings=[dict(finding,severity="critical")]),"critical")
@@ -125,7 +139,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (docs/"envelope.md").write_text(law)
     check(block(),"duplicate")
     (docs/"envelope.md").write_text("")
-    spec.write_text(block(verdict="conflict",laws=["D7"]))
+    spec.write_text(conflict)
     commit()
     spec.write_text(block())
     auto(True,"conflict")
@@ -141,6 +155,23 @@ with tempfile.TemporaryDirectory() as tmp:
     hs.write_text(before)
     commit()
     stop(False)
+    auto(False)
+    # A depth-one checkout hides the opening. Fetching history restores the valid verdict.
+    shallow = Path(tmp)/"shallow"
+    run("git","clone","--quiet","--no-local","--depth","1",str(repo),str(shallow))
+    run("bash","tests/discovery.sh","review",cwd=shallow,ok=False,needle="incomplete history")
+    run("git","fetch","--unshallow",cwd=shallow)
+    run("bash","tests/discovery.sh","review",cwd=shallow,needle="PASS")
+    # Send the same slice back directly. A previous green review cannot cover a missing one.
+    hs.write_text(after)
+    commit()
+    hs.write_text(before)
+    spec.write_text("# Sent back for revised review\n")
+    commit()
+    stop(True)
+    auto(True)
+    spec.write_text(block())
+    commit()
     auto(False)
     # Existing gates no longer installed are optional, discovery still runs.
     optional = [repo/f"tests/{name}.sh" for name in ("critique","diverge","oracle")]

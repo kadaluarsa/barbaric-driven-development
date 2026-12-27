@@ -590,10 +590,8 @@ def compute_plan_impact(snap: Snapshot, slug: str) -> dict:
     # Laws & shards
     root_s = str(Path.cwd())
     for rec in active_recs:
-        rel_src = os.path.relpath(rec["source"], os.path.dirname(os.path.dirname(os.path.dirname(rec["source"])))) if "docs/cascade/" in rec["source"] else ENVELOPE
-        gpaths = [ep for ep, _ in laws.path_entries(rec["path"])] + [
-            x for cmd in [rec["check"]] + rec["breaks"] for x in _cmd_paths_and_mods(cmd, snap)[0] if x in snap.files
-        ]
+        rel_src = rec["source"][rec["source"].index("docs/cascade/"):] if "docs/cascade/" in rec["source"] else ENVELOPE
+        gpaths = [ep for ep, _ in laws.path_entries(rec["path"])]
         lmod, _ = affected.module_of(rec["check"], root_s)
         law_mods = ({lmod} if lmod else set()) | {
             m for gp in gpaths for m, (d, _) in (projects or {}).items() if _in_dir(gp, d)

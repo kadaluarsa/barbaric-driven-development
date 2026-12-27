@@ -145,22 +145,6 @@
   `bash tests/inv/D1_context_budget.sh --grow 400` stays green. The frozen oracle fails on the tree before the slice.
   Out of scope: automatic signing, an LLM step, a gate that reads patterns, prompt-hook changes beyond the existing
   lesson recall (D1).
-- t141-code-index: [feature] requested 2026-12-24 (human). At a hop edge, BDD names a rule or a result by its code
-  only (`D1`, `I14`, `T80`, `AC4`, `C7`, `L4`, `§B40`, `S-AL3`), so the human reviewer must open several files to know
-  what a line means before signing; the edge becomes slow, or a rubber stamp. Fix: one code index (`tests/codes.sh`,
-  one definition in `tests/lib/codes.py`) maps each code family (`D#` laws, `I#` invariants, `T#` enforcement tests,
-  `AC#` acceptance criteria of the current slice, `C#` critic findings, `L#` lessons, `§B#` USAGE sections, `S-…`
-  locked decisions) to its one-line meaning and its `path:line`, read from the files that define it (nothing is
-  copied by hand). `bash tests/codes.sh <code>…` prints `CODE  meaning  path:line`; `--check <text>` lists every code
-  in a text that the index cannot resolve. The edge output prints `CODE (meaning) path:line` in place of a bare code:
-  the Stop hook's edge and refusal lines, `tests/loop.sh` FAIL lines, `tests/dsharp_strength.sh`, `tests/audit.sh`
-  and the AUTOPILOT HALT block; on a terminal that supports it the location is an OSC 8 link, else plain text. The
-  permission dialog's reason text gets the meaning only. The prompt hook stays inside D1 (no growth is signed).
-  Done when: every code that those outputs print resolves (`--check` over their output in this repo is empty); an
-  unknown code fails `tests/lint.sh`; each resolved `path:line` opens the line that defines the code; a code whose
-  meaning changes in its source file prints the new meaning with no other edit; D1 stays green; the frozen oracle
-  fails on the tree before the slice. Out of scope (a later slice): permalinks with inline previews in the PR body,
-  and hover tooltips in the canvas.
 - t142-law-discovery-review: [feature] Level 1, first of six. Read [t142](law-discovery-spec.md#t142).
   Require a structured risk review on new 05b designs through one reader shared by git, Stop and autopilot.
   Verify the slice, scenario, cited files and laws, reasoning and findings against the reviewed snapshot.

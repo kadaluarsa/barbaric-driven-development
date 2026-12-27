@@ -369,8 +369,12 @@ inst() {  # inst <pack dir> <target> [flags]
       | grep -vxE '\./tests/lib/(gradle_tuning|nightly_plan|goal_history|regress_lines|carry_out|test_count|watchdog|recall|oracle|builders|route|scorecard|effort|goal_cache|doc_parts|briefs|mutants|suite_cost|escalate|codes)\.py|\./tests/lib/nested\.sh|\./tests/lib/workflow_yaml\.sh|\./tests/(goal|regress|oracle|switch|handover|scorecard|effort|doc_parts|briefs|patterns|mutants|pr_laws|codes)\.sh|\./docs/cascade/(goal|regress)\.template\.md|\./docs/cascade/regress\.md' | sort )
 }
 OLDPACK="$TMP/oldpack"; mkdir -p "$OLDPACK"; git -C "$ROOT" archive "$BASELINE" | tar -x -C "$OLDPACK"
-[[ "$(inst "$OLDPACK" "$TMP/i-old")" == "$(inst "$ROOT" "$TMP/i-new")" ]] \
-  || { ok=0; echo "  install.sh ships other paths than $BASELINE:"; diff <(inst "$OLDPACK" "$TMP/i-old2") <(inst "$ROOT" "$TMP/i-new2") | sed 's/^/      /' | head; }
+# Require both T142 files. A missing reader and an unexpected new path must each fail.
+expected_install() {
+  { inst "$OLDPACK" "$1"; printf '%s\n' ./tests/discovery.sh ./tests/lib/discovery.py; } | sort
+}
+[[ "$(expected_install "$TMP/i-old")" == "$(inst "$ROOT" "$TMP/i-new")" ]] \
+  || { ok=0; echo "  install.sh ships other paths than $BASELINE plus T142:"; diff <(expected_install "$TMP/i-old2") <(inst "$ROOT" "$TMP/i-new2") | sed 's/^/      /' | head; }
 inst "$ROOT" "$TMP/i-n" --with-nightly >/dev/null
 nf="$TMP/i-n/.github/workflows/nightly.yml"
 [[ -f "$nf" ]] && grep -q 'dsharp_strength.sh --join' "$nf" && ! grep -q '^  pack:' "$nf" && ! grep -q 'tests/enforcement.sh' "$nf" \

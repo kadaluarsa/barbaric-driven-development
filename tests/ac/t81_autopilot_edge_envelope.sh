@@ -31,10 +31,17 @@ mkap() {  # mkap <dir> <split|presplit> [tests/lib dir] [law block] — EXECUTE 
   local d="$1" kind="$2" lib="${3:-$ROOT/tests/lib}" law="${4:-$LAW}"
   rm -rf "$d"; mkdir -p "$d/docs/cascade" "$d/tests" "$d/lib"
   cp -R "$ROOT/.githooks" "$d/.githooks"; cp -R "$lib" "$d/tests/lib"
-  for f in loop.sh critique.sh diverge.sh; do cp "$ROOT/tests/$f" "$d/tests/"; done
+  for f in loop.sh critique.sh diverge.sh discovery.sh; do cp "$ROOT/tests/$f" "$d/tests/"; done
   find "$d" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null
   printf '.cascade/\n' > "$d/.gitignore"; echo a > "$d/lib/a.txt"; echo b > "$d/lib/b.txt"
-  echo '# spec' > "$d/docs/cascade/05b-a.md"
+  cat > "$d/docs/cascade/05b-a.md" <<'EOF'
+## Law discovery
+```json
+{"version":1,"slice":"a","phase":"design","examined":["lib/a.txt:1"],"laws":[],
+ "interaction":"Review reads the previous hop during a transition.","verdict":"clear",
+ "reason":"The pre-edge state is passed explicitly to the gate.","findings":[]}
+```
+EOF
   if [[ "$kind" == split ]]; then
     printf '# envelope\n\n## Laws\n\n<EDIT>\n%s\n</EDIT>\n' "$law" > "$d/docs/cascade/envelope.md"
     printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: a\n\n<EDIT>\nAUTOPILOT: 05b a, 05b b\n</EDIT>\n' > "$d/docs/cascade/hop-state.md"

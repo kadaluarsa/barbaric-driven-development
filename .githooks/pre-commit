@@ -12,7 +12,7 @@ ROOT="$(git rev-parse --show-toplevel)"
 # component is a file — which is what .git is inside a worktree — and under `set -e` that aborted commits
 # whose every check had passed, reporting only "Not a directory" (T45, T47).
 _scratch=""
-cleanup() { local rc=$?; [[ -n "$_scratch" ]] && rm -rf $_scratch 2>/dev/null; return "$rc"; }
+cleanup() { local rc=$?; [[ -n "$_scratch" ]] && rm -rf $_scratch 2>/dev/null; exit "$rc"; }
 trap cleanup EXIT
 scratch() { local f; f="$(mktemp)"; _scratch="$_scratch $f"; echo "$f"; }
 # shellcheck source=tests/lib/cascade.sh
@@ -39,6 +39,36 @@ if [[ "$hop" == "GENERATE" ]]; then
     printf '  %s\n' "${offenders[@]}" >&2
     echo "  GENERATE produces spec + plan only. Get 'approved, execute' first." >&2
     fail=1
+  fi
+fi
+
+# T142. Only the effective hop file can advance an edge. In a split repo,
+# editing the envelope alone must still reach the retirement guard.
+hop_path=docs/cascade/hop-state.md
+changed=0
+git diff --cached --quiet -- "$hop_path" || changed=$?
+if [[ "$changed" == 0 ]]; then
+  indexed_hop="$(git ls-files -- "$hop_path")"
+  if [[ -z "$indexed_hop" ]]; then
+    git diff --cached --quiet -- docs/cascade/envelope.md || changed=$?
+  fi
+fi
+if [[ "$changed" -gt 1 ]]; then
+  echo "FAIL discovery staged diff — fix: check the git index" >&2
+  exit 1
+fi
+if [[ "$changed" == 1 ]] && git rev-parse --verify HEAD >/dev/null 2>&1; then
+  if [[ ! -f tests/lib/discovery.py ]]; then
+    # A broken install must still permit cancellation and send-back.
+    next_state="$(git show :docs/cascade/hop-state.md 2>/dev/null || git show :docs/cascade/envelope.md)"
+    if grep -Eiq '^CURRENT_HOP:[[:space:]]*EXECUTE[[:space:]]*$' <<< "$next_state" &&
+       grep -Eq '^CURRENT_STAGE:[[:space:]]*05b[[:space:]]*$' <<< "$next_state"; then
+      echo "FAIL discovery missing reader — fix: restore the installed pack" >&2
+      exit 1
+    fi
+  elif ! result="$(python3 -B tests/lib/discovery.py review --edge)"; then
+    echo "${result:-FAIL discovery reader failed — fix: restore the installed pack}" >&2
+    exit 1
   fi
 fi
 

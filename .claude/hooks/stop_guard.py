@@ -375,18 +375,29 @@ def spec_gate_red(root: str, last: str) -> str:
         return ""
     red = []
     t = check_timeout("CASCADE_STOP_GATE_TIMEOUT", 120)
-    for name in ("critique.sh", "diverge.sh", "oracle.sh"):   # t89: the oracle is reviewed and signed with the spec
+    for name in ("critique.sh", "diverge.sh", "oracle.sh", "discovery.sh"):   # t89: the oracle is reviewed and signed with the spec
         script = os.path.join(root, "tests", name)
-        if not os.path.exists(script):
+        if name == "discovery.sh":
+            if not os.path.isfile(os.path.join(root, "tests/lib/discovery.py")):
+                red.append("FAIL discovery missing reader — fix: restore the installed pack")
+                continue
+        elif not os.path.exists(script):
             continue
         try:
-            r = subprocess.run(["bash", script], cwd=root, capture_output=True, text=True, timeout=t)
+            args = ["bash", os.path.abspath(script)]
+            if name == "discovery.sh":
+                # An older opening may predate the wrapper. Let the same reader
+                # establish applicability and reject its loss on a current hop.
+                if not os.path.isfile(script):
+                    args = [sys.executable, "-B", "tests/lib/discovery.py"]
+                args.append("review")
+            r = subprocess.run(args, cwd=root, capture_output=True, text=True, timeout=t)
         except Exception as exc:  # noqa: BLE001
-            red.append(f"FAIL    tests/{name} did not finish ({cause(exc, t)}) — run `bash tests/{name}` by hand")
+            red.append(f"FAIL    tests/{name} did not finish ({cause(exc, t)}) — fix: check the script and retry")
             continue
         if r.returncode != 0:
             red.append("\n".join(l for l in r.stdout.splitlines() if l.startswith(("FAIL", "CRITIQUE", "DIVERGE", "ORACLE")))
-                       or r.stdout[-800:])
+                       or r.stdout[-800:] or f"FAIL {name} exited {r.returncode} — fix: restore the installed pack")
     return "\n".join(red)
 
 

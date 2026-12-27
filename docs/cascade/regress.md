@@ -192,3 +192,6 @@ REGRESS: bash tests/ac/t58_divergence.sh
 
 ### t140-docs-law-paths
 REGRESS: bash tests/ac/t140_docs_law_paths.sh
+
+### t141-code-index
+REGRESS: bash tests/ac/t141_code_index.sh

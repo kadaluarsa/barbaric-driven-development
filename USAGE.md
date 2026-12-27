@@ -1263,3 +1263,73 @@ A hop edge names a rule by a short code. The code index tells you what each code
   `tests/lint.sh` fails when a hook or `tests/loop.sh` prints a pipeline code (`I#`, `T#`, `§B#`, `S-…`) that the
   index cannot resolve.
 - **Never a verdict.** If the index cannot load, the message prints with no explanation; no gate changes.
+
+### Law discovery (t142)
+
+For each new GENERATE 05b design, pick an interaction that could break another feature.
+Follow a retry, cancellation, permission change or similar event through the code. Compare
+the result with the signed laws, including shards. Cite a real file and line in this repository.
+On a new project cite the brief. A clear review can have zero proposals.
+
+Add one level-two heading `## Law discovery` with one fenced JSON object to the slice spec.
+Adapt this example to the actual files and slice.
+
+````markdown
+## Law discovery
+
+```json
+{
+  "version": 1,
+  "slice": "format-receipt",
+  "phase": "design",
+  "examined": ["src/receipt.py:12", "tests/test_receipt.py:8"],
+  "laws": [],
+  "interaction": "Printing after a retry reads the stored receipt twice.",
+  "verdict": "clear",
+  "reason": "Both reads use the same immutable record. The formatter performs no write.",
+  "findings": []
+}
+```
+````
+
+Keep JSON within 16 KiB. Use unique keys, concrete values, and positive line numbers
+in tracked regular UTF-8 files. Avoid absolute paths, parent segments and symlinks.
+
+| Verdict | Evidence and action |
+|---|---|
+| clear | Explain why no uncovered risk remains. Leave findings empty. |
+| covered | List the in-force IDs in laws, cite protection in examined and explain it in reason. Leave findings empty. |
+| conflict | Cite the law and identify the conflicting step in interaction. Stop and consult the human. |
+| proposed | Supply one or more findings. Advisory findings allow progress. Any critical finding blocks. |
+
+Each finding has a unique subject. Example of an item in the findings array
+
+```json
+{
+  "subject": "retry-debit",
+  "severity": "critical",
+  "property": "Each logical job incurs at most one debit.",
+  "sequence": "A retry repeats a debit after a lost response.",
+  "impact": "The user pays twice.",
+  "evidence": ["ledger.py:23"],
+  "check": "Race two requests and count ledger entries.",
+  "twin": "Disable deduplication in an isolated fixture and expect two debits."
+}
+```
+
+Use critical for reachable financial, access, irreversible data or comparable harm.
+Use advisory for bounded recoverable impact. Check and twin are inert descriptions.
+Resolve a critical risk by redesigning or by obtaining a signed covering law and
+revising the review. Proposals never change laws or authorize exceptions.
+
+Run `bash tests/discovery.sh review` for working-copy feedback. The Stop hook checks
+that copy. Automatic advancement checks `review --head` against the committed design.
+Git checks `review --edge` against the index before processing signatures. Stage referenced
+files with the design and commit before advancing. Follow the field in the failure message.
+Restore missing pack files through the installer and fetch complete history if the opening
+cannot be established. A hop already open before installation keeps its previous rules.
+A fresh opening including a send-back gets the new check. Cancellation remains available.
+
+The author and independent critic must judge the actual behavior even on a pre-signed run.
+Escalate disagreements to the human. A reader can check evidence locations and declared
+conflicts but cannot prove a claim true or discover every omitted conflict.

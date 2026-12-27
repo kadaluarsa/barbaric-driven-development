@@ -14,7 +14,12 @@ a cap (10, or a `GOAL_CARRY_MAX` the human signs in the envelope) — see USAGE.
 
 ```
 GOAL_STAGE: 05b
-GOAL_SLICE: t141-code-index
+GOAL_SLICE: t142-law-discovery-review
+VALIDATOR: bash tests/ac/t142_discovery.sh
+VALIDATOR: bash tests/mutants.sh
+VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400
+VALIDATOR: bash tests/lint.sh # standing
+VALIDATOR: bash tests/enforcement.sh # standing
 ```
 
 ## Format
@@ -28,12 +33,3 @@ Only lines starting at column 0 are read. The examples below are indented, so no
 - `GOAL_SLICE` must be this hop's `CURRENT_SLICE`; a goal for another slice is refused.
 - Every in-force D# from `envelope.md` must appear as a validator (its `check:` command, verbatim) or be waived (I13).
 - Clear this file on send-back (I9): `bash tests/goal.sh reset`.
-VALIDATOR: bash tests/ac/t141_code_index.sh
-VALIDATOR: bash tests/mutants.sh
-VALIDATOR: bash tests/ac/t105_question_not_a_hop.sh
-VALIDATOR: bash tests/ac/t139_signed_settings.sh
-VALIDATOR: bash tests/ac/t80_carry_matching.sh
-VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400
-VALIDATOR: bash tests/lint.sh # standing
-VALIDATOR: bash tests/enforcement.sh # standing
-VALIDATOR: bash tests/regress.sh # standing

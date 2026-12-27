@@ -108,7 +108,10 @@ writing them, read-only, with this brief:
 > twins really go red?), and every file
 > the PLAN says it will change — check its claims against the code, not against its own prose. First: is this
 > the right problem, and does the brief conflict with any locked decision or law? Then: what in the spec+plan
-> is missing, wrong, untestable, or hand-waved, and does its before/after diagram match the plan? Report at
+> is missing, wrong, untestable, or hand-waved, and does its before/after diagram match the plan?
+> Check the law discovery scenario against the cited evidence. Flag omitted or misclassified conflicts,
+> including on autopilot. Cite the law and failing step. Halt on conflict and escalate disputed interpretations.
+> Report at
 > most 10 findings, most severe first, as `| C# | severity | finding | evidence |` under `## Brief` and
 > `## Spec`. severity is high, medium or low. Evidence is a command someone can run or a quoted `path:line`;
 > if you have neither, write `UNEVIDENCED`. Write a literal pipe inside a cell as `\|`. Do not propose a
@@ -555,6 +558,12 @@ Slice generate must name:
 - What the user can do when the slice is done that they could not do before
 - What the agent must not touch
 - D# IDs this slice can break, and the exact validator commands that must be in `/goal`
+
+For new 05b designs, write one `## Law discovery` section in the spec (USAGE.md, “Law discovery”).
+Trace an interaction with another feature, including retries or state changes. Compare it with the
+envelope and shards, then cite evidence for protection or a counterexample. Zero proposals is valid.
+Run `bash tests/discovery.sh review` before asking for review. Stop on a conflict or critical finding.
+The critic repeats the reasoning independently. Commit the design before automatic advancement.
 
 If a slice grows mid-execute, stop and re-GENERATE the slice. Do not silently expand.
 

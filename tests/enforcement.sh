@@ -26,10 +26,20 @@ mkrepo() {  # mkrepo <dir> <HOP> <STAGE> [dsharp-line]
   mkdir -p "$d/docs/cascade" "$d/tests"
   cp -R "$ROOT/.githooks" "$d/.githooks"
   cp -R "$ROOT/tests/lib" "$d/tests/lib"
-  cp "$ROOT/tests/loop.sh" "$d/tests/loop.sh"
+  cp "$ROOT/tests/loop.sh" "$ROOT/tests/discovery.sh" "$d/tests/"
   printf 'CURRENT_HOP: %s\nCURRENT_STAGE: %s\n\n%s\n' "$2" "$3" "${4:-}" > "$d/docs/cascade/envelope.md"
   ( cd "$d" && git init -q && git symbolic-ref HEAD refs/heads/main \
       && git config core.hooksPath .githooks && git add -A && git commit -qm init )
+}
+review_fixture() {
+  cat >> "$1/docs/cascade/05b-$2.md" <<EOF
+## Law discovery
+\`\`\`json
+{"version":1,"slice":"$2","phase":"design","examined":["docs/cascade/envelope.md:1"],"laws":[],
+ "interaction":"An approved hop reuses its prior authorization.","verdict":"clear",
+ "reason":"The signed list limits transitions to the current entry.","findings":[]}
+\`\`\`
+EOF
 }
 commit_try() {  # commit_try <dir> <file> <content>  -> prints rc
   ( cd "$1" && mkdir -p "$(dirname "$2")" && printf '%s\n' "$3" > "$2" && git add -A \
@@ -198,7 +208,10 @@ fi
 
 # ---- T17  hop state and D# lines are human-owned; CASCADE_HUMAN=1 is the human's key ----
 if layer2 T17; then
-R="$TMP/t17"; mkrepo "$R" GENERATE 05b 'D1 | balance MUST NOT go negative | test 1 = 1 | test 1 = 2'
+R="$TMP/t17"; mkrepo "$R" GENERATE 05b 'CURRENT_SLICE: authorization
+D1 | balance MUST NOT go negative | test 1 = 1 | test 1 = 2'
+review_fixture "$R" authorization
+( cd "$R" && git add docs/cascade/05b-authorization.md && git commit -qm "reviewed design" )
 ( cd "$R" && sed -i.bak 's/^CURRENT_HOP: GENERATE/CURRENT_HOP: EXECUTE/' docs/cascade/envelope.md && rm -f docs/cascade/envelope.md.bak \
     && git add -A && git commit -qm "agent flips hop" >/dev/null 2>"$TMP/err" ); rc_flip=$?
 ok=0; [[ "$rc_flip" -ne 0 ]] && grep -q 'human-owned' "$TMP/err" && ok=1
@@ -424,14 +437,14 @@ ok=1
 ( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q )
 [[ "$(ap GENERATE 05b checkout)" -eq 0 ]] || { ok=0; echo "  first signed edge refused: $(tail -1 "$TMP/err")"; }
 [[ "$(ap EXECUTE 05b checkout)" -ne 0 ]] && grep -q 'no spec doc' "$TMP/err" || { ok=0; echo "  GENERATE->EXECUTE allowed without a spec"; }
-( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q && echo '# spec' > docs/cascade/05b-checkout.md && git add -A && git commit -qm "spec" >/dev/null )
+( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q && review_fixture . checkout && git add -A && git commit -qm "spec" >/dev/null )
 [[ "$(ap EXECUTE 05b checkout)" -eq 0 ]] || { ok=0; echo "  GENERATE->EXECUTE refused with a spec present: $(tail -1 "$TMP/err")"; }
 printf 'VALIDATOR: false\nVALIDATOR: true\n' > "$R/docs/cascade/goal.md"; ( cd "$R" && git add -A && git commit -qm goal >/dev/null )
 [[ "$(ap GENERATE 05b refunds)" -ne 0 ]] && grep -q 'not n/n' "$TMP/err" || { ok=0; echo "  EXECUTE->next allowed with a red loop"; }
 ( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q )
 printf 'VALIDATOR: true\n' > "$R/docs/cascade/goal.md"; ( cd "$R" && git add -A && git commit -qm goal >/dev/null )
 [[ "$(ap GENERATE 05b refunds)" -eq 0 ]] || { ok=0; echo "  EXECUTE->next refused with a green loop: $(tail -1 "$TMP/err")"; }
-( cd "$R" && echo '# spec' > docs/cascade/05b-refunds.md && git add -A && git commit -qm spec2 >/dev/null )
+( cd "$R" && review_fixture . refunds && git add -A && git commit -qm spec2 >/dev/null )
 [[ "$(ap EXECUTE 05b refunds)" -eq 0 ]] || { ok=0; echo "  second slice execute refused"; }
 [[ "$(ap GENERATE 10 audit)" -ne 0 ]] && grep -q 'end of the signed list' "$TMP/err" || { ok=0; echo "  agent advanced past the signed list"; }
 ( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q )
@@ -652,7 +665,7 @@ t T35 "$ok" "plugin-mode repo: Layer 2 resolved from the plugin so the farm reac
 fi
 
 # ---- T36  stage 10 may be pre-signed and is gated by audit.sh; 11 and merge never can be ----
-R="$TMP/t36"; mkrepo "$R" EXECUTE 05b
+R="$TMP/t36"; mkrepo "$R" EXECUTE 05b "CURRENT_SLICE: a"
 cp "$ROOT/tests/audit.sh" "$ROOT/tests/dsharp_strength.sh" "$R/tests/" 2>/dev/null || true
 printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: a\nAUTOPILOT: 05b a, 10 audit\n' > "$R/docs/cascade/envelope.md"
 ( cd "$R" && git add -A && CASCADE_HUMAN=1 git commit -qm "human: sign list with stage 10" >/dev/null )
@@ -1053,7 +1066,9 @@ fi
 # ---- T33  a human who edits by hand can sign from any git client ----
 # Found on a real product: the only signature was an environment variable, which a GUI client cannot pass,
 # so a hand-edited envelope was blocked in a loop with no way out that did not involve the terminal.
-R="$TMP/t33"; mkrepo "$R" EXECUTE 05b
+R="$TMP/t33"; mkrepo "$R" GENERATE 05b 'CURRENT_SLICE: hand-edited'
+review_fixture "$R" hand-edited
+( cd "$R" && git add docs/cascade/05b-hand-edited.md && git commit -qm "reviewed design" )
 cp "$ROOT/tests/sign.sh" "$R/tests/sign.sh"
 ok=1
 # an unsigned hand-edit of a human-owned file is refused
@@ -1066,7 +1081,7 @@ grep -qi 'sign' "$TMP/err33" || { ok=0; echo "  the refusal does not name the si
 ( cd "$R" && git add -A && git commit -qm "human edit, signed" >/dev/null 2>"$TMP/err33" ) \
   || { ok=0; echo "  a signed hand-edit still could not be committed: $(head -2 "$TMP/err33" | tr '\n' ' ')"; }
 # the token is one-shot: the next edit needs a new signature
-printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: edited-again\n' > "$R/docs/cascade/envelope.md"
+printf 'CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: edited-again\n' > "$R/docs/cascade/envelope.md"
 ( cd "$R" && git add -A && git commit -qm "second edit, unsigned" >/dev/null 2>&1 ) \
   && { ok=0; echo "  one signature covered a later, different edit — the token is not one-shot"; }
 # and the agent may not run it (Layer 2)
@@ -1356,12 +1371,13 @@ fi
 # left, the branch that would otherwise continue the run — and autopilot refuses GENERATE→EXECUTE. Any
 # other stage is untouched.
 if layer2 T57; then
-R="$TMP/t57"; mkrepo "$R" GENERATE 05b
+R="$TMP/t57"; mkrepo "$R" GENERATE 05b "CURRENT_SLICE: fx"
 cp "$ROOT/tests/critique.sh" "$R/tests/critique.sh"; cp -R "$ROOT/tests/lib/." "$R/tests/lib/"
 env57() { printf 'CURRENT_HOP: %s\nCURRENT_STAGE: %s\nCURRENT_SLICE: fx\n%s\n' "$1" "$2" "${3:-}" > "$R/docs/cascade/envelope.md"; }
 env57 GENERATE 05b
 { printf '# fx\n\n## Before vs after\n\n```mermaid\nflowchart TD\n  A --> B\n```\n\n```mermaid\nflowchart TD\n  A --> C\n```\n\n'
   printf '## Benefits and trade-offs\n\n| | gain | cost |\n|---|---|---|\n| x | a | b |\n'; } > "$R/docs/cascade/05b-fx.md"
+review_fixture "$R" fx
 printf '# c\n\n## Brief\n\n| C1 | medium | wrong problem? | UNEVIDENCED |\n\n## Spec\n\n| C2 | high | misses Y | `a \\| b` |\n' > "$R/docs/cascade/05b-fx-critique.md"
 ( cd "$R" && git add tests docs/cascade/05b-fx.md docs/cascade/05b-fx-critique.md && git commit -qm "raw critique" ) >/dev/null 2>&1
 printf '\n## Dispositions\n\n| C1 | rejected deliberate |\n| C2 | fixed PLAN 1 |\n' >> "$R/docs/cascade/05b-fx-critique.md"
@@ -1434,6 +1450,7 @@ sed -i.bak 's/shell pick/the human, in chat/' "$C58"; rm -f "$C58.bak"
 ( cd "$R" && git add docs/cascade/05b-fx-candidates.md && CASCADE_HUMAN=1 git commit -qm "human: pick O2" ) >/dev/null 2>&1
 { printf '# fx\n\n## Chosen design\n\nO2.\n\n## Before vs after\n\n```mermaid\nflowchart TD\n  A --> B\n```\n\n```mermaid\nflowchart TD\n  A --> C\n```\n\n'
   printf '## Benefits and trade-offs\n\n| | gain | cost |\n|---|---|---|\n| x | a | b |\n'; } > "$R/docs/cascade/05b-fx.md"
+review_fixture "$R" fx
 printf '# c\n\n## Brief\n\n| C1 | low | fine | UNEVIDENCED |\n\n## Spec\n\n| C2 | low | fine | `true` |\n' > "$R/docs/cascade/05b-fx-critique.md"
 ( cd "$R" && git add docs/cascade/05b-fx.md docs/cascade/05b-fx-critique.md && git commit -qm "spec + raw critique" ) >/dev/null 2>&1
 printf '\n## Dispositions\n\n| C1 | rejected fine |\n| C2 | rejected fine |\n' >> "$R/docs/cascade/05b-fx-critique.md"

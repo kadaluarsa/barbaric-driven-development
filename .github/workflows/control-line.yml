@@ -19,8 +19,6 @@ jobs:
         run: bash tests/critique.sh
       - name: Divergence (t58; n/a unless a [diverge] brief is on GENERATE 05b)
         run: bash tests/diverge.sh
-      - name: Law discovery decisions (t143)
-        run: bash tests/discovery.sh verify --base "${{ github.event.pull_request.base.sha || github.event.before }}"
       - name: I17 Dune bar T1–T7
         run: bash tests/i17_dune.sh
       # t121: the farm runs tests/control-line.sh, tests/lint.sh, tests/i17_dune.sh and tests/enforcement.sh

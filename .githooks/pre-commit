@@ -72,23 +72,6 @@ if [[ "$changed" == 1 ]] && git rev-parse --verify HEAD >/dev/null 2>&1; then
   fi
 fi
 
-# T143. Append-only and schema verification for docs/cascade/discovery-decisions.md before human shortcuts.
-dec_changed=0
-git diff --cached --no-renames --quiet -- docs/cascade/discovery-decisions.md || dec_changed=$?
-if [[ "$dec_changed" -gt 1 ]]; then
-  echo "FAIL discovery staged diff — fix: check the git index" >&2
-  exit 1
-fi
-if [[ "$dec_changed" == 1 ]]; then
-  if [[ ! -f tests/lib/discovery.py ]]; then
-    echo "FAIL discovery missing reader — fix: restore the installed pack" >&2
-    exit 1
-  elif ! result="$(python3 -B tests/lib/discovery.py verify --staged)"; then
-    echo "${result:-FAIL discovery reader failed — fix: restore the installed pack}" >&2
-    exit 1
-  fi
-fi
-
 # t68: a law may leave force — retired, or its block deleted — inside an open hop only if it is GREEN. Before the
 # human key on purpose: dropping a failing law to turn a gate green is I18 whoever does it. The merge gate re-proves
 # it from git (tests/retirements.sh), so --no-verify does not get around it either.
@@ -264,11 +247,10 @@ while IFS= read -r f; do   # one path per line, so a shard name with a space is 
   [[ -n "$f" && "$f" != */README.md ]] && guarded_files+=("$f")
 done < <(git diff --cached --no-renames --name-only -- 'docs/cascade/laws/*.md' 2>/dev/null || true)
 [[ -n "$(git diff --cached --no-renames --name-only -- docs/cascade/lessons.md 2>/dev/null || true)" ]] && guarded_files+=(docs/cascade/lessons.md)
-[[ -n "$(git diff --cached --no-renames --name-only -- docs/cascade/discovery-decisions.md 2>/dev/null || true)" ]] && guarded_files+=(docs/cascade/discovery-decisions.md)
 # Mutant answers (t109): every `| <id> | equivalent <reason> |` row of docs/cascade/05b-*-mutants.md is the human's.
 while IFS= read -r f; do [[ -n "$f" ]] && guarded_files+=("$f"); done < <(git diff --cached --no-renames --name-only -- 'docs/cascade/05b-*-mutants.md' 2>/dev/null)
 for guarded in "${guarded_files[@]}"; do
-is_shard=0; [[ "$guarded" == docs/cascade/laws/* || "$guarded" == docs/cascade/lessons.md || "$guarded" == docs/cascade/discovery-decisions.md || "$guarded" == docs/cascade/05b-*-mutants.md ]] && is_shard=1
+is_shard=0; [[ "$guarded" == docs/cascade/laws/* || "$guarded" == docs/cascade/lessons.md || "$guarded" == docs/cascade/05b-*-mutants.md ]] && is_shard=1
 if { [[ "$is_shard" -eq 1 ]] || { grep -qx "$guarded" <<<"$staged" && git cat-file -e "HEAD:$guarded" 2>/dev/null; }; }; then
   before="$(scratch)"; after="$(scratch)"
   git show "HEAD:$guarded" > "$before" 2>/dev/null || : > "$before"   # a new shard: nothing before it

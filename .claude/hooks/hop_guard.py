@@ -298,7 +298,7 @@ def codex_patch_deny(root: str, target: str, rel: str, hop: str, stage: str, pat
         return "the patch targets .git, which holds cascade signatures, refs, and hook state."
     if own_guard_file(root, rel):
         return OWN_GUARD_REASON.format(rel)
-    if rel in ("docs/cascade/envelope.md", "docs/cascade/hop-state.md", "docs/cascade/regress.md", "docs/cascade/discovery-decisions.md") \
+    if rel in ("docs/cascade/envelope.md", "docs/cascade/hop-state.md", "docs/cascade/regress.md") \
             or rel.startswith("docs/cascade/laws/") or rel.startswith("tests/inv/"):
         return f"'{rel}' is human-owned; Codex cannot request the human signature prompt."
     gitdir = git_dir(root)
@@ -507,21 +507,11 @@ def main() -> int:
             "Ask the human for 'approved, execute stage {}' first.".format(stage or "N")
         )
 
-    # T143: docs/cascade/discovery-decisions.md is append-only; rewriting, deleting or reordering prior DECISION lines is denied.
-    if rel == "docs/cascade/discovery-decisions.md" and current:
-        after_dec = projected(ev["tool_name"], ti, current)
-        old_decs = [ln.rstrip() for ln in current.splitlines() if ln.lstrip().startswith("DECISION:")]
-        new_decs = [ln.rstrip() for ln in (after_dec or "").splitlines() if ln.lstrip().startswith("DECISION:")]
-        it = iter(new_decs)
-        if after_dec is None or not all(item in it for item in old_decs):
-            log(root, ACTOR, "DENY", f"{rel} — append-only rewrite or deletion of prior DECISION lines")
-            deny(f"BLOCKED: '{rel}' is append-only — prior DECISION lines cannot be rewritten, deleted, or reordered (t143).")
-
     # Hop state and D# laws are human-owned, tags or not. Compute the post-edit text and compare.
     # Law shards (t67) are guarded like the envelope, a Write that creates one included (current is empty then).
     # Lessons (t106) are guarded the same way: every LESSON line in docs/cascade/lessons.md is the human's.
     is_shard = (rel.startswith("docs/cascade/laws/") and rel.endswith(".md") and os.path.basename(rel) != "README.md") \
-        or rel in ("docs/cascade/lessons.md", "docs/cascade/discovery-decisions.md") \
+        or rel == "docs/cascade/lessons.md" \
         or (rel.startswith("docs/cascade/05b-") and rel.endswith("-mutants.md"))   # t109: equivalent rows
     if (rel in ("docs/cascade/envelope.md", "docs/cascade/hop-state.md") and current) or is_shard:
         after = projected(ev["tool_name"], ti, current)

@@ -154,9 +154,12 @@ with tempfile.TemporaryDirectory() as tmp:
     hs.write_text("CURRENT_HOP: NONE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: init\nAUTOPILOT: 05b retry-a, 05b retry-b\n")
     git_commit("init", human=True)
 
-    # Empty repo verify & pending
+    # Empty repo verify & pending + CLI usage checks
     run("bash", "tests/discovery.sh", "verify", needle="n/a")
     run("bash", "tests/discovery.sh", "pending", needle="PENDING 0")
+    run("bash", "tests/discovery.sh", "bogus", ok=False, needle="usage:")
+    run("bash", "tests/discovery.sh", "pending", "--extra", ok=False, needle="usage:")
+    run("bash", "tests/discovery.sh", "verify", "--unknown", ok=False, needle="usage:")
 
     # AC1: Replay debit scenario in two slices + one advisory slice + one old review whose cited file later disappears
     hs.write_text("CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: retry-a\nAUTOPILOT: 05b retry-a, 05b retry-b\n")
@@ -265,23 +268,28 @@ with tempfile.TemporaryDirectory() as tmp:
         ("invalid date", dict(date="2026-02-30")),
         ("placeholder or blank reason", dict(reason="TODO")),
         ("law must be empty", dict(law="D7")),
+        ("invalid law", dict(action="link_law", law="bad")),
         ("invalid version", dict(version=True)),
         ("invalid action", dict(action="waive")),
         ("invalid digest", dict(digest="not-a-hex-digest")),
         ("invalid supersedes", dict(supersedes="dec-nonexistent")),
     ]:
-        bad_line = decision_line(id="dec-bad", group=debit_g["group"], digest=occ_a["digest"],
-                                 scope="retry-a", **bad_kwargs)
+        kw = dict(id="dec-bad", group=debit_g["group"], digest=occ_a["digest"], scope="retry-a")
+        kw.update(bad_kwargs)
+        bad_line = decision_line(**kw)
         dec_md.write_text(f"<EDIT>\n{bad_line}\n</EDIT>\n")
         run("git", "add", str(dec_md))
         run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle=expected_msg)
 
-    # Mismatched scope/group for digest rejected
+    # Mismatched scope/group for digest rejected (both in review and across two decisions in verify)
     mis_line = decision_line(id="dec-mis", group=debit_g["group"], digest=occ_a["digest"],
                              scope="retry-b", action="decline")
     dec_md.write_text(f"<EDIT>\n{mis_line}\n</EDIT>\n")
     run("git", "add", str(dec_md))
     run("bash", "tests/discovery.sh", "review", ok=False, needle="mismatch")
+    dec_md.write_text(f"<EDIT>\n{d1_line}\n{mis_line}\n</EDIT>\n")
+    run("git", "add", str(dec_md))
+    run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle="mismatch")
 
     # Ambiguous duplicate active decision for exact same (scope, group, digest) rejected
     d1_dup = decision_line(id="dec-1b", group=debit_g["group"], digest=occ_a["digest"], scope="retry-a", action="redesign")
@@ -363,6 +371,9 @@ with tempfile.TemporaryDirectory() as tmp:
                              tool_input=dict(file_path=str(dec_md), content=rewritten)))
     if (res_rew.get("hookSpecificOutput") or {}).get("permissionDecision") != "deny":
         sys.exit(f"FAIL hop_guard Write must deny rewriting prior decision, got: {res_rew}")
+    dlog = repo / ".cascade/decisions.log"
+    if not dlog.is_file() or "DENY" not in dlog.read_text(encoding="utf-8"):
+        sys.exit("FAIL hop_guard append-only deny did not record DENY in decisions.log")
     # Claude Edit: pure append asks; rewrite denies; deletion denies
     res_edit_app = hop_guard(dict(tool_name="Edit", cwd=str(repo),
                                   tool_input=dict(file_path=str(dec_md), old_string=d2_fix,
@@ -421,7 +432,7 @@ with tempfile.TemporaryDirectory() as tmp:
         mutator()
         run("git", "add", "-A")
         run("git", "-c", "user.name=X", "-c", "user.email=x@e", "commit", "--no-verify", "-qm", f"bypass {label}")
-        run("bash", "tests/discovery.sh", "verify", "--base", base_after_d1, ok=False, needle=needle)
+        run("bash", "tests/discovery.sh", "verify", "--base", save_tip, ok=False, needle=needle)
         run("git", "reset", "-q", "--hard", save_tip)
 
     test_ci_tamper("rewrite", lambda: dec_md.write_text(rewritten), "append-only")
@@ -508,6 +519,12 @@ with tempfile.TemporaryDirectory() as tmp:
     run("git", "add", str(law_script))
     run("bash", "tests/discovery.sh", "review", "--edge", needle="PASS")
     run("git", "reset", "-q", "--hard", "HEAD")
+    # Committed RED law surfaces status=blocked in pending
+    save_d7 = run("git", "rev-parse", "HEAD").strip()
+    law_script.write_text("#!/usr/bin/env bash\nexit 1\n")
+    git_commit("break D7", human=True)
+    run("bash", "tests/discovery.sh", "pending", needle="status=blocked")
+    run("git", "reset", "-q", "--hard", save_d7)
     print("PASS AC5 link_law verifies GREEN against reviewed snapshot; rejects missing, RED, THEATER and unstaged fix")
 
     # AC6: Material changes reopen with delta; contradictory law invalidates old decline; conflict never waived

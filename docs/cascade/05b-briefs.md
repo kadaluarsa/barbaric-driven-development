@@ -150,6 +150,8 @@
   to the exact property, risk and evidence. Done when a duplicate retains both sources, a forged or stale
   approval fails, a signed decision resolves only its finding, and a decline cannot override a law. Advisory
   findings remain visible without blocking. Preserve decisions across repeated /barbar init runs.
+  Send-back 2026-12-27: fix two test-script bugs in frozen oracle tests/ac/t143_discovery_decisions.sh (duplicate
+  digest keyword TypeError at line 266; CI reorder check using 1-decision base_after_d1 instead of save_tip).
 - t144-law-discovery-impact: [feature] Level 2, after t143. Read [t144](law-discovery-spec.md#t144).
   Trace planned paths and module dependencies to existing features, law shards, decisions, regressions and
   pending proposals. Require a disposition for direct and dependency matches. Done when a retry plan reaches

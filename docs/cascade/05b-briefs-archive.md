@@ -1044,3 +1044,12 @@
   meaning changes in its source file prints the new meaning with no other edit; D1 stays green; the frozen oracle
   fails on the tree before the slice. Out of scope (a later slice): permalinks with inline previews in the PR body,
   and hover tooltips in the canvas.
+- t142-law-discovery-review: [feature] Level 1, first of six. Read [t142](law-discovery-spec.md#t142).
+  Require a structured risk review on new 05b designs through one reader shared by git, Stop and autopilot.
+  Verify the slice, scenario, cited files and laws, reasoning and findings against the reviewed snapshot.
+  Halt on conflicts and unresolved critical risks. Done when a justified zero-proposal review passes, missing,
+  stale, malformed or unstaged-only evidence fails, and upgrades preserve historical slices and recovery paths.
+  Cover installed packs and keep D1 green. No automatic law edits or proposal quota.
+  Send-back 2026-12-27: the first build's oracle detected 30 of 40 sampled mutations. Cover invalid line
+  syntax, indexed symlinks, fences outside the review, unsupported commands, missing or mismatched
+  openings, and missing reader files during both advancement and cancellation.

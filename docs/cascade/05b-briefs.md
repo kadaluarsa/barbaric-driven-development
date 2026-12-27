@@ -145,15 +145,6 @@
   `bash tests/inv/D1_context_budget.sh --grow 400` stays green. The frozen oracle fails on the tree before the slice.
   Out of scope: automatic signing, an LLM step, a gate that reads patterns, prompt-hook changes beyond the existing
   lesson recall (D1).
-- t142-law-discovery-review: [feature] Level 1, first of six. Read [t142](law-discovery-spec.md#t142).
-  Require a structured risk review on new 05b designs through one reader shared by git, Stop and autopilot.
-  Verify the slice, scenario, cited files and laws, reasoning and findings against the reviewed snapshot.
-  Halt on conflicts and unresolved critical risks. Done when a justified zero-proposal review passes, missing,
-  stale, malformed or unstaged-only evidence fails, and upgrades preserve historical slices and recovery paths.
-  Cover installed packs and keep D1 green. No automatic law edits or proposal quota.
-  Send-back 2026-12-27: the first build's oracle detected 30 of 40 sampled mutations. Cover invalid line
-  syntax, indexed symlinks, fences outside the review, unsupported commands, missing or mismatched
-  openings, and missing reader files during both advancement and cancellation.
 - t143-law-discovery-decisions: [feature] Level 1, after t142. Read [t143](law-discovery-spec.md#t143).
   Project pending proposals from committed reviews and human-owned append-only decisions. Bind each resolution
   to the exact property, risk and evidence. Done when a duplicate retains both sources, a forged or stale

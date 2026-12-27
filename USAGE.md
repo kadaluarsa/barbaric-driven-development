@@ -1333,3 +1333,30 @@ A fresh opening including a send-back gets the new check. Cancellation remains a
 The author and independent critic must judge the actual behavior even on a pre-signed run.
 Escalate disagreements to the human. A reader can check evidence locations and declared
 conflicts but cannot prove a claim true or discover every omitted conflict.
+
+### Law discovery decisions (t143)
+
+Run `bash tests/discovery.sh pending` to project unresolved findings from committed `05b-*.md`
+reviews and `docs/cascade/discovery-decisions.md`. Findings are grouped by normalized subject and
+property, keeping every originating slice without auto-assigning a `D#` number. Advisory findings
+allow `review` to pass while staying visible in `pending` until answered.
+
+Record human decisions as append-only `DECISION: <json>` lines inside `<EDIT>...</EDIT>` blocks in
+`docs/cascade/discovery-decisions.md` (separate from `docs/cascade/proposals.md`, which `/barbar init`
+overwrites). Each record binds `version`, `id`, `group`, `digest` (64-hex SHA-256 of scope,
+finding fields, evidence line+file hash, and applicable active laws), `scope`, `action`
+(`link_law`, `redesign`, or `decline`), `law`, `reason`, `date`, and `supersedes` (`""` or an
+earlier decision `id` to append a signed correction).
+
+- `link_law` resolves a matching finding only when the linked law is active in the reviewed snapshot
+  and passes its validator and red twins (GREEN, run against the reviewed snapshot for `--head`,
+  `--edge`, and `pending`).
+- `redesign` keeps the edge blocked and the finding pending until a revised review removes it or a
+  later signed decision supersedes it.
+- `decline` resolves only the exact matched candidate and cannot waive a `conflict` verdict, a
+  signed law, or a failed test. Any material change (failure sequence, evidence content, severity,
+  or applicable laws) changes the digest, reopens the finding with a `delta`, and blocks again.
+
+Human ownership and append-only order-preserving subsequence checks are enforced across
+`.claude/hooks/hop_guard.py`, `tests/sign.sh`, `.githooks/pre-commit` (`verify --staged`), and
+`.github/workflows/control-line.yml` (`verify --base`).

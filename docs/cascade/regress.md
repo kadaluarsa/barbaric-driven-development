@@ -195,3 +195,6 @@ REGRESS: bash tests/ac/t140_docs_law_paths.sh
 
 ### t141-code-index
 REGRESS: bash tests/ac/t141_code_index.sh
+
+### t142-law-discovery-review
+REGRESS: bash tests/ac/t142_discovery.sh

@@ -31,6 +31,34 @@ mkrepo() {  # mkrepo <dir> <HOP> <STAGE> [dsharp-line]
   ( cd "$d" && git init -q && git symbolic-ref HEAD refs/heads/main \
       && git config core.hooksPath .githooks && git add -A && git commit -qm init )
 }
+exec_review_fixture() {
+  python3 -B - "$1" "$2" <<'PY'
+import json, re, subprocess, sys
+from pathlib import Path
+root, slug = Path(sys.argv[1]), sys.argv[2]
+out = subprocess.check_output(["bash", "tests/discovery.sh", "impact", "--diff"], cwd=root, text=True)
+hdr = None; rows = []
+for line in out.splitlines():
+    if line.startswith("DIFF_IMPACT "):
+        hdr = re.search(r"base=([0-9a-f]{40})\s+design_digest=([0-9a-f]{64})\s+inputs_digest=([0-9a-f]{64})\s+diff_digest=([0-9a-f]{64})\s+impact_digest=([0-9a-f]{64})", line).groups()
+    elif line.startswith("ROW "):
+        rows.append(re.search(r"^ROW\s+(\S+)\s+confidence=(\S+)\s+rel=(\S+)\s+source=(\S+)\s+target=(\S+)", line).groups())
+disps = {}
+for rid, conf, rel, src, tgt in rows:
+    if conf == "unknown": disps[rid] = {"status": "scope_reviewed", "reason": f"Reviewed {rel}."}
+    elif rel == "planned-behavior": disps[rid] = {"status": "unchanged", "evidence": [f"{tgt}:1"], "reason": f"Verified {tgt}."}
+    elif conf in ("direct", "dependency"): disps[rid] = {"status": "covered", "reason": f"Covered {tgt}."}
+obj = {"version": 1, "slice": slug, "phase": "execution",
+       "base": hdr[0], "design_digest": hdr[1], "inputs_digest": hdr[2],
+       "diff_digest": hdr[3], "impact_digest": hdr[4],
+       "examined": ["docs/cascade/envelope.md:1"], "laws": [],
+       "interaction": "Fixture execution diff verified.", "verdict": "clear",
+       "reason": "All execution rows reconciled.", "findings": [], "dispositions": disps}
+(root / f"docs/cascade/05b-{slug}-execution-review.md").write_text(
+    f"# Execution review\n\n## Execution law discovery\n```json\n{json.dumps(obj)}\n```\n"
+)
+PY
+}
 review_fixture() {
   cat >> "$1/docs/cascade/05b-$2.md" <<EOF
 ## Law discovery
@@ -437,8 +465,27 @@ ok=1
 ( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q )
 [[ "$(ap GENERATE 05b checkout)" -eq 0 ]] || { ok=0; echo "  first signed edge refused: $(tail -1 "$TMP/err")"; }
 [[ "$(ap EXECUTE 05b checkout)" -ne 0 ]] && grep -q 'no spec doc' "$TMP/err" || { ok=0; echo "  GENERATE->EXECUTE allowed without a spec"; }
-( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q && review_fixture . checkout && git add -A && git commit -qm "spec" >/dev/null )
+( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q && printf '## In scope this execute\n\n- `docs/cascade/05b-checkout-execution-review.md`\n\n' > docs/cascade/05b-checkout.md && review_fixture . checkout && git add -A && python3 -B - <<'PY' && git add -A && git commit -qm "spec" >/dev/null )
+import json, re, subprocess
+from pathlib import Path
+out = subprocess.check_output(["bash", "tests/discovery.sh", "impact", "--plan"], text=True)
+dig = re.search(r"digest=([0-9a-f]{64})", out).group(1)
+disps = {}
+for m in re.finditer(r"^ROW\s+(\S+)\s+confidence=(\S+)\s+rel=(\S+)\s+source=(\S+)\s+target=(\S+)", out, re.M):
+    rid, conf, rel, _, tgt = m.groups()
+    if conf == "unknown": disps[rid] = {"status": "scope_reviewed", "reason": f"Reviewed {rel}."}
+    elif conf in ("direct", "dependency"): disps[rid] = {"status": "covered", "reason": f"Covered {tgt}."}
+obj = {"version": 1, "slice": "checkout", "phase": "design", "examined": ["docs/cascade/envelope.md:1"], "laws": ["D1"],
+       "interaction": "An approved hop reuses its prior authorization.", "verdict": "clear",
+       "reason": "The signed list limits transitions to the current entry.", "findings": [],
+       "impact": {"digest": dig, "dispositions": disps}}
+Path("docs/cascade/05b-checkout.md").write_text(
+    "## In scope this execute\n\n- `docs/cascade/05b-checkout-execution-review.md`\n\n"
+    f"## Law discovery\n```json\n{json.dumps(obj)}\n```\n"
+)
+PY
 [[ "$(ap EXECUTE 05b checkout)" -eq 0 ]] || { ok=0; echo "  GENERATE->EXECUTE refused with a spec present: $(tail -1 "$TMP/err")"; }
+exec_review_fixture "$R" checkout; ( cd "$R" && git add -A && git commit -qm exec-rev >/dev/null )
 printf 'VALIDATOR: false\nVALIDATOR: true\n' > "$R/docs/cascade/goal.md"; ( cd "$R" && git add -A && git commit -qm goal >/dev/null )
 [[ "$(ap GENERATE 05b refunds)" -ne 0 ]] && grep -q 'not n/n' "$TMP/err" || { ok=0; echo "  EXECUTE->next allowed with a red loop"; }
 ( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q )
@@ -667,8 +714,11 @@ fi
 # ---- T36  stage 10 may be pre-signed and is gated by audit.sh; 11 and merge never can be ----
 R="$TMP/t36"; mkrepo "$R" EXECUTE 05b "CURRENT_SLICE: a"
 cp "$ROOT/tests/audit.sh" "$ROOT/tests/dsharp_strength.sh" "$R/tests/" 2>/dev/null || true
+printf '## In scope this execute\n\n- `docs/cascade/05b-a-execution-review.md`\n\n' > "$R/docs/cascade/05b-a.md"
+review_fixture "$R" a
 printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: a\nAUTOPILOT: 05b a, 10 audit\n' > "$R/docs/cascade/envelope.md"
 ( cd "$R" && git add -A && CASCADE_HUMAN=1 git commit -qm "human: sign list with stage 10" >/dev/null )
+exec_review_fixture "$R" a; ( cd "$R" && git add -A && git commit -qm "exec review a" >/dev/null )
 ok=1
 printf 'VALIDATOR: true\n' > "$R/docs/cascade/goal.md"
 [[ "$(cd "$R" && python3 -B tests/lib/autopilot.py --status .)" == "next GENERATE 10 audit" ]] || { ok=0; echo "  a signed '10 audit' entry is not offered as the next edge"; }

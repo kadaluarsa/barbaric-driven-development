@@ -1379,3 +1379,35 @@ When a slice has a plan, its `## Law discovery` JSON must include `"impact": {"d
   paths, shallow history, or >100-row truncation) requires `status: "scope_reviewed"` and a concrete
   `reason`.
 - Advisory `hint` rows (`HNT-…`) are optional and never block.
+
+### Execution law discovery (t145)
+
+Run `bash tests/discovery.sh impact --diff` (or `--head` / `--edge`) during `EXECUTE 05b` to
+reconcile the actual implementation diff (from `affected.slice_base`) against the frozen plan and
+design review at `affected.hop_open` (`plan_base`). `impact --diff` excludes only the separate
+execution review file (`docs/cascade/05b-<slug>-execution-review.md`), generated edge receipts
+(`goal.md`, `regress.md`, `hop-state.md`, `05b-briefs*.md`, `.cascade/`), pre-split hop-field-only
+edits in `envelope.md`, and send-back `GENERATE` artifacts unchanged since `plan_base`. It prints
+four cycle-free 64-hex digests (`design_digest`, `inputs_digest`, `diff_digest` hashing modes and
+content, and `impact_digest`) plus rows for `planned-behavior`, `unexpected-write`, `path-deleted`,
+`path-renamed` (tracing both old and new paths), newly reached `new-*` interactions (with
+content-hashed regression and locked-decision keys so line shifts never churn digests), and
+explicit `unknown` rows.
+
+Author the separate `docs/cascade/05b-<slug>-execution-review.md` (explicitly listed in the slice
+plan's `## In scope this execute` so `DRIFT_GATE` stays independent) with a single
+`## Execution law discovery` JSON fence (`version: 1`, `phase: "execution"`) binding `base` and all
+four digests, citing `examined` and `laws`, and answering every required row in `dispositions`:
+
+- `planned-behavior` rows require `status` in `unchanged`, `covered`, `finding`, or `send_back`,
+  plus a non-empty `evidence` list citing at least one changed hunk line in that planned file.
+- `unknown` rows require `status: "scope_reviewed"`; other `direct`/`dependency` rows require
+  `covered`, `finding`, `unrelated` (disallowed for critical `new-pending-*` rows), or `send_back`.
+- Execution findings reuse `docs/cascade/discovery-decisions.md` (t143) and appear in
+  `bash tests/discovery.sh pending`. `verdict: "conflict"`, `verdict: "send_back"`, any
+  `status: "send_back"` disposition, unresolved `critical` findings, stale digests, or post-`plan_base`
+  frozen spec/oracle edits block `bash tests/discovery.sh review-exec` across `.claude/hooks/stop_guard.py`,
+  `tests/lib/autopilot.py`, and `.githooks/pre-commit` (`review-exec --edge`, before `CASCADE_HUMAN=1`).
+- `EXECUTE 05b <slug> -> NONE` is always manual acceptance. Send-back (`EXECUTE 05b <slug> -> GENERATE 05b <slug>`)
+  and cancellation (`GENERATE -> NONE`) stay unblocked; to abandon a blocked `EXECUTE` hop, send
+  back (preserving execution review evidence), revert the build, and cancel `GENERATE -> NONE`.

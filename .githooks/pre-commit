@@ -59,16 +59,48 @@ if [[ "$changed" -gt 1 ]]; then
 fi
 if [[ "$changed" == 1 ]] && git rev-parse --verify HEAD >/dev/null 2>&1; then
   if [[ ! -f tests/lib/discovery.py ]]; then
-    # A broken install must still permit cancellation and send-back.
+    # A broken install must still permit cancellation, send-back, and pre-T145 hops (C5).
     next_state="$(git show :docs/cascade/hop-state.md 2>/dev/null || git show :docs/cascade/envelope.md)"
     if grep -Eiq '^CURRENT_HOP:[[:space:]]*EXECUTE[[:space:]]*$' <<< "$next_state" &&
        grep -Eq '^CURRENT_STAGE:[[:space:]]*05b[[:space:]]*$' <<< "$next_state"; then
       echo "FAIL discovery missing reader — fix: restore the installed pack" >&2
       exit 1
     fi
-  elif ! result="$(python3 -B tests/lib/discovery.py review --edge)"; then
-    echo "${result:-FAIL discovery reader failed — fix: restore the installed pack}" >&2
-    exit 1
+    head_state="$(git show HEAD:docs/cascade/hop-state.md 2>/dev/null || git show HEAD:docs/cascade/envelope.md 2>/dev/null || true)"
+    h_hop="$(sed -n 's/^CURRENT_HOP:[[:space:]]*//p' <<< "$head_state" | head -1 | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')"
+    h_stg="$(sed -n 's/^CURRENT_STAGE:[[:space:]]*//p' <<< "$head_state" | head -1 | tr -d '[:space:]')"
+    h_slc="$(sed -n 's/^CURRENT_SLICE:[[:space:]]*//p' <<< "$head_state" | head -1 | tr -d '[:space:]')"
+    n_hop="$(sed -n 's/^CURRENT_HOP:[[:space:]]*//p' <<< "$next_state" | head -1 | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')"
+    n_stg="$(sed -n 's/^CURRENT_STAGE:[[:space:]]*//p' <<< "$next_state" | head -1 | tr -d '[:space:]')"
+    n_slc="$(sed -n 's/^CURRENT_SLICE:[[:space:]]*//p' <<< "$next_state" | head -1 | tr -d '[:space:]')"
+    if [[ "$h_hop" == "EXECUTE" && "$h_stg" == "05b" && -n "$h_slc" ]] &&
+       ! [[ "$n_hop" == "EXECUTE" && "$n_stg" == "05b" && "$n_slc" == "$h_slc" ]] &&
+       ! [[ "$n_hop" == "GENERATE" && "$n_stg" == "05b" && "$n_slc" == "$h_slc" ]]; then
+      open_sha=""
+      while IFS= read -r csha; do
+        [[ -z "$csha" ]] && continue
+        cs="$(git show "$csha:docs/cascade/hop-state.md" 2>/dev/null || git show "$csha:docs/cascade/envelope.md" 2>/dev/null || true)"
+        ch="$(sed -n 's/^CURRENT_HOP:[[:space:]]*//p' <<< "$cs" | head -1 | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')"
+        cst="$(sed -n 's/^CURRENT_STAGE:[[:space:]]*//p' <<< "$cs" | head -1 | tr -d '[:space:]')"
+        csl="$(sed -n 's/^CURRENT_SLICE:[[:space:]]*//p' <<< "$cs" | head -1 | tr -d '[:space:]')"
+        [[ "$ch" == "$h_hop" && "$cst" == "$h_stg" && "$csl" == "$h_slc" ]] || break
+        open_sha="$csha"
+      done < <(git log --first-parent --format=%H -- docs/cascade/hop-state.md docs/cascade/envelope.md 2>/dev/null || true)
+      if [[ -n "$open_sha" ]] && git cat-file -e "$open_sha:tests/discovery.sh" 2>/dev/null &&
+         git show "$open_sha:tests/lib/discovery.py" 2>/dev/null | grep -q 'review-exec'; then
+        echo "FAIL discovery missing reader — fix: restore the installed pack" >&2
+        exit 1
+      fi
+    fi
+  else
+    if ! result="$(python3 -B tests/lib/discovery.py review --edge)"; then
+      echo "${result:-FAIL discovery reader failed — fix: restore the installed pack}" >&2
+      exit 1
+    fi
+    if ! result="$(python3 -B tests/lib/discovery.py review-exec --edge)"; then
+      echo "${result:-FAIL discovery reader failed — fix: restore the installed pack}" >&2
+      exit 1
+    fi
   fi
 fi
 

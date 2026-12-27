@@ -27,6 +27,43 @@ TMP="$(mktemp -d)"; trap 'pkill -f "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 LAW='### D1 — balance never negative
 check:  echo law-d1
 break:  false'
+exec_review_fixture() {  # exec_review_fixture <dir> <slice> [examined] — valid T145 execution review matching current diff
+  python3 -B - "$1" "$2" "${3:-docs/cascade/envelope.md:1}" <<'PY'
+import json, re, subprocess, sys
+from pathlib import Path
+root, slug, ex = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+out = subprocess.check_output(["bash", "tests/discovery.sh", "impact", "--diff"], cwd=root, text=True)
+hdr = rows = None
+rows = []
+for line in out.splitlines():
+    if line.startswith("DIFF_IMPACT "):
+        m = re.search(r"base=([0-9a-f]{40})\s+design_digest=([0-9a-f]{64})\s+inputs_digest=([0-9a-f]{64})\s+diff_digest=([0-9a-f]{64})\s+impact_digest=([0-9a-f]{64})", line)
+        hdr = m.groups()
+    elif line.startswith("ROW "):
+        m = re.search(r"^ROW\s+(\S+)\s+confidence=(\S+)\s+rel=(\S+)\s+source=(\S+)\s+target=(\S+)", line)
+        rows.append(m.groups())
+disps = {}
+for rid, conf, rel, src, tgt in rows:
+    if conf == "unknown":
+        disps[rid] = {"status": "scope_reviewed", "reason": f"Reviewed {rel} in fixture."}
+    elif rel == "planned-behavior":
+        disps[rid] = {"status": "unchanged", "evidence": [f"{tgt}:1"], "reason": f"Verified {tgt} in fixture."}
+    elif conf in ("direct", "dependency"):
+        disps[rid] = {"status": "covered", "reason": f"Verified {rel} on {tgt} in fixture."}
+obj = {
+    "version": 1, "slice": slug, "phase": "execution",
+    "base": hdr[0], "design_digest": hdr[1], "inputs_digest": hdr[2],
+    "diff_digest": hdr[3], "impact_digest": hdr[4],
+    "examined": [ex], "laws": [],
+    "interaction": "Fixture execution diff matches planned constraints.",
+    "verdict": "clear", "reason": "All execution diff rows verified.",
+    "findings": [], "dispositions": disps,
+}
+(root / f"docs/cascade/05b-{slug}-execution-review.md").write_text(
+    f"# Execution review\n\n## Execution law discovery\n```json\n{json.dumps(obj)}\n```\n"
+)
+PY
+}
 mkap() {  # mkap <dir> <split|presplit> [tests/lib dir] [law block] — EXECUTE of entry "a" on list "a, b"
   local d="$1" kind="$2" lib="${3:-$ROOT/tests/lib}" law="${4:-$LAW}"
   rm -rf "$d"; mkdir -p "$d/docs/cascade" "$d/tests" "$d/lib"
@@ -35,6 +72,12 @@ mkap() {  # mkap <dir> <split|presplit> [tests/lib dir] [law block] — EXECUTE 
   find "$d" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null
   printf '.cascade/\n' > "$d/.gitignore"; echo a > "$d/lib/a.txt"; echo b > "$d/lib/b.txt"
   cat > "$d/docs/cascade/05b-a.md" <<'EOF'
+## In scope this execute
+
+- `lib/a.txt`
+- `lib/b.txt`
+- `docs/cascade/05b-a-execution-review.md`
+
 ## Law discovery
 ```json
 {"version":1,"slice":"a","phase":"design","examined":["lib/a.txt:1"],"laws":[],
@@ -50,6 +93,8 @@ EOF
   fi
   ( cd "$d" && git init -q && git symbolic-ref HEAD refs/heads/main && git add -A && git -c core.hooksPath=/dev/null commit -qm init \
       && git config core.hooksPath .githooks )
+  exec_review_fixture "$d" a "lib/a.txt:1"
+  ( cd "$d" && git add -A && git -c core.hooksPath=/dev/null commit -qm exec-rev )
 }
 goal() {  # goal <dir> <slice> <validator…> — committed without hooks (the goal is the agent's, not under test)
   local d="$1" s="$2"; shift 2
@@ -125,13 +170,13 @@ check:  echo law-d2
 break:  false
 path: lib/b.txt"
 P="$TMP/p2b"; mkap "$P" split "$ROOT/tests/lib" "$PLAW"
-echo b2 > "$P/lib/b.txt"; goal "$P" a 'true' 'echo law-d2'
+echo b2 > "$P/lib/b.txt"; exec_review_fixture "$P" a "lib/b.txt:1"; goal "$P" a 'true' 'echo law-d2'
 o="$(cd "$P" && bash tests/loop.sh </dev/null 2>&1)"
 grep -q '^not affected  D1' <<<"$o" && grep -q 'LOOP 2/2' <<<"$o" || { ok=0; echo "  the human's loop does not leave D1 not affected (setup):"; echo "$o" | sed "s/^/      /"; }
 edge "$P" GENERATE b
 [[ "$RC" -eq 0 ]] || { ok=0; echo "  a law the diff cannot reach was required on the edge: $(echo "$ERR" | head -3)"; }
 TW="$(twinlib twin2b affected.py '    now_path = hop_now_path(root, rel)' '    now_path = os.path.join(root, rel)')"
-P="$TMP/p2bt"; mkap "$P" split "$TW" "$PLAW"; echo b2 > "$P/lib/b.txt"; goal "$P" a 'true' 'echo law-d2'; edge "$P" GENERATE b
+P="$TMP/p2bt"; mkap "$P" split "$TW" "$PLAW"; echo b2 > "$P/lib/b.txt"; exec_review_fixture "$P" a "lib/b.txt:1"; goal "$P" a 'true' 'echo law-d2'; edge "$P" GENERATE b
 [[ "$RC" -ne 0 ]] || { ok=0; echo "  red twin did not go red: a selector reading the post-edge hop still narrowed"; }
 t AC2b "$ok" "a law the hop's diff cannot reach stays not affected on the autopilot edge, as in the human's loop (red twin: the selector reads the post-edge hop and requires it)"
 
@@ -168,6 +213,27 @@ gen() {  # gen <dir> [lib] — GENERATE of entry "a" with a spec doc and a criti
   mkap "$1" split "${2:-$ROOT/tests/lib}"
   ( cd "$1" && sed -i.bak 's/^CURRENT_HOP:.*/CURRENT_HOP: GENERATE/' docs/cascade/hop-state.md && rm -f docs/cascade/hop-state.md.bak \
       && git add -A && git -c core.hooksPath=/dev/null commit -qm gen )
+  python3 -B - "$1" <<'PY'
+import json, re, subprocess, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+out = subprocess.check_output(["bash", "tests/discovery.sh", "impact", "--plan"], cwd=root, text=True)
+hdr = re.search(r"digest=([0-9a-f]{64})", out).group(1)
+disps = {}
+for m in re.finditer(r"^ROW\s+(\S+)\s+confidence=(\S+)\s+rel=(\S+)\s+source=(\S+)\s+target=(\S+)", out, re.M):
+    rid, conf, rel, _, tgt = m.groups()
+    if conf == "unknown": disps[rid] = {"status": "scope_reviewed", "reason": f"Reviewed {rel}."}
+    elif conf in ("direct", "dependency"): disps[rid] = {"status": "covered", "reason": f"Covered {tgt}."}
+obj = {"version": 1, "slice": "a", "phase": "design", "examined": ["lib/a.txt:1"], "laws": ["D1"],
+       "interaction": "Review reads the previous hop during a transition.", "verdict": "clear",
+       "reason": "The pre-edge state is passed explicitly to the gate.", "findings": [],
+       "impact": {"digest": hdr, "dispositions": disps}}
+(root / "docs/cascade/05b-a.md").write_text(
+    "## In scope this execute\n\n- `lib/a.txt`\n- `lib/b.txt`\n- `docs/cascade/05b-a-execution-review.md`\n\n"
+    f"## Law discovery\n```json\n{json.dumps(obj)}\n```\n"
+)
+PY
+  ( cd "$1" && git add -A && git -c core.hooksPath=/dev/null commit -qm gen-impact )
 }
 P="$TMP/p6"; gen "$P"; o="$(cd "$P" && bash tests/critique.sh </dev/null 2>&1)"
 [[ "$o" == *"CRITIQUE "*"/"* && "$o" != *"n/a"* ]] || { ok=0; echo "  setup: the critique gate is not red on the GENERATE hop: $(echo "$o" | tail -1)"; }

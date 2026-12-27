@@ -227,6 +227,66 @@ def record_builder(root: str, ev: dict) -> None:
         pass
 
 
+def _exec_opening_due(root: str, slice_: str) -> bool:
+    """t145 C5: inspect the EXECUTE 05b opening commit via git without importing discovery.py."""
+    r = subprocess.run(["git", "-C", root, "log", "--first-parent", "--format=%H", "--",
+                        "docs/cascade/hop-state.md", "docs/cascade/envelope.md"],
+                       capture_output=True, text=True, timeout=30)
+    if r.returncode != 0:
+        return False
+    open_sha = ""
+    want = ("EXECUTE", "05b", slice_)
+    for sha in r.stdout.split():
+        s = subprocess.run(["git", "-C", root, "show", f"{sha}:docs/cascade/hop-state.md"],
+                           capture_output=True, text=True, timeout=30)
+        if s.returncode != 0:
+            s = subprocess.run(["git", "-C", root, "show", f"{sha}:docs/cascade/envelope.md"],
+                               capture_output=True, text=True, timeout=30)
+        if s.returncode != 0:
+            break
+        vals = {}
+        for k in ("HOP", "STAGE", "SLICE"):
+            m = re.search(rf"^CURRENT_{k}:[ \t]*(.*?)[ \t]*$", s.stdout, re.M)
+            vals[k] = m.group(1) if m else ""
+        if (vals["HOP"].upper(), vals["STAGE"], vals["SLICE"]) != want:
+            break
+        open_sha = sha
+    if not open_sha:
+        return False
+    has_w = subprocess.run(["git", "-C", root, "cat-file", "-e", f"{open_sha}:tests/discovery.sh"],
+                           capture_output=True, timeout=30).returncode == 0
+    if not has_w:
+        return False
+    rd = subprocess.run(["git", "-C", root, "show", f"{open_sha}:tests/lib/discovery.py"],
+                        capture_output=True, text=True, timeout=30)
+    return rd.returncode == 0 and "review-exec" in rd.stdout
+
+
+def exec_discovery_red(root: str) -> str:
+    """t145: '' unless EXECUTE 05b execution law discovery is red (or missing reader on a due hop)."""
+    if hopstate_field(root, "CURRENT_HOP").upper() != "EXECUTE":
+        return ""
+    if hopstate_field(root, "CURRENT_STAGE") != "05b":
+        return ""
+    slice_ = hopstate_field(root, "CURRENT_SLICE")
+    if not slice_:
+        return ""
+    reader = os.path.join(root, "tests", "lib", "discovery.py")
+    if not os.path.isfile(reader):
+        return "FAIL discovery missing reader — fix: restore the installed pack" if _exec_opening_due(root, slice_) else ""
+    script = os.path.join(root, "tests", "discovery.sh")
+    t = check_timeout("CASCADE_STOP_GATE_TIMEOUT", 120)
+    args = ["bash", os.path.abspath(script), "review-exec"] if os.path.isfile(script) else [sys.executable, "-B", reader, "review-exec"]
+    try:
+        r = subprocess.run(args, cwd=root, capture_output=True, text=True, timeout=t)
+    except Exception as exc:  # noqa: BLE001
+        return f"FAIL discovery review-exec did not finish ({cause(exc, t)}) — fix: check the script and retry"
+    if r.returncode == 0:
+        return ""
+    return ("\n".join(l for l in r.stdout.splitlines() if l.startswith("FAIL"))
+            or r.stdout[-800:] or f"FAIL discovery review-exec exited {r.returncode} — fix: restore the installed pack")
+
+
 def switch_gate_red(root: str) -> str:
     """t90: '' unless the builder changed during this EXECUTE hop and its switch review is not in order."""
     script = os.path.join(root, "tests", "switch.sh")
@@ -558,6 +618,10 @@ def unfinished_step(root: str, hop: str, stage: str, slice_: str) -> str:
         if red:
             return ("the builder changed during this hop and the switch review is not in order — run the Switch review "
                     "(docs/cascade/product-e2e-gre-pipeline.md):\n" + red)
+        ed = exec_discovery_red(root)
+        if ed:
+            return ("execution law discovery is red — run `bash tests/discovery.sh impact --diff`, update "
+                    "docs/cascade/05b-<slice>-execution-review.md, and run `bash tests/discovery.sh review-exec`:\n" + ed)
         return ""
     return ""
 
@@ -648,6 +712,16 @@ def judge() -> int:
             return nudge(root0, msg + "\nDo not ask for the accept edge. Revert those paths, or send the slice back "
                          "to GENERATE to list them in `## In scope this execute`, or ask the human to add them to "
                          "DRIFT_ALLOW (USAGE.md §B34).")
+        if "STITCH NEEDED: accept execute" in said and not halting(last_msg):
+            ed = exec_discovery_red(root0)   # t145 C10: before autopilot continue on every stop, like DRIFT_GATE
+            if ed:
+                log(root0, ACTOR, "NOEXECDISC", ed.splitlines()[0][:160])
+                if ev.get("stop_hook_active"):
+                    human.append(ed)
+                    return emit(to_human=told())
+                return nudge(root0, "Asking for accept while execution law discovery is red (t145):\n" + ed + "\n"
+                             "Run `bash tests/discovery.sh impact --diff`, update the separate execution review file "
+                             "(`docs/cascade/05b-<slice>-execution-review.md`), and rerun `bash tests/discovery.sh review-exec`.")
         status = autopilot_status(root0)
         strict, err = strict_check(root0, said) if status.startswith("next") else ([], "")
         if strict or err:   # t136: a signed strict path: autopilot does not take this accept edge

@@ -352,6 +352,10 @@ def decide(before: str, after: str, root: str) -> str | None:
                 paths = [p for p in r.stdout.splitlines() if p.strip()]
                 if paths:
                     return "scope gate: changed path(s) the plan does not list: " + ", ".join(paths)
+            if cur[0] == "05b":   # t145: execution law discovery on EXECUTE 05b accept edge
+                why = exec_discovery_edge(root, cur[1], before_path)
+                if why:
+                    return why
             why = strict_edge(root, before_path)   # t136: a signed strict path is a human's edge, on every stage
             if why:
                 return why
@@ -361,6 +365,56 @@ def decide(before: str, after: str, root: str) -> str | None:
         why = failing_lines(out)
         return "tests/loop.sh is not n/n — the hop is not done" + (f": {why} (logs in .cascade/loop/)" if why else "")
     return f"unknown hop {hop!r}"
+
+
+def _exec_opening_due(root: str, slice_: str) -> bool:
+    """t145 C5: inspect the EXECUTE 05b opening commit via git without importing discovery.py."""
+    r = subprocess.run(["git", "-C", root, "log", "--first-parent", "--format=%H", "--",
+                        "docs/cascade/hop-state.md", "docs/cascade/envelope.md"],
+                       capture_output=True, text=True, timeout=30)
+    if r.returncode != 0:
+        return False
+    open_sha = ""
+    want = ("EXECUTE", "05b", slice_)
+    for sha in r.stdout.split():
+        s = subprocess.run(["git", "-C", root, "show", f"{sha}:docs/cascade/hop-state.md"],
+                           capture_output=True, text=True, timeout=30)
+        if s.returncode != 0:
+            s = subprocess.run(["git", "-C", root, "show", f"{sha}:docs/cascade/envelope.md"],
+                               capture_output=True, text=True, timeout=30)
+        if s.returncode != 0:
+            break
+        f = fields(s.stdout)
+        if (f["CURRENT_HOP"].upper(), f["CURRENT_STAGE"], f["CURRENT_SLICE"]) != want:
+            break
+        open_sha = sha
+    if not open_sha:
+        return False
+    if subprocess.run(["git", "-C", root, "cat-file", "-e", f"{open_sha}:tests/discovery.sh"],
+                      capture_output=True, timeout=30).returncode != 0:
+        return False
+    rd = subprocess.run(["git", "-C", root, "show", f"{open_sha}:tests/lib/discovery.py"],
+                        capture_output=True, text=True, timeout=30)
+    return rd.returncode == 0 and "review-exec" in rd.stdout
+
+
+def exec_discovery_edge(root: str, slice_: str, before_path: str) -> str | None:
+    """t145: None when execution law discovery passes (or n/a), else the refusal reason."""
+    reader = os.path.join(root, "tests", "lib", "discovery.py")
+    if not os.path.isfile(reader):
+        return "FAIL discovery missing reader — fix: restore the installed pack" if _exec_opening_due(root, slice_) else None
+    script = os.path.join(root, "tests", "discovery.sh")
+    args = ["bash", os.path.abspath(script), "review-exec"] if os.path.isfile(script) else [sys.executable, "-B", reader, "review-exec"]
+    try:
+        r = subprocess.run(args, cwd=root, env=clean_env(gate_env(root, before_path)),
+                           capture_output=True, text=True, timeout=300)
+    except Exception as exc:  # noqa: BLE001
+        return f"FAIL could not run tests/discovery.sh review-exec ({exc!r})"
+    if r.returncode != 0:
+        fails = [l.strip() for l in r.stdout.splitlines() if l.startswith("FAIL")]
+        detail = "; ".join(fails[:3]) or r.stdout.strip()[-300:] or f"exited {r.returncode}"
+        return f"tests/discovery.sh review-exec is red — {detail}"
+    return None
 
 
 def strict_edge(root: str, before_path: str) -> str | None:

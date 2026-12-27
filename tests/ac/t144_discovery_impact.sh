@@ -236,7 +236,10 @@ with tempfile.TemporaryDirectory() as tmp:
                    reason="Linked to D9 for static check test.", date="2026-12-27", supersedes="")
     (docs / "discovery-decisions.md").write_text(f"<EDIT>\nDECISION: {json.dumps(dec_rec, separators=(',', ':'))}\n</EDIT>\n")
     hs.write_text("CURRENT_HOP: NONE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: hist-acc\n")
-    git_commit(repo, "accept hist-acc to NONE and record decision", human=True)
+    run("git", "add", "-A", cwd=repo)
+    run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.org",
+        "-c", "core.hooksPath=/dev/null", "commit", "-qm", "accept hist-acc to NONE and record decision",
+        cwd=repo, extra_env={"CASCADE_HUMAN": "1"})
 
     hs.write_text("CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: sentback\n")
     git_commit(repo, "generate sentback", human=True)

@@ -1,0 +1,108 @@
+# Stage 05b — T142 law discovery review — SPEC
+
+Story T142 ([brief](05b-briefs.md#L164), no separate PRD ID). Before I approve a build I want
+the agent to show one interaction that might break, where it looked and why existing protections
+suffice or a new property matters. [Series](law-discovery-spec.md#t142) · [Plan](plans/05b-t142-law-discovery-review.md).
+
+## Before vs after
+
+Today the human-owned git transition can pass without any domain review. The two readiness
+callers skip absent scripts. Neither verifies a risk scenario.
+
+```mermaid
+flowchart LR
+  Spec --> Readiness[Critique, divergence, oracle] --> Stop
+  Readiness --> Autopilot
+  Signed[Human signature] --> Git
+  Autopilot --> Git
+```
+
+After T142 all paths call one reader. Authorization and existing checks remain independent.
+
+```mermaid
+flowchart LR
+  Worktree --> Review[Review evidence]
+  HEAD --> Review
+  Index --> Review
+  Review -->|invalid, critical or conflict| Block[Explain and stop]
+  Review -->|valid| Existing[Keep all existing gates]
+  Existing --> Stop
+  Existing --> Autopilot
+  Existing --> Git
+```
+
+## Benefits and trade-offs
+
+| Benefit | Cost or limitation |
+|---|---|
+| A justified zero is allowed. | Reviewers must still judge meaning and completeness. |
+| Unstaged corrections cannot approve staged mistakes. | Automatic edges require the design committed first. |
+| One local check works without a model service. | Evidence lines may need updates when files move. |
+
+## Law discovery
+
+```json
+{
+  "version": 1,
+  "slice": "t142-law-discovery-review",
+  "phase": "design",
+  "examined": [".githooks/pre-commit:230", "tests/lib/autopilot.py:289", ".claude/hooks/stop_guard.py:378", "docs/cascade/laws/context.md:6"],
+  "laws": ["D1"],
+  "interaction": "An agent repairs a missing review only in its working copy while git accepts an older staged design.",
+  "verdict": "clear",
+  "reason": "Independent index validation rejects the stale review. This is a slice acceptance case. The existing prompt budget remains sufficient because no review content enters the prompt hook.",
+  "findings": []
+}
+```
+
+## Contract
+
+1. On every new 05b GENERATE, instruct the author to inspect cross-feature interactions, consider
+   retries and state changes, compare against signed laws and cite protection or a counterexample.
+   Use the exact section above once in the named spec, outside other fences. One JSON fence,
+   UTF-8, at most 16 KiB of JSON. Reject duplicate keys, unknown fields, wrong types (including
+   boolean version), missing values, blank strings and whole-value placeholders TODO, TBD, N/A,
+   UNKNOWN or template braces. Require version 1, exact slug, design phase, nonempty interaction
+   and reason, nonempty examined array and unique law IDs. No proposal quota.
+2. Resolve every examined or finding reference as a repository-relative tracked regular UTF-8
+   file and positive existing line. Reject absolute paths, parent segments, symlink components,
+   submodules, deleted or untracked targets. Read only the selected snapshot. Parse the envelope
+   and shards together via tests/lib/laws.py. Missing envelope, duplicate IDs, unreadable
+   registry or unknown/inactive citations fail. Empty registry is legitimate.
+3. Clear allows no uncovered risk. Covered requires in-force IDs and cites their protection in
+   examined and reason. Both require empty findings. Conflict requires a cited law and names
+   the conflicting step in interaction. Always refuse it. Proposed requires nonempty findings.
+   Each has unique subject, severity (advisory or critical), property, sequence, impact,
+   evidence (same rules as examined), check and twin strings. Treat these as inert text.
+   Advisory passes. Any critical finding blocks until redesign or a revised review citing a
+   signed covering law. Never infer approval from text. T142 cannot decide semantic truth.
+4. Run `bash tests/discovery.sh review` against the working tree for author feedback and Stop.
+   Return zero with PASS, otherwise nonzero with FAIL, discovery, the field or cause and a
+   repair action. Outside applicable hops print an explicit n/a. At automatic readiness read
+   HEAD. At pre-commit compare HEAD hop to staged state before any signature shortcut and
+   validate the index for entry to 05b EXECUTE from its matching GENERATE. Reject mismatched or
+   skipped openings for new installs. No gate on ordinary commits, cancellation or send-back.
+   Never trust the post-transition hop to decide whether review is due.
+5. Determine rollout at the committed GENERATE opening on first-parent history, using the
+   actual state tuple across edits, including pre-split envelopes. A pack shipping discovery
+   at opening (tracked wrapper or discovery marker in the tracked pre-commit hook) requires
+   it even if a reader disappears later. A demonstrably older opening stays exempt on upgrade.
+   A new opening after send-back is checked. Unknown history in a current install fails with
+   recovery instructions. No environment opt-out. Missing wrapper, module or failed subprocess
+   must block due edges including Stop and autopilot. No retroactive rewrite of accepted specs.
+
+## Acceptance criteria
+
+| ID | Observable evidence in tests/ac/t142_discovery.sh |
+|---|---|
+| AC1 | Installed review passes clear and covered. Missing, duplicate, malformed or wrong-slice evidence fails by field. |
+| AC2 | Shard lookup succeeds. Unknown IDs, duplicate declarations, bad line numbers, traversal and symlinks fail. |
+| AC3 | Advisory succeeds without running its text. Missing twin, contradiction, conflict and critical fail. |
+| AC4 | Stop and autopilot reject missing evidence. A working-only repair cannot clear HEAD. A committed repair passes. |
+| AC5 | The hook refuses invalid staged contents even with a valid HEAD and working copy. Clean edge passes. |
+| AC6 | Missing reader blocks readiness. Non-05b remains unaffected. Verify rollout and recovery in the plan. |
+
+## Exclusions
+
+No law, signing, decision history, dependency inference, EXECUTE acceptance review, prompt
+payload or historical scan changes. No paid model, new dependency or claim of semantic proof.

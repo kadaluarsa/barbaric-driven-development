@@ -1,4 +1,4 @@
-"""T142/T143. Law discovery review, pending proposal projection, and append-only decision checks."""
+"""T142/T143/T144. Law discovery review, pending proposals, append-only decisions, and planned impact."""
 from __future__ import annotations
 
 import datetime
@@ -12,17 +12,23 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
+import affected
 import laws
 
 STATE = "docs/cascade/hop-state.md"
 ENVELOPE = "docs/cascade/envelope.md"
 DECISIONS = "docs/cascade/discovery-decisions.md"
+REGRESS = "docs/cascade/regress.md"
 WRAPPER = "tests/discovery.sh"
 READER = "tests/lib/discovery.py"
 HOOK = ".githooks/pre-commit"
 EDIT_RE = re.compile(r"<EDIT>(.*?)</EDIT>", re.S)
 PLACEHOLDERS = {"TODO", "TBD", "N/A", "UNKNOWN"}
 LAW_TIMEOUT = 60
+MAX_IMPACT_ROWS = 100
+CONF_RANK = {"direct": 0, "dependency": 1, "unknown": 2, "hint": 3}
+CONF_PREFIX = {"direct": "IMP", "dependency": "IMP", "unknown": "UNK", "hint": "HNT"}
+STOPWORDS = {"docs", "cascade", "tests", "plan", "spec", "init", "main", "index", "test", "json", "file", "path", "true", "false"}
 
 
 def require(condition, reason):
@@ -172,9 +178,10 @@ def section(text, optional=False):
     return json.loads(blocks[0], object_pairs_hook=unique)
 
 
-def schema(obj, keys, strings):
+def schema(obj, keys, strings, extra_ok=()):
     require(isinstance(obj, dict), "expected JSON object")
-    diff = set(keys.split()) ^ obj.keys()
+    expected = set(keys.split()) | (set(extra_ok) & obj.keys())
+    diff = expected ^ obj.keys()
     require(not diff, "missing or unknown fields " + ", ".join(sorted(diff)))
     for key in strings.split():
         require(concrete(obj[key]), key)
@@ -376,7 +383,8 @@ def compute_delta(slug: str, current_payload: dict, old_digest: str) -> list[str
     return ["digest"]
 
 
-def resolve_occurrence(snap: Snapshot, slug: str, row: dict, item: dict, decisions: list[dict], allow_missing=False):
+def resolve_occurrence(snap: Snapshot, slug: str, row: dict, item: dict, decisions: list[dict],
+                       allow_missing=False, execute_laws=True):
     group = finding_group(item)
     payload = finding_payload(snap, slug, row, item, allow_missing=allow_missing)
     digest = finding_digest(payload)
@@ -390,6 +398,10 @@ def resolve_occurrence(snap: Snapshot, slug: str, row: dict, item: dict, decisio
             return group, digest, "declined", exact["id"], "", []
         if act == "redesign":
             return group, digest, "redesign", exact["id"], f"finding {item['subject']} awaits redesign ({exact['id']})", []
+        if not execute_laws:
+            if exact["law"] in snap.active_laws():
+                return group, digest, f"linked:{exact['law']}", exact["id"], "", []
+            return group, digest, "blocked", exact["id"], f"linked law {exact['law']} is not in force", []
         ok, why = verify_linked_law(snap, exact["law"])
         if ok:
             return group, digest, f"linked:{exact['law']}", exact["id"], "", []
@@ -402,12 +414,350 @@ def resolve_occurrence(snap: Snapshot, slug: str, row: dict, item: dict, decisio
     return group, digest, "pending", "", f"critical finding {item['subject']}", []
 
 
+# ---------- T144: Planned impact mapping ----------
+
+def is_planned_path(tok: str, snap: Snapshot) -> str:
+    s = tok.strip()
+    if not s or any(c.isspace() or c in "():=*?{}" for c in s) or s.startswith("-"):
+        return ""
+    p = s[2:] if s.startswith("./") else s
+    return p if ("/" in p or p in snap.files or re.search(r"\.[A-Za-z0-9]{1,8}$", p)) else ""
+
+
+def scope_paths_from_text(text: str, snap: Snapshot) -> tuple[bool, list[tuple[str, int]]]:
+    in_sec = False
+    found_sec = False
+    seen = {}
+    for ln, line in enumerate(text.splitlines(), 1):
+        if re.match(r"^## In scope this execute[ \t]*$", line):
+            in_sec = True
+            found_sec = True
+        elif in_sec and re.match(r"^#{1,2} ", line):
+            break
+        elif in_sec:
+            for tok in re.findall(r"`([^`]+)`", line):
+                p = is_planned_path(tok, snap)
+                if p and p not in seen:
+                    seen[p] = ln
+    return found_sec, sorted(seen.items())
+
+
+def has_slice_plan(snap: Snapshot, slug: str) -> bool:
+    plan_rel = f"docs/cascade/plans/05b-{slug}.md"
+    spec_rel = f"docs/cascade/05b-{slug}.md"
+    return plan_rel in snap.files or (
+        spec_rel in snap.files and bool(re.search(r"^## In scope this execute[ \t]*$", snap.read(spec_rel), re.M))
+    )
+
+
+def extract_planned_paths(snap: Snapshot, slug: str) -> tuple[str, list[tuple[str, int]]]:
+    for rel in (f"docs/cascade/plans/05b-{slug}.md", f"docs/cascade/05b-{slug}.md"):
+        if rel in snap.files:
+            found, items = scope_paths_from_text(snap.read(rel), snap)
+            if found:
+                require(items, f"no planned paths in {rel}")
+                return rel, items
+    raise ValueError(f"missing plan section ## In scope this execute for {slug}")
+
+
+def impact_base(state: tuple[str, str, str]) -> tuple[str, bool]:
+    head_sha = git("rev-parse", "HEAD").decode().strip()
+    shallow = git("rev-parse", "--is-shallow-repository").strip() == b"true"
+    open_sha = ""
+    for raw in git("log", "--first-parent", "--format=%H", "--", STATE, ENVELOPE).split():
+        s = raw.decode()
+        if Snapshot(s, STATE, ENVELOPE).state() != state:
+            return open_sha or head_sha, shallow
+        open_sha = s
+    return (head_sha if shallow else open_sha or head_sha), shallow
+
+
+def accepted_specs(snap: Snapshot) -> set[str]:
+    acc: set[str] = set()
+    m = re.search(r"^## Accepted artifacts\b(.*?)(?=^## |\Z)", snap.read(ENVELOPE), re.S | re.M)
+    if m:
+        acc.update(p for block in EDIT_RE.findall(m.group(1)) for p in re.findall(r"docs/cascade/[^\s,)]+", block))
+    raw = git("log", "-p", "--reverse", "--format=tformat:@@COMMIT", "-400", "--", STATE, ENVELOPE).decode(errors="replace")
+    states = [("", "", "")]
+    cur = {"CURRENT_HOP": "", "CURRENT_STAGE": "", "CURRENT_SLICE": ""}
+    for line in raw.splitlines() + ["@@COMMIT"]:
+        if line == "@@COMMIT":
+            st = (cur["CURRENT_HOP"].upper(), cur["CURRENT_STAGE"], cur["CURRENT_SLICE"])
+            if st != states[-1]:
+                states.append(st)
+        else:
+            fm = re.match(r"^\+(CURRENT_HOP|CURRENT_STAGE|CURRENT_SLICE):[ \t]*(.*?)[ \t]*$", line)
+            if fm:
+                cur[fm.group(1)] = fm.group(2)
+    for a, b in zip(states, states[1:]):
+        if a[0] == "EXECUTE" and a[1] == "05b" and not (b[1:] == a[1:] and b[0] in ("EXECUTE", "GENERATE")):
+            acc.add(f"docs/cascade/05b-{a[2]}.md")
+    return acc
+
+
+def impact_module_map(snap: Snapshot, active_recs: list[dict]) -> tuple[dict | None, str]:
+    entries = ({"./gradlew"} if "gradlew" in snap.files else set()) | {
+        toks[0] for rec in active_recs for toks in [rec["check"].split()] if toks and toks[0] in ("./gradlew", "gradle")
+    }
+    if not entries:
+        return None, "non-Gradle project (no module dependency map)"
+    if snap.rev != "":
+        for path in sorted(snap.files):
+            if path == "gradlew" or affected.is_build_logic(path):
+                disk = Path(path)
+                if not disk.is_file() or disk.read_bytes() != snap.read_bytes(path):
+                    return None, f"tracked Gradle build file differs from snapshot: {path}"
+    return affected.module_map(str(Path.cwd()), entries)
+
+
+def _path_hit(planned_set: set[str], target: str) -> bool:
+    return (target in planned_set
+            or any(p.endswith("/") and target.startswith(p) for p in planned_set)
+            or any(target.endswith("/") and p.startswith(target) for p in planned_set))
+
+
+def _in_dir(path: str, d: str) -> bool:
+    return bool(d) and (path == d or path.startswith(d + "/"))
+
+
+def _cmd_paths_and_mods(cmd: str, snap: Snapshot) -> tuple[list[str], list[str]]:
+    paths, mods = [], []
+    for tok in re.findall(r"[^\s'\";]+", cmd):
+        if tok.startswith(":") and tok.count(":") >= 2:
+            mods.append(tok[:tok.rfind(":")])
+        else:
+            p = is_planned_path(tok, snap)
+            if p:
+                paths.append(p)
+    return paths, mods
+
+
+def _row_id(confidence: str, rel: str, source: str, target: str) -> str:
+    h = hashlib.sha256(json.dumps([confidence, rel, source, target], separators=(",", ":")).encode()).hexdigest()[:8]
+    return f"{CONF_PREFIX[confidence]}-{h}"
+
+
+def compute_plan_impact(snap: Snapshot, slug: str) -> dict:
+    require(ENVELOPE in snap.files, f"missing required {ENVELOPE}")
+    active_recs = snap.active_law_records()
+    plan_path, planned = extract_planned_paths(snap, slug)
+    planned_set = {p for p, _ in planned}
+    base_sha, is_shallow = impact_base(("GENERATE", "05b", slug))
+    accepted = accepted_specs(snap)
+    decisions = load_decisions(snap)
+    projects, map_why = impact_module_map(snap, active_recs)
+
+    rows_by_key: dict[tuple[str, str, str, str], dict] = {}
+
+    def add(conf: str, rel: str, src: str, tgt: str, reason: str, severity: str = ""):
+        key = (conf, rel, src, tgt)
+        if key not in rows_by_key:
+            rows_by_key[key] = {
+                "id": _row_id(conf, rel, src, tgt),
+                "confidence": conf,
+                "rel": rel,
+                "source": src,
+                "target": tgt,
+                "reason": norm_text(reason),
+                "severity": severity,
+            }
+
+    if is_shallow:
+        add("unknown", "ambiguous-status", f"{STATE}:1", "git-history",
+            "shallow history hides slice opening and acceptance history")
+
+    owned_mods: set[str] = set()
+    reached_mods: set[str] = set()
+    reached_dirs: set[str] = set()
+    if projects is None:
+        add("unknown", "missing-map", f"{plan_path}:1", "module-map", map_why)
+    else:
+        for p, ln in planned:
+            own = affected.owner(p, projects)
+            if not own:
+                if not affected.is_docs(p):
+                    add("unknown", "unmapped-path", f"{plan_path}:{ln}", p, f"planned path {p} maps to no module")
+            else:
+                owned_mods.add(own)
+                fwd, _ = affected.closure(own, projects)
+                rev = {m for m in projects if m != own and own in (affected.closure(m, projects)[0] or set())}
+                for dep in sorted(((fwd or set()) | rev) - {own}):
+                    reached_mods.add(dep)
+                    if projects[dep][0]:
+                        reached_dirs.add(projects[dep][0])
+                    add("dependency", "module-dependency", f"{plan_path}:{ln}", dep, f"{own} reaches {dep} via module dependency")
+
+    # Laws & shards
+    root_s = str(Path.cwd())
+    for rec in active_recs:
+        rel_src = os.path.relpath(rec["source"], os.path.dirname(os.path.dirname(os.path.dirname(rec["source"])))) if "docs/cascade/" in rec["source"] else ENVELOPE
+        gpaths = [ep for ep, _ in laws.path_entries(rec["path"])] + [
+            x for cmd in [rec["check"]] + rec["breaks"] for x in _cmd_paths_and_mods(cmd, snap)[0] if x in snap.files
+        ]
+        lmod, _ = affected.module_of(rec["check"], root_s)
+        law_mods = ({lmod} if lmod else set()) | {
+            m for gp in gpaths for m, (d, _) in (projects or {}).items() if _in_dir(gp, d)
+        }
+        if not gpaths and not lmod:
+            add("direct", "law-global", rel_src, rec["id"], f"global law {rec['id']} applies to all changes")
+        elif any(_path_hit(planned_set, gp) for gp in gpaths):
+            add("direct", "law-path", rel_src, rec["id"], f"planned path matches {rec['id']} path")
+        elif law_mods & owned_mods:
+            add("direct", "law-module", rel_src, rec["id"], f"planned module is guarded by {rec['id']}")
+        elif law_mods & reached_mods:
+            add("dependency", "law-dependency", rel_src, rec["id"], f"reached dependency touches law {rec['id']}")
+
+    # Prior specs & static pending proposals (execute_laws=False -> zero execution)
+    impacted_slices: set[str] = {slug}
+    matched_docs: set[str] = set()
+    for path in sorted(snap.files):
+        m = re.fullmatch(r"docs/cascade/05b-([A-Za-z0-9._-]+)\.md", path)
+        if m and m.group(1) != slug:
+            other = m.group(1)
+            row = section(snap.read(path), optional=True)
+            if row:
+                cited = [r.rpartition(":")[0] for r in list(row.get("examined") or [])] + [
+                    r.rpartition(":")[0] for item in (row.get("findings") or []) for r in list(item.get("evidence") or [])
+                ]
+                other_plan = f"docs/cascade/plans/05b-{other}.md"
+                if other_plan in snap.files:
+                    cited += [p for p, _ in scope_paths_from_text(snap.read(other_plan), snap)[1]]
+                direct_hit = any(_path_hit(planned_set, c) for c in cited)
+                dep_hit = not direct_hit and any(_in_dir(c, d) for c in cited for d in reached_dirs)
+                if direct_hit or dep_hit:
+                    matched_docs.add(path)
+                    if path in accepted:
+                        impacted_slices.add(other)
+                        add("direct" if direct_hit else "dependency", "accepted-spec", path, path,
+                            f"accepted spec {other} shares {'path' if direct_hit else 'dependency module'}")
+                    elif is_shallow:
+                        add("unknown", "ambiguous-status", path, path, f"shallow history hides acceptance status of {other}")
+                    else:
+                        add("hint", "draft-spec", path, path, f"unaccepted draft spec {other} shares path")
+                for item in row.get("findings") or []:
+                    group, _, status, _, _, _ = resolve_occurrence(snap, other, row, item, decisions, allow_missing=True, execute_laws=False)
+                    if status in ("pending", "reopened", "redesign", "blocked"):
+                        ev_paths = [r.rpartition(":")[0] for r in item["evidence"]]
+                        if any(_path_hit(planned_set, ep) for ep in ev_paths):
+                            add("direct", "pending-proposal", path, group,
+                                f"{item['severity']} pending proposal from {other} on planned path", severity=item["severity"])
+                        elif any(_in_dir(ep, d) for ep in ev_paths for d in reached_dirs):
+                            add("dependency", "pending-dependency", path, group,
+                                f"{item['severity']} pending proposal from {other} on dependency", severity=item["severity"])
+
+    # Locked decisions in envelope.md
+    in_locked = False
+    in_edit = False
+    for ln, line in enumerate(snap.read(ENVELOPE).splitlines(), 1):
+        if re.match(r"^## Locked decisions\b", line):
+            in_locked = True
+        elif in_locked and re.match(r"^## ", line):
+            break
+        elif in_locked:
+            if "<EDIT>" in line:
+                in_edit = True
+            if in_edit and "{{" not in line and any(p in line for p in planned_set):
+                add("direct", "locked-decision", f"{ENVELOPE}:{ln}", f"{ENVELOPE}:{ln}", "locked decision names planned path")
+            if "</EDIT>" in line:
+                in_edit = False
+
+    # Signed discovery decisions
+    for d in decisions:
+        if d["scope"] in impacted_slices:
+            add("direct", "discovery-decision", DECISIONS, d["id"],
+                f"signed {d['action']} decision for {d['scope']}/{d['group']}")
+
+    # Regression commands (static parse only, NEVER executed)
+    if REGRESS in snap.files:
+        for ln, line in enumerate(snap.read(REGRESS).splitlines(), 1):
+            if line.startswith("REGRESS:"):
+                rpaths, rmods = _cmd_paths_and_mods(line[len("REGRESS:"):].strip(), snap)
+                if any(_path_hit(planned_set, rp) for rp in rpaths) or any(rm in owned_mods for rm in rmods):
+                    add("direct", "regression-command", f"{REGRESS}:{ln}", f"{REGRESS}:{ln}",
+                        "regression command references planned path or module")
+                elif any(rm in reached_mods for rm in rmods) or any(_in_dir(rp, d) for rp in rpaths for d in reached_dirs):
+                    add("dependency", "regression-dependency", f"{REGRESS}:{ln}", f"{REGRESS}:{ln}",
+                        "regression command references dependency module")
+
+    # Advisory text hints
+    terms = {
+        tok for src in list(planned_set) + list(reached_mods)
+        for tok in re.findall(r"[A-Za-z0-9]{4,}", Path(src).stem.lower()) if tok not in STOPWORDS
+    }
+    skip_docs = matched_docs | {ENVELOPE, STATE, DECISIONS, REGRESS, "docs/cascade/05b-briefs.md", "docs/cascade/05b-briefs-archive.md"}
+    skip_pref = (f"docs/cascade/05b-{slug}", f"docs/cascade/plans/05b-{slug}", "docs/cascade/laws/")
+    for path in sorted(snap.files):
+        if path.startswith("docs/") and path.endswith(".md") and path not in skip_docs and not path.startswith(skip_pref):
+            low = snap.read(path).lower()
+            hit_term = next((t for t in sorted(terms) if re.search(rf"\b{re.escape(t)}\b", low)), "")
+            if hit_term:
+                add("hint", "text-hint", path, path, f"advisory text match on term {hit_term}")
+
+    rows = sorted(rows_by_key.values(), key=lambda r: (CONF_RANK[r["confidence"]], r["rel"], r["target"], r["source"], r["id"]))
+    if len(rows) > MAX_IMPACT_ROWS:
+        dropped = rows[MAX_IMPACT_ROWS:]
+        rows = rows[:MAX_IMPACT_ROWS]
+        rows.append({
+            "id": _row_id("unknown", "truncated", f"{plan_path}:1", "impact-rows"),
+            "confidence": "unknown",
+            "rel": "truncated",
+            "source": f"{plan_path}:1",
+            "target": "impact-rows",
+            "reason": f"truncated {len(dropped)} trailing row(s) above {MAX_IMPACT_ROWS}",
+            "severity": "",
+        })
+
+    canon_rows = [{k: r[k] for k in ("id", "confidence", "rel", "source", "target", "reason")} for r in rows]
+    digest = hashlib.sha256(json.dumps({
+        "version": 1,
+        "slice": slug,
+        "base": base_sha,
+        "planned_paths": [p for p, _ in planned],
+        "rows": canon_rows,
+    }, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    return {"slice": slug, "base": base_sha, "digest": digest, "rows": rows}
+
+
+def validate_impact(snap: Snapshot, slug: str, row: dict) -> None:
+    if not has_slice_plan(snap, slug) and "impact" not in row:
+        return
+    imp = compute_plan_impact(snap, slug)
+    block = row.get("impact")
+    require(isinstance(block, dict) and set(block.keys()) == {"digest", "dispositions"},
+            "impact must contain digest and dispositions")
+    require(block["digest"] == imp["digest"], f"stale impact digest (expected {imp['digest']})")
+    disps = block["dispositions"]
+    require(isinstance(disps, dict), "impact dispositions must be an object")
+    by_id = {r["id"]: r for r in imp["rows"]}
+    for k in disps:
+        require(k in by_id, f"unknown impact disposition {k}")
+    for r in imp["rows"]:
+        if r["confidence"] != "hint":
+            rid = r["id"]
+            require(rid in disps, f"missing impact disposition {rid} ({r['rel']} {r['target']})")
+            d = disps[rid]
+            require(isinstance(d, dict) and concrete(d.get("reason")), f"placeholder or blank impact reason for {rid}")
+            st = d.get("status")
+            if r["confidence"] == "unknown":
+                require(st == "scope_reviewed", f"unknown impact row {rid} requires status scope_reviewed")
+            else:
+                require(st in ("covered", "finding", "unrelated"), f"invalid impact status for {rid}")
+                if st == "finding":
+                    require(concrete(d.get("subject")) and d["subject"] in {i["subject"] for i in row["findings"]},
+                            f"impact finding disposition {rid} requires matching subject in findings")
+                elif st == "covered" and r["rel"].startswith("law-"):
+                    require(r["target"] in row["laws"], f"law row {rid} covered requires citing {r['target']} in laws")
+                elif st == "unrelated" and r["rel"] in ("pending-proposal", "pending-dependency") and r.get("severity") == "critical":
+                    require(False, f"critical pending proposal {rid} cannot be dismissed as unrelated")
+
+
 def validate(snap, slug):
     require(re.fullmatch(r"[A-Za-z0-9._-]+", slug), "slice")
     path = f"docs/cascade/05b-{slug}.md"
     require(path in snap.files, f"no spec doc for slice {slug}")
     row = section(snap.read(path))
-    schema(row, "version slice phase examined laws interaction verdict reason findings", "interaction reason")
+    schema(row, "version slice phase examined laws interaction verdict reason findings",
+           "interaction reason", extra_ok=("impact",))
     require(type(row["version"]) is int and row["version"] == 1, "version")
     require(row["slice"] == slug, "slice")
     require(row["phase"] == "design", "phase")
@@ -434,6 +784,7 @@ def validate(snap, slug):
         _, _, status, _, reason, _ = resolve_occurrence(snap, slug, row, item, decisions)
         if item["severity"] == "critical":
             require(status == "declined" or status.startswith("linked:"), reason)
+    validate_impact(snap, slug, row)
 
 
 def review(args):
@@ -459,6 +810,30 @@ def review(args):
         require(snap.read(reader).strip(), "missing reader, reinstall pack")
     validate(snap, before[2])
     return "PASS"
+
+
+def impact(args):
+    require(args in (["impact", "--plan"], ["impact", "--plan", "--head"], ["impact", "--plan", "--edge"]),
+            "usage: impact --plan [--head|--edge]")
+    if "--edge" in args:
+        snap = Snapshot(None)
+        after = snap.state()
+        require(after[:2] == ("EXECUTE", "05b"), "usage: impact --plan --edge requires EXECUTE 05b transition")
+        slug = after[2]
+    else:
+        snap = Snapshot("HEAD" if "--head" in args else "")
+        cur = snap.state()
+        require(cur[:2] == ("GENERATE", "05b"), "usage: impact --plan requires GENERATE 05b hop")
+        slug = cur[2]
+    imp = compute_plan_impact(snap, slug)
+    rows = imp["rows"]
+    req_n = sum(1 for r in rows if r["confidence"] in ("direct", "dependency"))
+    hint_n = sum(1 for r in rows if r["confidence"] == "hint")
+    unk_n = sum(1 for r in rows if r["confidence"] == "unknown")
+    lines = [f"IMPACT  slice={imp['slice']}  base={imp['base']}  digest={imp['digest']}  required={req_n}  hints={hint_n}  unknowns={unk_n}"]
+    for r in rows:
+        lines.append(f"ROW     {r['id']}  confidence={r['confidence']}  rel={r['rel']}  source={r['source']}  target={r['target']}  reason={r['reason']}")
+    return "\n".join(lines)
 
 
 def pending(args):
@@ -548,11 +923,13 @@ def main(args):
     cmd = args[0] if args else ""
     if cmd == "review":
         return f"{review(args)} discovery"
+    if cmd == "impact":
+        return impact(args)
     if cmd == "pending":
         return pending(args)
     if cmd == "verify":
         return verify(args)
-    raise ValueError("usage: review [--head|--edge] | pending | verify [--staged|--base <rev>]")
+    raise ValueError("usage: review [--head|--edge] | impact --plan [--head|--edge] | pending | verify [--staged|--base <rev>]")
 
 
 if __name__ == "__main__":

@@ -18,29 +18,32 @@ pack docs without touching prompt-hook payload (D1) or existing T142/T139/enforc
   behaviors intact.
 - [ ] Extend `tests/lib/discovery.py` with:
   - canonical finding grouping (`subject`, `property`) and digest (`scope`, finding fields,
-    `interaction`, evidence line + file sha256, applicable active laws);
-  - strict decision parser (`<EDIT>` containment, schema, unique IDs, no ambiguous or mismatched
-    decisions) and live `link_law` validator + red-twin verification;
+    `interaction`, evidence line + file sha256 or missing marker in `pending`, applicable active laws);
+  - strict decision parser (`<EDIT>` containment, schema including `supersedes`, unique IDs,
+    distinct field-specific error messages, no ambiguous or mismatched active decisions);
+  - snapshot-isolated `link_law` validator + red-twin execution (60s per-command timeout; worktree
+    for `review`, materialized snapshot temp dir for `--head`, `--edge` and `pending`);
   - historical delta lookup for reopened findings;
   - `pending` projection over committed `HEAD` reviews and decisions;
-  - `verify [--staged | --base <rev>]` append-only regular-file prefix check;
+  - `verify [--staged | --base <rev>]` order-preserving subsequence and regular-file check
+    supporting clean two-branch merges;
   - decision-aware `review` / `review --head` / `review --edge` enforcing conflict immunity,
     scoped decline, redesign blocking, GREEN `link_law`, and reopen diagnostics.
 - [ ] Wire append-only and human-ownership guards in `.githooks/pre-commit` (invoke `verify --staged`
   before `CASCADE_HUMAN=1` when `docs/cascade/discovery-decisions.md` changes in the index with
   `--no-renames`, failing closed if the reader is missing; include it in `guarded_files` as a shard)
-  and `.claude/hooks/hop_guard.py` (include in `is_shard`, `codex_patch_deny`, and deny edits that
-  rewrite, delete or reorder existing `DECISION:` lines). Verify `tests/sign.sh` signs appends
+  and `.claude/hooks/hop_guard.py` (include in `is_shard`, `codex_patch_deny`, and deny `Write`/`Edit`
+  that fails subsequence preservation of prior `DECISION:` lines). Verify `tests/sign.sh` signs appends
   automatically through `edit_tags.py --signature-files`.
-- [ ] Add `bash tests/discovery.sh verify --base "${{ github.event.pull_request.base.sha || github.event.before }}"`
-  to the `eval` job in `.github/workflows/control-line.yml` without altering existing steps or adding
-  `continue-on-error`.
+- [ ] Add an uncommented `eval` job step in `.github/workflows/control-line.yml` running
+  `bash tests/discovery.sh verify --base "${{ github.event.pull_request.base.sha || github.event.before }}"`
+  without altering existing steps or adding `continue-on-error`.
 - [ ] Document T143 in `USAGE.md`, and note in both `commands/barbar.md` and
   `.claude/commands/barbar.md` (byte-identical) that `/barbar init` overwrites `proposals.md` only
   and never modifies `docs/cascade/discovery-decisions.md`.
-- [ ] Run `bash tests/loop.sh` until `LOOP n/n` (including `tests/mutants.sh`, `D1`, `lint.sh`,
-  `enforcement.sh` and `tests/ac/t142_discovery.sh` / `tests/ac/t139_signed_settings.sh`), verify
-  `bash tests/scorecard.sh` and `git diff`, and commit.
+- [ ] Run `bash tests/loop.sh` until `LOOP n/n` with the validators below, also run
+  `bash tests/ac/t142_discovery.sh` and `bash tests/ac/t139_signed_settings.sh` as regression
+  checks, verify `bash tests/scorecard.sh` and `git diff`, and commit.
 
 ## Out of scope this execute
 
@@ -50,7 +53,9 @@ No edits to `tests/ac/t143_discovery_decisions.sh`, `docs/cascade/05b-t143-law-d
 
 ## Definition of done
 
-All ACs in `tests/ac/t143_discovery_decisions.sh` and all validators below pass under `bash tests/loop.sh`:
+All ACs in `tests/ac/t143_discovery_decisions.sh` and all validators below pass under `bash tests/loop.sh`
+(with `tests/ac/t142_discovery.sh` and `tests/ac/t139_signed_settings.sh` also verified green via
+`regress.md` / direct run):
 
 ```sh
 bash tests/ac/t143_discovery_decisions.sh

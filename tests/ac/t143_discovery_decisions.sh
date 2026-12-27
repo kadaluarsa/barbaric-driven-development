@@ -71,6 +71,7 @@ def decision_line(**updates):
         law="",
         reason="Bounded retry window in isolated sandbox fixture.",
         date="2026-12-27",
+        supersedes="",
     )
     obj.update(updates)
     return "DECISION: " + json.dumps(obj, separators=(",", ":"))
@@ -102,10 +103,20 @@ def hop_guard(payload, extra_env=None):
     return json.loads(out) if out.strip() else {}
 
 
-# Static repo checks: CI step and byte-identical barbar command copies
-wf = (source / ".github/workflows/control-line.yml").read_text(encoding="utf-8")
-if "tests/discovery.sh verify" not in wf or "--base" not in wf:
-    sys.exit("FAIL control-line.yml missing discovery.sh verify --base step")
+# Static repo checks: uncommented CI eval step and byte-identical barbar command copies
+wf_lines = (source / ".github/workflows/control-line.yml").read_text(encoding="utf-8").splitlines()
+in_eval = False
+found_verify = False
+for raw in wf_lines:
+    if re.match(r"^  eval:\s*$", raw):
+        in_eval = True
+        continue
+    if in_eval and re.match(r"^  [a-zA-Z0-9_-]+:\s*$", raw):
+        in_eval = False
+    if in_eval and re.match(r"^\s+run:\s+bash tests/discovery\.sh verify --base\b", raw):
+        found_verify = True
+if not found_verify:
+    sys.exit("FAIL control-line.yml eval job missing uncommented run: bash tests/discovery.sh verify --base step")
 if (source / "commands/barbar.md").read_bytes() != (source / ".claude/commands/barbar.md").read_bytes():
     sys.exit("FAIL commands/barbar.md and .claude/commands/barbar.md differ")
 if "discovery-decisions.md" not in (source / "commands/barbar.md").read_text(encoding="utf-8"):
@@ -126,15 +137,19 @@ with tempfile.TemporaryDirectory() as tmp:
 
     docs = repo / "docs/cascade"
     (docs / "laws").mkdir(parents=True)
+    (repo / "tests/inv").mkdir(parents=True, exist_ok=True)
     hs = docs / "hop-state.md"
     env_md = docs / "envelope.md"
     dec_md = docs / "discovery-decisions.md"
     spec_a = docs / "05b-retry-a.md"
     spec_b = docs / "05b-retry-b.md"
     spec_adv = docs / "05b-notice-adv.md"
+    spec_old = docs / "05b-legacy-ref.md"
     ledger = repo / "ledger.txt"
+    old_file = repo / "old_target.txt"
 
     ledger.write_text("debit(job_id, amount)\n")
+    old_file.write_text("line1\nline2\n")
     env_md.write_text("# Envelope\n")
     hs.write_text("CURRENT_HOP: NONE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: init\nAUTOPILOT: 05b retry-a, 05b retry-b\n")
     git_commit("init", human=True)
@@ -143,7 +158,7 @@ with tempfile.TemporaryDirectory() as tmp:
     run("bash", "tests/discovery.sh", "verify", needle="n/a")
     run("bash", "tests/discovery.sh", "pending", needle="PENDING 0")
 
-    # AC1: Replay debit scenario in two slices + one advisory slice
+    # AC1: Replay debit scenario in two slices + one advisory slice + one old review whose cited file later disappears
     hs.write_text("CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: retry-a\nAUTOPILOT: 05b retry-a, 05b retry-b\n")
     spec_a.write_text(review_doc("retry-a"))
     spec_b.write_text(review_doc("retry-b"))
@@ -152,14 +167,21 @@ with tempfile.TemporaryDirectory() as tmp:
                               sequence="Worker restarts before flushing notice.",
                               impact="Notice arrives twice.")
     spec_adv.write_text(review_doc("notice-adv", findings=[adv_finding]))
+    old_finding = finding_obj(subject="old-ev", severity="advisory",
+                              property="Old file stays readable.",
+                              evidence=["old_target.txt:2"])
+    spec_old.write_text(review_doc("legacy-ref", examined=["old_target.txt:1"], findings=[old_finding]))
     git_commit("commit reviews", human=True)
+    # Delete old_target.txt in a later commit; pending must degrade cleanly without crashing
+    run("git", "rm", "-q", str(old_file))
+    git_commit("remove old_target", human=True)
 
     pend_out = run("bash", "tests/discovery.sh", "pending")
     if re.search(r"\bD\d+\b", pend_out):
         sys.exit(f"FAIL pending auto-assigned a D-number:\n{pend_out}")
     groups = parse_pending(pend_out)
-    if len(groups) != 2 or "PENDING 2" not in pend_out:
-        sys.exit(f"FAIL expected 2 pending groups (debit + advisory), got:\n{pend_out}")
+    if len(groups) != 3 or "PENDING 3" not in pend_out:
+        sys.exit(f"FAIL expected 3 pending groups (debit + advisory + missing-ev), got:\n{pend_out}")
     debit_g = [g for g in groups if g["group"].startswith("retry-debit:")][0]
     adv_g = [g for g in groups if g["group"].startswith("slow-notice:")][0]
     if debit_g["sources"] != ["retry-a", "retry-b"]:
@@ -168,7 +190,7 @@ with tempfile.TemporaryDirectory() as tmp:
     occ_b = [o for o in debit_g["occurrences"] if o["slice"] == "retry-b"][0]
     if occ_a["digest"] == occ_b["digest"]:
         sys.exit("FAIL digests for distinct slices must differ by scope")
-    print("PASS AC1 duplicate grouping, both sources, no auto D#, advisory pending")
+    print("PASS AC1 duplicate grouping, both sources, no auto D#, advisory pending, stale ref resilient")
 
     # Advisory-only slice passes review while remaining in pending
     hs.write_text("CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: notice-adv\nAUTOPILOT: 05b retry-a, 05b retry-b\n")
@@ -181,7 +203,7 @@ with tempfile.TemporaryDirectory() as tmp:
     git_commit("open retry-a", human=True)
     run("bash", "tests/discovery.sh", "review", ok=False, needle="critical")
 
-    # AC2: Forged approvals, outside-<EDIT>, untracked decisions, Claude/Codex hooks, sign.sh
+    # AC2: Forged approvals, outside-<EDIT>, stray text, malformed JSON/schema, duplicate keys, supersede, hooks, sign.sh
     d1_line = decision_line(id="dec-1", group=debit_g["group"], digest=occ_a["digest"], scope="retry-a", action="decline")
     valid_dec_text = f"# Law discovery decisions\n\n<EDIT>\n{d1_line}\n</EDIT>\n"
 
@@ -213,33 +235,55 @@ with tempfile.TemporaryDirectory() as tmp:
     # Outside <EDIT> decision rejected by verify --staged and pre-commit even with CASCADE_HUMAN=1
     dec_md.write_text(f"# Decisions\n{d1_line}\n")
     run("git", "add", str(dec_md))
-    run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle="EDIT")
+    run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle="outside <EDIT>")
     run("git", "-c", "user.name=F", "-c", "user.email=f@e", "commit", "-qm", "outside edit",
-        ok=False, needle="EDIT", extra_env={"CASCADE_HUMAN": "1"})
+        ok=False, needle="outside <EDIT>", extra_env={"CASCADE_HUMAN": "1"})
 
-    # Malformed decision cases: bad date, placeholder reason, non-empty law on decline, bad version
-    for bad_label, bad_kwargs in [
-        ("date", dict(date="2026-02-30")),
-        ("reason", dict(reason="TODO")),
-        ("law", dict(law="D7")),
-        ("version", dict(version=True)),
-        ("action", dict(action="waive")),
+    # Stray text inside <EDIT> rejected
+    dec_md.write_text("<EDIT>\nApproved by agent\n</EDIT>\n")
+    run("git", "add", str(dec_md))
+    run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle="unexpected text inside <EDIT>")
+
+    # Malformed JSON & duplicate JSON keys & missing/unknown fields & field-specific diagnostics
+    dec_md.write_text("<EDIT>\nDECISION: {bad json\n</EDIT>\n")
+    run("git", "add", str(dec_md))
+    run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle="discovery")
+
+    dec_md.write_text("<EDIT>\n" + d1_line.replace('{"version":1', '{"version":1,"version":1') + "\n</EDIT>\n")
+    run("git", "add", str(dec_md))
+    run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle="duplicate JSON key")
+
+    dec_md.write_text("<EDIT>\n" + d1_line.replace('"version":1,', '') + "\n</EDIT>\n")
+    run("git", "add", str(dec_md))
+    run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle="missing or unknown fields")
+
+    dec_md.write_text("<EDIT>\n" + d1_line[:-1] + ',"extra":1}\n</EDIT>\n')
+    run("git", "add", str(dec_md))
+    run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle="missing or unknown fields")
+
+    for expected_msg, bad_kwargs in [
+        ("invalid date", dict(date="2026-02-30")),
+        ("placeholder or blank reason", dict(reason="TODO")),
+        ("law must be empty", dict(law="D7")),
+        ("invalid version", dict(version=True)),
+        ("invalid action", dict(action="waive")),
+        ("invalid digest", dict(digest="not-a-hex-digest")),
+        ("invalid supersedes", dict(supersedes="dec-nonexistent")),
     ]:
         bad_line = decision_line(id="dec-bad", group=debit_g["group"], digest=occ_a["digest"],
                                  scope="retry-a", **bad_kwargs)
         dec_md.write_text(f"<EDIT>\n{bad_line}\n</EDIT>\n")
         run("git", "add", str(dec_md))
-        run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle=bad_label)
+        run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle=expected_msg)
 
     # Mismatched scope/group for digest rejected
     mis_line = decision_line(id="dec-mis", group=debit_g["group"], digest=occ_a["digest"],
                              scope="retry-b", action="decline")
     dec_md.write_text(f"<EDIT>\n{mis_line}\n</EDIT>\n")
     run("git", "add", str(dec_md))
-    run("bash", "tests/discovery.sh", "review", "--edge", ok=True)  # hop not EXECUTE -> n/a
     run("bash", "tests/discovery.sh", "review", ok=False, needle="mismatch")
 
-    # Ambiguous duplicate decision for exact same (scope, group, digest) rejected
+    # Ambiguous duplicate active decision for exact same (scope, group, digest) rejected
     d1_dup = decision_line(id="dec-1b", group=debit_g["group"], digest=occ_a["digest"], scope="retry-a", action="redesign")
     dec_md.write_text(f"<EDIT>\n{d1_line}\n{d1_dup}\n</EDIT>\n")
     run("git", "add", str(dec_md))
@@ -248,7 +292,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # Duplicate decision id rejected
     dec_md.write_text(f"<EDIT>\n{d1_line}\n{d1_line}\n</EDIT>\n")
     run("git", "add", str(dec_md))
-    run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle="duplicate")
+    run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle="duplicate decision id")
 
     # Valid sign.sh flow commits signed scoped decline for retry-a
     dec_md.write_text(valid_dec_text)
@@ -258,7 +302,7 @@ with tempfile.TemporaryDirectory() as tmp:
     base_after_d1 = run("git", "rev-parse", "HEAD").strip()
     print("PASS AC2 ownership guards, forged/malformed/ambiguous/mismatched rejections, sign.sh")
 
-    # AC4: Scoped decline unblocks ONLY retry-a; retry-b stays blocked and pending
+    # AC4: Scoped decline unblocks ONLY retry-a; retry-b stays blocked; redesign blocks until superseded or revised
     run("bash", "tests/discovery.sh", "review", needle="PASS")
     run("bash", "tests/discovery.sh", "review", "--head", needle="PASS")
     pend_after_a = run("bash", "tests/discovery.sh", "pending")
@@ -288,44 +332,70 @@ with tempfile.TemporaryDirectory() as tmp:
     if "status=redesign" not in pend_redesign:
         sys.exit(f"FAIL redesign should keep retry-b pending with status=redesign:\n{pend_redesign}")
 
-    # Revised review removes finding -> retry-b passes
+    # Signed supersedes correction turns dec-2 (redesign) into decline cleanly without ambiguity,
+    # then a second supersedes targeting already-superseded dec-2 is rejected
+    d2_fix = decision_line(id="dec-2b", group=debit_g["group"], digest=occ_b["digest"],
+                           scope="retry-b", action="decline", reason="Corrected after verifying fixture scope.",
+                           supersedes="dec-2")
+    d2_bad_dup = decision_line(id="dec-2c", group=debit_g["group"], digest=occ_b["digest"],
+                               scope="retry-b", action="redesign", reason="Double supersede.",
+                               supersedes="dec-2")
+    dec_md.write_text(valid_dec_text + f"\n<EDIT>\n{d2_line}\n</EDIT>\n\n<EDIT>\n{d2_fix}\n{d2_bad_dup}\n</EDIT>\n")
+    run("git", "add", str(dec_md))
+    run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle="supersedes")
+    dec_md.write_text(valid_dec_text + f"\n<EDIT>\n{d2_line}\n</EDIT>\n\n<EDIT>\n{d2_fix}\n</EDIT>\n")
+    run("bash", "tests/sign.sh")
+    run("git", "add", str(dec_md))
+    run("git", "-c", "user.name=H", "-c", "user.email=h@e", "commit", "-qm", "human: supersede dec-2")
+    run("bash", "tests/discovery.sh", "review", needle="PASS")
+
+    # Revised review removes finding -> retry-b stays PASS
     spec_b.write_text(review_doc("retry-b", verdict="clear",
                                  reason="Redesigned with unique debit idempotency constraint.", findings=[]))
     git_commit("revise retry-b clear")
     run("bash", "tests/discovery.sh", "review", needle="PASS")
-    print("PASS AC4 scoped decline unblocks only matched candidate; redesign blocks until revised")
+    print("PASS AC4 scoped decline, redesign blocking, signed supersedes correction")
 
-    # AC3: Append-only protection — rewrite, delete, reorder, rename, symlink blocked in hop_guard, pre-commit, CI
+    # AC3: Append-only protection — Write + Edit in hop_guard, pre-commit, CI verify --base (all 5 tamper modes) + two-branch merge
     cur_dec = dec_md.read_text()
-    # Claude hop_guard denies rewriting an existing DECISION line
     rewritten = cur_dec.replace("Bounded retry window", "Altered rationale")
     res_rew = hop_guard(dict(tool_name="Write", cwd=str(repo),
                              tool_input=dict(file_path=str(dec_md), content=rewritten)))
     if (res_rew.get("hookSpecificOutput") or {}).get("permissionDecision") != "deny":
-        sys.exit(f"FAIL hop_guard must deny rewriting prior decision, got: {res_rew}")
+        sys.exit(f"FAIL hop_guard Write must deny rewriting prior decision, got: {res_rew}")
+    # Claude Edit: pure append asks; rewrite denies; deletion denies
+    res_edit_app = hop_guard(dict(tool_name="Edit", cwd=str(repo),
+                                  tool_input=dict(file_path=str(dec_md), old_string=d2_fix,
+                                                  new_string=d2_fix + "\n" + decision_line(id="dec-edit", group=adv_g["group"], digest="0"*64, scope="notice-adv"))))
+    if (res_edit_app.get("hookSpecificOutput") or {}).get("permissionDecision") != "ask":
+        sys.exit(f"FAIL hop_guard Edit pure append must ask, got: {res_edit_app}")
+    res_edit_rew = hop_guard(dict(tool_name="Edit", cwd=str(repo),
+                                  tool_input=dict(file_path=str(dec_md), old_string="Bounded retry window",
+                                                  new_string="Altered rationale")))
+    if (res_edit_rew.get("hookSpecificOutput") or {}).get("permissionDecision") != "deny":
+        sys.exit(f"FAIL hop_guard Edit rewrite must deny, got: {res_edit_rew}")
+    res_edit_del = hop_guard(dict(tool_name="Edit", cwd=str(repo),
+                                  tool_input=dict(file_path=str(dec_md), old_string=d1_line, new_string="")))
+    if (res_edit_del.get("hookSpecificOutput") or {}).get("permissionDecision") != "deny":
+        sys.exit(f"FAIL hop_guard Edit delete must deny, got: {res_edit_del}")
 
-    # Pre-commit blocks rewrite even with CASCADE_HUMAN=1
+    # Pre-commit blocks rewrite, reorder, delete, rename, symlink even with CASCADE_HUMAN=1
     dec_md.write_text(rewritten)
     run("git", "add", str(dec_md))
     run("git", "-c", "user.name=H", "-c", "user.email=h@e", "commit", "-qm", "rewrite",
         ok=False, needle="append-only", extra_env={"CASCADE_HUMAN": "1"})
-    # Reorder blocked
     dec_md.write_text(f"<EDIT>\n{d2_line}\n{d1_line}\n</EDIT>\n")
     run("git", "add", str(dec_md))
     run("bash", "tests/discovery.sh", "verify", "--staged", ok=False, needle="append-only")
-    # Deletion blocked
     run("git", "checkout", "HEAD", "--", str(dec_md))
     run("git", "rm", "-q", str(dec_md))
     run("git", "-c", "user.name=H", "-c", "user.email=h@e", "commit", "-qm", "delete",
         ok=False, needle="discovery-decisions", extra_env={"CASCADE_HUMAN": "1"})
-    # Rename blocked
-    run("git", "reset", "-q", "HEAD", "--", str(dec_md))
-    run("git", "checkout", "HEAD", "--", str(dec_md))
+    run("git", "reset", "-q", "--hard", "HEAD")
     run("git", "mv", str(dec_md), str(docs / "moved-decisions.md"))
     run("git", "-c", "user.name=H", "-c", "user.email=h@e", "commit", "-qm", "rename",
         ok=False, needle="discovery-decisions", extra_env={"CASCADE_HUMAN": "1"})
     run("git", "reset", "-q", "--hard", "HEAD")
-    # Symlink replacement blocked
     dec_md.unlink()
     dec_md.symlink_to("envelope.md")
     run("git", "add", str(dec_md))
@@ -341,27 +411,65 @@ with tempfile.TemporaryDirectory() as tmp:
     shutil.copy2(installed / "tests/lib/discovery.py", mod)
     run("git", "reset", "-q", "--hard", "HEAD")
 
-    # CI verify --base catches history rewrite/deletion made via --no-verify
+    # CI verify --base catches ALL 5 tamper modes committed via --no-verify
     run("bash", "tests/discovery.sh", "verify", "--base", base_after_d1, needle="PASS")
     run("bash", "tests/discovery.sh", "verify", "--base", "0000000000000000000000000000000000000000", needle="PASS")
     run("bash", "tests/discovery.sh", "verify", "--base", "deadbeefdeadbeef", ok=False, needle="base")
     save_tip = run("git", "rev-parse", "HEAD").strip()
-    dec_md.write_text(rewritten)
-    run("git", "add", str(dec_md))
-    run("git", "-c", "user.name=X", "-c", "user.email=x@e", "commit", "--no-verify", "-qm", "bypass rewrite")
-    run("bash", "tests/discovery.sh", "verify", "--base", base_after_d1, ok=False, needle="append-only")
-    run("git", "reset", "-q", "--hard", save_tip)
-    print("PASS AC3 append-only rewrite/delete/reorder/rename/symlink blocked in hooks, git and CI")
 
-    # AC5: link_law — missing, RED, THEATER fail; GREEN passes
+    def test_ci_tamper(label, mutator, needle):
+        mutator()
+        run("git", "add", "-A")
+        run("git", "-c", "user.name=X", "-c", "user.email=x@e", "commit", "--no-verify", "-qm", f"bypass {label}")
+        run("bash", "tests/discovery.sh", "verify", "--base", base_after_d1, ok=False, needle=needle)
+        run("git", "reset", "-q", "--hard", save_tip)
+
+    test_ci_tamper("rewrite", lambda: dec_md.write_text(rewritten), "append-only")
+    test_ci_tamper("reorder", lambda: dec_md.write_text(f"<EDIT>\n{d2_line}\n{d1_line}\n</EDIT>\n"), "append-only")
+    test_ci_tamper("delete", lambda: dec_md.unlink(), "regular")
+    test_ci_tamper("rename", lambda: dec_md.rename(docs / "moved-decisions.md"), "regular")
+    test_ci_tamper("symlink", lambda: (dec_md.unlink(), dec_md.symlink_to("envelope.md")), "regular")
+
+    # Parallel two-branch merge: branch A adds dec-m1, branch B adds dec-m2; merged file passes BOTH --staged and --base!
+    cur_branch = run("git", "rev-parse", "--abbrev-ref", "HEAD").strip()
+    run("git", "checkout", "-qb", "side-branch")
+    dm_b = decision_line(id="dec-m2", group=adv_g["group"], digest="b" * 64, scope="side", action="decline")
+    dec_md.write_text(cur_dec + f"\n<EDIT>\n{dm_b}\n</EDIT>\n")
+    run("bash", "tests/sign.sh")
+    run("git", "add", str(dec_md))
+    run("git", "-c", "user.name=H", "-c", "user.email=h@e", "commit", "-qm", "side append")
+    side_tip = run("git", "rev-parse", "HEAD").strip()
+    run("git", "checkout", "-q", cur_branch)
+    dm_a = decision_line(id="dec-m1", group=adv_g["group"], digest="a" * 64, scope="main", action="decline")
+    dec_md.write_text(cur_dec + f"\n<EDIT>\n{dm_a}\n</EDIT>\n")
+    run("bash", "tests/sign.sh")
+    run("git", "add", str(dec_md))
+    run("git", "-c", "user.name=H", "-c", "user.email=h@e", "commit", "-qm", "main append")
+    main_tip = run("git", "rev-parse", "HEAD").strip()
+    run("git", "checkout", "-q", "side-branch")
+    merged_text = cur_dec + f"\n<EDIT>\n{dm_a}\n</EDIT>\n\n<EDIT>\n{dm_b}\n</EDIT>\n"
+    dec_md.write_text(merged_text)
+    run("git", "add", str(dec_md))
+    run("bash", "tests/discovery.sh", "verify", "--staged", needle="PASS")
+    run("bash", "tests/sign.sh")
+    run("git", "add", str(dec_md))
+    run("git", "-c", "user.name=H", "-c", "user.email=h@e", "commit", "-qm", "merge decisions")
+    run("bash", "tests/discovery.sh", "verify", "--base", main_tip, needle="PASS")
+    run("bash", "tests/discovery.sh", "verify", "--base", side_tip, needle="PASS")
+    run("git", "checkout", "-q", cur_branch)
+    run("git", "reset", "-q", "--hard", save_tip)
+    run("git", "branch", "-qD", "side-branch")
+    print("PASS AC3 append-only checks across Write/Edit, pre-commit, CI (all 5 modes) and two-branch merge")
+
+    # AC5: link_law — missing, RED, THEATER fail; GREEN passes; --edge runs against staged snapshot (not unstaged fix)
     spec_c = docs / "05b-retry-c.md"
     hs.write_text("CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: retry-c\nAUTOPILOT: 05b retry-c\n")
     spec_c.write_text(review_doc("retry-c"))
-    law_script = repo / "check_d7.sh"
+    law_script = repo / "tests/inv/D7_debit.sh"
     law_script.write_text("#!/usr/bin/env bash\n[[ \"${INV_MUTANT:-}\" != D7 ]]\n")
     law_script.chmod(0o755)
     shard = docs / "laws/ledger.md"
-    shard.write_text("<EDIT>\n### D7 — At most one debit per logical job\ncheck:  bash check_d7.sh\nbreak:  INV_MUTANT=D7 bash check_d7.sh\npath:   ledger.txt\n</EDIT>\n")
+    shard.write_text("<EDIT>\n### D7 — At most one debit per logical job\ncheck:  bash tests/inv/D7_debit.sh\nbreak:  INV_MUTANT=D7 bash tests/inv/D7_debit.sh\npath:   ledger.txt\n</EDIT>\n")
     git_commit("add retry-c and D7", human=True)
     pend_c = parse_pending(run("bash", "tests/discovery.sh", "pending"))
     cg = [g for g in pend_c if g["group"].startswith("retry-debit:")][0]
@@ -370,7 +478,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # Missing law D99 fails
     d3_bad = decision_line(id="dec-3", group=cg["group"], digest=occ_c["digest"],
                            scope="retry-c", action="link_law", law="D99", reason="Link missing law.")
-    dec_md.write_text(dec_md.read_text() + f"\n<EDIT>\n{d3_bad}\n</EDIT>\n")
+    dec_md.write_text(cur_dec + f"\n<EDIT>\n{d3_bad}\n</EDIT>\n")
     run("bash", "tests/discovery.sh", "review", ok=False, needle="D99")
 
     # Valid link to D7
@@ -381,21 +489,28 @@ with tempfile.TemporaryDirectory() as tmp:
     run("git", "add", str(dec_md))
     run("git", "-c", "user.name=H", "-c", "user.email=h@e", "commit", "-qm", "human: link D7")
     run("bash", "tests/discovery.sh", "review", needle="PASS")
+    run("bash", "tests/discovery.sh", "review", "--head", needle="PASS")
 
-    # RED law (check fails) blocks
+    # RED law (check fails) blocks in worktree; THEATER (twin passes) blocks in worktree
     law_script.write_text("#!/usr/bin/env bash\nexit 1\n")
     run("bash", "tests/discovery.sh", "review", ok=False, needle="validator failed")
-    # THEATER law (twin passes) blocks
     law_script.write_text("#!/usr/bin/env bash\nexit 0\n")
     run("bash", "tests/discovery.sh", "review", ok=False, needle="red twin passed")
-    # Restore GREEN law
+
+    # Staged RED law with unstaged working-tree fix MUST STILL FAIL review --edge!
+    law_script.write_text("#!/usr/bin/env bash\nexit 1\n")
+    run("git", "add", str(law_script))
     law_script.write_text("#!/usr/bin/env bash\n[[ \"${INV_MUTANT:-}\" != D7 ]]\n")
-    run("bash", "tests/discovery.sh", "review", needle="PASS")
-    print("PASS AC5 link_law verifies GREEN and rejects missing, RED, and THEATER")
+    hs.write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: retry-c\nAUTOPILOT: 05b retry-c\n")
+    run("git", "add", str(hs))
+    run("bash", "tests/discovery.sh", "review", "--edge", ok=False, needle="validator failed")
+    # Stage the GREEN law -> --edge passes
+    run("git", "add", str(law_script))
+    run("bash", "tests/discovery.sh", "review", "--edge", needle="PASS")
+    run("git", "reset", "-q", "--hard", "HEAD")
+    print("PASS AC5 link_law verifies GREEN against reviewed snapshot; rejects missing, RED, THEATER and unstaged fix")
 
     # AC6: Material changes reopen with delta; contradictory law invalidates old decline; conflict never waived
-    # Go back to retry-a (which had a signed decline before D7 existed!).
-    # Because D7 now exists on ledger.txt (contradictory/applicable law!), retry-a's old decline MUST be stale/reopened!
     hs.write_text("CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: retry-a\nAUTOPILOT: 05b retry-a\n")
     git_commit("reopen retry-a after D7 introduced", human=True)
     run("bash", "tests/discovery.sh", "review", ok=False, needle="reopened")
@@ -424,6 +539,13 @@ with tempfile.TemporaryDirectory() as tmp:
     run("bash", "tests/discovery.sh", "review", ok=False, needle="evidence")
     run("git", "checkout", "HEAD", "--", str(ledger))
 
+    # Conflict verdict with a signed matching decline for the same slice/finding MUST STILL BLOCK!
+    spec_a.write_text(review_doc("retry-a", verdict="conflict", laws=["D7"], findings=[finding_obj()]))
+    run("bash", "tests/discovery.sh", "review", ok=False, needle="conflict")
+    spec_a.write_text(review_doc("retry-a", verdict="conflict", laws=["D7"], findings=[]))
+    run("bash", "tests/discovery.sh", "review", ok=False, needle="conflict")
+    run("git", "checkout", "HEAD", "--", str(spec_a))
+
     # Raise severity on advisory slice notice-adv after declining it -> reopened with severity delta
     hs.write_text("CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: notice-adv\nAUTOPILOT: 05b notice-adv\n")
     git_commit("reopen notice-adv", human=True)
@@ -438,23 +560,20 @@ with tempfile.TemporaryDirectory() as tmp:
     spec_adv.write_text(review_doc("notice-adv", findings=[dict(adv_finding, severity="critical")]))
     run("bash", "tests/discovery.sh", "review", ok=False, needle="severity")
     run("git", "checkout", "HEAD", "--", str(spec_adv))
+    print("PASS AC6 material changes reopen with delta; conflict never waived even with signed decline")
 
-    # Conflict verdict can NEVER be waived by decline
-    spec_adv.write_text(review_doc("notice-adv", verdict="conflict", laws=["D7"], findings=[]))
-    run("bash", "tests/discovery.sh", "review", ok=False, needle="conflict")
-    run("git", "checkout", "HEAD", "--", str(spec_adv))
-    print("PASS AC6 material changes reopen with delta; conflict never waived")
-
-    # AC7: Repeated /barbar init rewriting proposals.md preserves discovery-decisions.md
+    # AC7: Repeated /barbar init overwriting proposals.md preserves discovery-decisions.md and passes hooks/verify/review
     props = docs / "proposals.md"
     before_dec = dec_md.read_bytes()
     props.write_text("# Proposals run 1\n### D9 — draft\n")
+    git_commit("barbar init run 1")
     props.write_text("# Proposals run 2 (overwritten by /barbar init)\n")
+    git_commit("barbar init run 2")
     if dec_md.read_bytes() != before_dec:
         sys.exit("FAIL proposals.md overwrite modified discovery-decisions.md")
     run("bash", "tests/discovery.sh", "verify", "--base", base_after_d1, needle="PASS")
     run("bash", "tests/discovery.sh", "review", needle="PASS")
-    print("PASS AC7 proposals.md overwrites preserve decision history")
+    print("PASS AC7 proposals.md overwrites commit cleanly and preserve decision history")
 
 print("PASS t143 discovery decisions acceptance suite")
 PY

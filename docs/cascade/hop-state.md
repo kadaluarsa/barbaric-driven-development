@@ -25,7 +25,7 @@ counter ticking, not drift. It is kept apart from `envelope.md` so your laws kee
 ## Where are we?
 
 ```
-CURRENT_HOP: EXECUTE
+CURRENT_HOP: GENERATE
 CURRENT_STAGE: 05b
 CURRENT_SLICE: t142-law-discovery-review
 ```
@@ -38,7 +38,7 @@ slice. One hop per reply, and you s``tand on every edge between them.
 ## Overnight list
 
 <EDIT>
-AUTOPILOT:
+AUTOPILOT: 05b t143-law-discovery-decisions, 05b t144-law-discovery-impact, 05b t145-law-discovery-execution, 05b t149-validator-runtime-telemetry, 05b t150-dependency-aware-test-selection, 05b t151-shadow-validation, 05b t152-validation-escalation, 05b t146-law-discovery-history, 05b t147-law-discovery-nightly, 05b t153-selective-acceptance
 </EDIT>
 
 Empty means you take every hop edge yourself. Sign a list — `AUTOPILOT: 05b checkout, 05b refunds,

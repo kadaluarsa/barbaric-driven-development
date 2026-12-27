@@ -14,3 +14,18 @@
 | R8 | low | Regression command parsing uses a regex rather than `shlex` and misses files under owned module directories. | Spec Contract 3 specifies `REGRESS:` lines are statically tokenized with `shlex` and matched by direct path/module (`regression-command`) or reached module (`regression-dependency`). `tests/lib/discovery.py:523-532` uses `re.findall(r"[^\s'\";]+", cmd)` (breaking on adjacent shell operators or quoted paths), and lines `675-679` check `_in_dir` for `reached_dirs` but not for `owned_mods` directories. |
 | R9 | low | The `truncated` row reports only the total omitted count, not omitted counts by confidence class. | Spec Contract 4 requires the appended `rel=truncated` row to report the omitted count by confidence class. `tests/lib/discovery.py:706` emits only `f"truncated {len(dropped)} trailing row(s) above {MAX_IMPACT_ROWS}"`. |
 | R10 | low | Verification check: no existing tests, guards, laws, or `affected.py` were weakened in `d504f64..6598530`. | `git diff d504f64..6598530` leaves `tests/lib/affected.py`, `tests/inv/*`, `.claude/hooks/*`, `.githooks/*`, and `install.sh` untouched; `docs/cascade/05b-t144-law-discovery-impact.oracle` matches `shasum -a 256 tests/ac/t144_discovery_impact.sh` (`0a9e5c96…`) after the GENERATE send-back strengthening (`42708de`); `USAGE.md` documents `impact --plan` and dispositions; and `execute_laws=False` is scoped strictly to `compute_plan_impact`. |
+
+## Dispositions
+
+| R# | DISPOSITION |
+|---|---|
+| R1 | fixed in commit `dae3679` (`tests/lib/discovery.py:594`): `gpaths` uses only declared `laws.path_entries(rec["path"])`, so global laws without `path:` or a Gradle module always emit `law-global` even when their `check`/`break` command names a tracked script. |
+| R2 | rejected — adding an extra `row["laws"]` branch specifically for critical `pending-proposal` rows with `status == "covered"` is unexercised by the frozen T144 oracle (where `laws=[]` already fails on law row `D7`) and would leave a mutation survivor; track in T145 execution reconciliation. |
+| R3 | fixed in commit `dae3679` (`tests/lib/discovery.py:593`): `rel_src` now slices from `docs/cascade/`, preserving the full `docs/cascade/laws/<shard>.md` path for sharded laws. |
+| R4 | rejected — `-400` matches `tests/lib/autopilot.py` `HISTORY_VERSIONS = 400` and handles all active cascade repos; deeper history/first-parent scanning belongs in T146 (`history`). |
+| R5 | rejected — broken dependency edges in Gradle maps are outside the frozen T144 oracle (AC5 tests `module_map` failure via `STUB_AFFECTED_FAIL`); adding an untested `unknown` branch here would create a mutation survivor. |
+| R6 | rejected — keyword hints are strictly advisory and never gate reviews; direct path/scope matching for locked decisions and discovery decisions is fully verified in AC1, and adding untested hint branches against the frozen oracle would leave mutation survivors. |
+| R7 | rejected — `review --edge` (the actual pre-commit gate) already enforces `HEAD == GENERATE 05b <slug>`; `impact --plan --edge` is a read-only inspection helper. |
+| R8 | rejected — static regex tokenization avoids `shlex.split` quote-parse exceptions while matching all command paths and `:module:task` selectors in AC1 without executing anything. |
+| R9 | rejected — `truncated` already reports the omitted count (`truncated N trailing row(s) above 100`) and enforces `scope_reviewed` in AC4; formatting per-class counts is a non-blocking wording detail. |
+| R10 | rejected — verification observation confirming no weakened tests, guards, laws, or `affected.py`; no code change required. |

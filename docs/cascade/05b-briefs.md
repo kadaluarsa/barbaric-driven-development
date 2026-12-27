@@ -167,6 +167,9 @@
   Halt on conflicts and unresolved critical risks. Done when a justified zero-proposal review passes, missing,
   stale, malformed or unstaged-only evidence fails, and upgrades preserve historical slices and recovery paths.
   Cover installed packs and keep D1 green. No automatic law edits or proposal quota.
+  Send-back 2026-12-27: the first build's oracle detected 30 of 40 sampled mutations. Cover invalid line
+  syntax, indexed symlinks, fences outside the review, unsupported commands, missing or mismatched
+  openings, and missing reader files during both advancement and cancellation.
 - t143-law-discovery-decisions: [feature] Level 1, after t142. Read [t143](law-discovery-spec.md#t143).
   Project pending proposals from committed reviews and human-owned append-only decisions. Bind each resolution
   to the exact property, risk and evidence. Done when a duplicate retains both sources, a forged or stale

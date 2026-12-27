@@ -9,7 +9,10 @@ and one Python standard-library reader. Keep every existing ownership and readin
 
 - [ ] On the approved EXECUTE branch run `bash tests/goal.sh reset`. Review automatic carry to
   docs/cascade/regress.md and brief archival in docs/cascade/05b-briefs.md and docs/cascade/05b-briefs-archive.md.
-  Write docs/cascade/goal.md with the commands below. Reproduce the missing-reader failure.
+  Write docs/cascade/goal.md with the commands below. Reproduce the failing oracle on the clean
+  send-back base. The previous build at `a2c70d9` is a reference for reapplying scoped changes.
+  Keep the newly signed hop commit and revised oracle. Reapply code changes individually so the
+  previous build's goal, brief archive and regression edits do not replace the current hop's.
 - [ ] Add tests/discovery.sh and tests/lib/discovery.py. Implement review, review --head
   and review --edge (HEAD to index). Read Git objects by literal path and mode, retaining
   GIT_INDEX_FILE for partial commits. Use current tracked files for draft feedback. Never
@@ -33,8 +36,10 @@ and one Python standard-library reader. Keep every existing ownership and readin
 - [ ] Document the review schema, example, remedies and upgrade behavior in USAGE.md and
   docs/cascade/product-e2e-gre-pipeline.md (05b section and critic brief). install.sh already copies tests/*.sh,
   tests/lib and hooks. Check an installed copy. No changes to install.sh expected.
-- [ ] Run goal and review diff, including scope and any automatically carried lines. Commit
-  only scoped files. Report any mutation survivor and follow the existing send-back process.
+- [ ] Run goal and review diff, including scope and any automatically carried lines. Include
+  tests/ac/t69_gradle_tuning.sh in scope for the installation manifest expectation and
+  tests/ac/t81_autopilot_edge_envelope.sh for the legacy autopilot fixture setup. Preserve the
+  previous assertions. Commit scoped files and report any mutation survivor.
 
 ## Out of scope this execute
 

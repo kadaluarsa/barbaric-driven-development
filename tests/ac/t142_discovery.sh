@@ -91,17 +91,24 @@ with tempfile.TemporaryDirectory() as tmp:
     hs.write_text(before.replace("GENERATE","NONE"))
     commit()
     hs.write_text(before)
+    # A draft status edit is insufficient to establish a committed opening.
+    run("bash","tests/discovery.sh","review",ok=False,needle="no committed GENERATE opening")
     commit()
     stop(True)
     auto(True)
     check(block())
+    run("bash","tests/discovery.sh","review","--unknown",ok=False,needle="usage:")
     check(block(verdict="covered",laws=["D7"]))
     for key,val in [("version",2),("phase","build"),("slice","other"),("examined",[]),
-                    ("examined",["ledger.txt:2"]),("examined",["../ledger.txt:1"]),
+                    ("examined",["ledger.txt:2"]),("examined",["ledger.txt:+1"]),
+                    ("examined",["../ledger.txt:1"]),
                     ("examined",["alias:1"]),("interaction"," "),("reason","TODO"),
                     ("laws",["D8"]),("verdict","maybe"),("findings",["bogus"])]:
         check(block(**{key:val}),key)
     check("", "discovery")
+    discovery_heading, review_json = block().split("\n", 1)
+    check("## Example\n"+review_json+discovery_heading+"\n", "JSON fence")
+    check(block().replace("```json", "```text"), "JSON fence")
     check(block()*2,"duplicate")
     check(block().replace('{"version"', '{"version": 1, "version"'),"duplicate")
     check(block(verdict="proposed"),"findings")
@@ -135,9 +142,22 @@ with tempfile.TemporaryDirectory() as tmp:
     commit()
     stop(False)
     auto(False)
+    # Existing gates no longer installed are optional, discovery still runs.
+    optional = [repo/f"tests/{name}.sh" for name in ("critique","diverge","oracle")]
+    for script in optional:
+        script.unlink()
+    auto(False)
+    stop(False)
+    for script in optional:
+        script.write_text("exit 0\n")
     hs.write_text(after)
     run("git","add",str(hs))
     run("bash",".githooks/pre-commit")
+    hs.write_text(after.replace("retry","other"))
+    run("git","add",str(hs))
+    run("bash","tests/discovery.sh","review","--edge",ok=False,needle="missing matching GENERATE")
+    hs.write_text(after)
+    run("git","add",str(hs))
     spec.write_text("missing\n")
     run("git","add",str(spec))
     spec.write_text(block())
@@ -150,10 +170,20 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo/"ledger.txt").write_text("read stored receipt\n")
     run("bash",".githooks/pre-commit",ok=False,needle="examined")
     run("git","add","ledger.txt")
+    # A symlink blob also has a first line, but is not indexed file evidence.
+    ledger = repo/"ledger.txt"
+    ledger.unlink()
+    ledger.symlink_to("alias")
+    run("git","add","ledger.txt")
+    ledger.unlink()
+    ledger.write_text("read stored receipt\n")
+    run("bash",".githooks/pre-commit",ok=False,needle="examined")
+    run("git","add","ledger.txt")
     hs.write_text(before)
     module.unlink()
     stop(True)
     auto(True)
+    run("bash",".githooks/pre-commit",ok=False,needle="missing reader")
     shutil.copy2(installed/"tests/lib/discovery.py",module)
     wrapper.unlink()
     stop(True)
@@ -161,6 +191,7 @@ with tempfile.TemporaryDirectory() as tmp:
     hs.write_text(before.replace("05b","06"))
     stop(False)
     shutil.copy2(installed/"tests/discovery.sh",wrapper)
+    run("bash","tests/discovery.sh","review",needle="n/a")
     # Manual path. Require refusal before either authorization mechanism can run.
     manual=before.replace("05b retry","")
     hs.write_text(manual)
@@ -169,6 +200,13 @@ with tempfile.TemporaryDirectory() as tmp:
     hs.write_text(manual.replace("GENERATE","NONE"))
     run("git","add",str(hs))
     run("bash","tests/discovery.sh","review","--edge",needle="n/a")
+    # A missing module cannot turn a valid cancellation into a discovery refusal.
+    module.unlink()
+    cancel = subprocess.run(["bash",".githooks/pre-commit"], cwd=repo, env=env,
+                            capture_output=True, text=True, timeout=60)
+    if cancel.returncode == 0 or "human-owned" not in cancel.stderr or "FAIL discovery" in cancel.stderr:
+        sys.exit(f"FAIL cancellation must reach ownership checks: {cancel.stderr}")
+    shutil.copy2(installed/"tests/lib/discovery.py",module)
     hs.write_text(manual.replace("GENERATE","EXECUTE"))
     run("git","add",str(hs))
     run("bash","tests/discovery.sh","review","--edge",ok=False,needle="discovery")
@@ -182,5 +220,15 @@ with tempfile.TemporaryDirectory() as tmp:
     spec.write_text(block())
     run("git","add",str(spec))
     run("bash",".githooks/pre-commit",ok=False,needle="REACHED_AUTH")
+    # The pre-split envelope can carry the hop and must use the same index gate.
+    hook.write_text(code)
+    hs.unlink()
+    envelope = docs/"envelope.md"
+    envelope.write_text(manual)
+    commit()
+    envelope.write_text(manual.replace("GENERATE","EXECUTE"))
+    spec.write_text("# Missing staged review\n")
+    run("git","add",str(envelope),str(spec))
+    run("bash",".githooks/pre-commit",ok=False,needle="discovery")
     print("PASS t142 installed review and edge checks")
 PY

@@ -103,12 +103,13 @@ fallible. Include the discovery section explicitly in the 05b critic instruction
 | ID | Observable evidence in tests/ac/t142_discovery.sh |
 |---|---|
 | AC1 | Installed review passes clear and covered. Missing, duplicate, malformed or wrong-slice evidence fails by field. |
-| AC2 | Shard lookup succeeds. Unknown IDs, duplicate declarations, bad line numbers, traversal and symlinks fail. |
+| AC2 | Shard lookup succeeds. Unknown IDs, duplicate declarations, out-of-range or signed line numbers, traversal and symlinks fail. |
 | AC3 | Advisory succeeds without running its text. Missing twin, contradiction, conflict and critical fail. |
-| AC4 | Stop and autopilot reject missing evidence. A working-only repair cannot clear HEAD. A committed repair passes. |
-| AC5 | The hook refuses invalid staged contents even with a valid HEAD and working copy. Clean edge passes. |
-| AC6 | Missing reader blocks readiness. Non-05b remains unaffected. An older opening survives an upgrade. Reopening requires review. Cancellation stays available. |
+| AC4 | Stop and autopilot reject missing evidence. A working-only repair cannot clear HEAD. A committed repair passes even when unrelated gate scripts are absent. |
+| AC5 | The hook refuses invalid staged contents or indexed symlinks even with a valid HEAD and working copy. A clean edge passes. A different slice requires its own committed GENERATE opening. |
+| AC6 | Missing reader blocks readiness. Non-05b returns n/a. An older opening survives an upgrade. Both a fresh opening and a send-back require a committed opening. Cancellation stays available through ownership checks if the module is unavailable. |
 | AC7 | On a manual edge, rejection precedes the authorization boundary. A valid review still reaches ownership checks. |
+| AC8 | An unsupported CLI option, a JSON fence outside the section and a non-JSON fence inside it each fail with a diagnostic. |
 
 ## Exclusions
 

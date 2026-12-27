@@ -28,6 +28,10 @@ and one Python standard-library reader. Keep every existing ownership and readin
 - [ ] In .githooks/pre-commit run the edge check before the first human shortcut, returning immediately on refusal and respecting the
   actual index. Verify manual and automatic paths independently. Run AC4–7 including a staged
   omission with a clean working copy. Ensure failed checks cannot consume signature tokens.
+  Check for a staged hop-state file change first. If the file is absent in both snapshots,
+  check the envelope instead. Creation or removal already counts as a hop-state file change.
+  This removes the redundant condition exposed by survivor `27ce1792`. Verify all three
+  cases and rerun the mutation gate on the resulting diff.
 - [ ] Update tests/enforcement.sh fixture setup to copy the wrapper alongside the reader in
   current-pack fixtures. Give T27 checkout and other newly subject positive fixtures real
   tracked evidence and a valid review. Preserve the original missing-spec diagnostic alongside

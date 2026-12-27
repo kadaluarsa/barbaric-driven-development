@@ -55,7 +55,24 @@ flowchart LR
   "interaction": "Stop runs review on the worktree while autopilot runs review --head and pre-commit runs review --edge; a Gradle module map that differs between worktree and snapshot or an unstaged build-file edit could make one impact digest pass Stop and fail autopilot or pre-commit.",
   "verdict": "clear",
   "reason": "D1 prompt budget holds because seam.py is untouched. Contract 2 runs module_map in the repo root (preserving ignored local Gradle files across all three gates) and emits missing-map if tracked Gradle build files differ between the reviewed snapshot and disk; affected.py is not modified.",
-  "findings": []
+  "findings": [],
+  "impact": {
+    "digest": "563f1b48d02d8c9739f9b5e39e1cdc2d8f52eb66e2b71249335b28188293ece6",
+    "dispositions": {
+      "IMP-070c72cf": {
+        "status": "covered",
+        "reason": "T144 reuses T143 discovery.py helpers with execute_laws=False and preserves tests/ac/t143_discovery_decisions.sh green."
+      },
+      "UNK-c798d22c": {
+        "status": "scope_reviewed",
+        "reason": "The pack repo is non-Gradle; all planned paths (discovery.py and USAGE.md) were reviewed manually against tests/lib and docs."
+      },
+      "UNK-6c4665c2": {
+        "status": "scope_reviewed",
+        "reason": "Only advisory text-hint rows over historical slice docs were truncated; all direct and unknown rows are preserved and dispositioned."
+      }
+    }
+  }
 }
 ```
 
@@ -178,6 +195,18 @@ flowchart LR
 | AC4 | Dependency cycles (`:a -> :b -> :a`) terminate cleanly with byte-identical stable ordering and IDs; >100 rows drop trailing hints first without hiding required rows, emit a `truncated` unknown row, and require `scope_reviewed` for `truncated` in `review`. |
 | AC5 | A non-Gradle project emits `missing-map`, requires `scope_reviewed`, and completes cleanly; failing Gradle map, diverged snapshot/worktree Gradle build files on `--head`/`--edge`, unmapped non-doc path, and shallow-clone history emit explicit `unknown` rows; missing required inputs (missing plan, plan containing only non-path tokens like `D1`/`validate()`, missing `envelope.md`, duplicate laws) fail closed and never yield a clean empty report. |
 | AC6 | `tests/lib/affected.py` is unchanged from pre-T144 baseline, and on a real non-empty diff (`ledger/debit.py` edited) `tests/affected.sh` selects `D7` (affected) and `D8` (not affected) identically before and after T144 installation while preserving `mode: full` fallback on map failure. |
+
+## Send-back 1
+
+| Survivor | Killing check in `tests/ac/t144_discovery_impact.sh` |
+|---|---|
+| `254c943f` | AC3 runs `bash tests/discovery.sh impact --plan --edge` on the staged `EXECUTE 05b` edge and asserts matching `digest`. |
+| `270a94d6` | AC1 adds accepted `docs/cascade/05b-ledger-dep.md` citing only `ledger/debit.py:1` (dependency hit, not direct path) and asserts `confidence=dependency rel=accepted-spec`. |
+| `27df6fa7` | AC5b adds global law `D2` (no `path:` or module) in the non-Gradle repo and asserts `confidence=direct rel=law-global target=D2`. |
+| `2913ac30` | AC3 tests non-dict `dispositions: []` in `review` and asserts rejection with `dispositions must be an object`. |
+| `2ba3f37d` | AC1 adds prior spec `05b-gone-ev.md` citing `gone.txt:1` which is removed before `retry-job` opens, verifying `allow_missing=True` prevents crashing `impact --plan`. |
+| `2e856fc2` | AC1 asserts exact `IMPACT` header `required`, `hints`, and `unknowns` counts against the emitted `ROW` lines. |
+| `2eef2c86` | AC1 adds unrelated directory-scoped law `D10` (`path: web/`) and asserts `D10` is not matched as a direct/dependency row. |
 
 ## Exclusions
 

@@ -123,6 +123,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / "retry/shared.py").write_text("def shared_state(): pass\n")
     (repo / "ledger/debit.py").write_text("def post_debit(): pass\n")
     (repo / "web/home.py").write_text("def index(): pass\n")
+    (repo / "gone.txt").write_text("deleted before retry-job opens\n")
     (repo / "docs/notes.md").write_text("# Notes\nThe word retry and ledger appear here in unrelated prose.\n")
 
     write_gradlew(repo, [
@@ -137,6 +138,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "- Retry module `retry/retry.py` MUST preserve idempotency keys.\n"
         "</EDIT>\n\n## Accepted artifacts\n<EDIT>\n"
         "- docs/cascade/05b-cancel.md — stage 05b — 2026-12-20\n"
+        "- docs/cascade/05b-ledger-dep.md — stage 05b — 2026-12-21\n"
         "</EDIT>\n"
     )
     (docs / "laws/ledger.md").write_text(
@@ -150,6 +152,13 @@ with tempfile.TemporaryDirectory() as tmp:
         "check:  ./gradlew :web:test --tests p.D8\n"
         "break:  INV_MUTANT=D8 ./gradlew :web:test --tests p.D8 --rerun\n"
         "path:   web/home.py\n</EDIT>\n"
+    )
+    # Directory-scoped unrelated law D10 (path: web/) kills _path_hit and-or mutation on target.endswith("/")
+    (docs / "laws/webdir.md").write_text(
+        "<EDIT>\n### D10 — Web directory stays clean\n"
+        "check:  ./gradlew :web:test --tests p.D10\n"
+        "break:  INV_MUTANT=D10 ./gradlew :web:test --tests p.D10 --rerun\n"
+        "path:   web/\n</EDIT>\n"
     )
     # D9 has a shell side-effect check to prove impact --plan NEVER executes link_law commands!
     (docs / "laws/trap.md").write_text(
@@ -191,6 +200,22 @@ with tempfile.TemporaryDirectory() as tmp:
         review_doc("sentback", examined=["retry/shared.py:1"], laws=[], verdict="clear",
                    reason="Sent-back spec sharing retry/shared.py.", findings=[])
     )
+    # Accepted spec touching ONLY ledger/debit.py (reached via dependency, not direct path!)
+    (docs / "05b-ledger-dep.md").write_text(
+        review_doc("ledger-dep", examined=["ledger/debit.py:1"], laws=["D7"], verdict="clear",
+                   reason="Ledger debit spec reached via :retry -> :ledger dependency.", findings=[])
+    )
+    # Prior spec citing a file deleted later -> tests allow_missing=True resilience in impact pending scan
+    (docs / "05b-gone-ev.md").write_text(
+        review_doc("gone-ev", examined=["gone.txt:1"], laws=[], verdict="proposed",
+                   reason="Historical finding referencing a file removed later.",
+                   findings=[dict(subject="gone-ev-item", severity="advisory",
+                                  property="Removed file check stays safe.",
+                                  sequence="Old file was removed.",
+                                  impact="Low.",
+                                  evidence=["gone.txt:1"],
+                                  check="true", twin="false")])
+    )
     # Plain unaccepted draft spec -> MUST remain draft!
     (docs / "05b-draft-x.md").write_text(
         review_doc("draft-x", examined=["retry/shared.py:1"], laws=[], verdict="clear",
@@ -221,6 +246,8 @@ with tempfile.TemporaryDirectory() as tmp:
     git_commit(repo, "send back sentback", human=True)
     hs.write_text("CURRENT_HOP: NONE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: sentback\n")
     git_commit(repo, "cancel sentback", human=True)
+    run("git", "rm", "-q", "gone.txt", cwd=repo)
+    git_commit(repo, "remove gone.txt", human=True)
 
     base_for_affected = run("git", "rev-parse", "HEAD", cwd=repo).strip()
 
@@ -248,6 +275,12 @@ with tempfile.TemporaryDirectory() as tmp:
         sys.exit("FAIL impact --plan executed a command extracted from a document or linked law")
 
     hdr, rows = parse_impact(imp_out_1)
+    if hdr["required"] != sum(1 for r in rows if r["confidence"] in ("direct", "dependency")):
+        sys.exit(f"FAIL IMPACT header required count mismatch: {hdr}")
+    if hdr["hints"] != sum(1 for r in rows if r["confidence"] == "hint"):
+        sys.exit(f"FAIL IMPACT header hints count mismatch: {hdr}")
+    if hdr["unknowns"] != sum(1 for r in rows if r["confidence"] == "unknown"):
+        sys.exit(f"FAIL IMPACT header unknowns count mismatch: {hdr}")
     # Non-path tokens like D1, validate(), owner MUST NOT become unmapped-path unknowns!
     if any(r["rel"] == "unmapped-path" for r in rows):
         sys.exit(f"FAIL non-path tokens (D1, validate(), owner) were misparsed as planned paths:\n{imp_out_1}")
@@ -255,6 +288,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for want_conf, want_rel, want_sub in [
         ("dependency", "module-dependency", ":ledger"),
         ("dependency", "law-dependency", "D7"),
+        ("dependency", "accepted-spec", "docs/cascade/05b-ledger-dep.md"),
         ("direct", "accepted-spec", "docs/cascade/05b-cancel.md"),
         ("direct", "accepted-spec", "docs/cascade/05b-hist-acc.md"),
         ("direct", "locked-decision", "docs/cascade/envelope.md"),
@@ -265,8 +299,8 @@ with tempfile.TemporaryDirectory() as tmp:
     ]:
         if not any(r["confidence"] == want_conf and r["rel"] == want_rel and want_sub in r["target"] for r in rows):
             sys.exit(f"FAIL missing expected impact row ({want_conf}, {want_rel}, *{want_sub}*):\n{imp_out_1}")
-    if any(r["target"] == "D8" and r["confidence"] in ("direct", "dependency") for r in rows):
-        sys.exit(f"FAIL unrelated law D8 matched:\n{imp_out_1}")
+    if any(r["target"] in ("D8", "D10") and r["confidence"] in ("direct", "dependency") for r in rows):
+        sys.exit(f"FAIL unrelated law D8/D10 matched:\n{imp_out_1}")
     print("PASS AC1 multi-module plan reaches ledger dep, D7, artifact+history accepted specs, locked+discovery decisions, regress, pending; zero exec")
 
     # AC2: Unrelated same-word doc, unaccepted draft spec AND sent-back spec stay advisory hints only
@@ -336,6 +370,10 @@ with tempfile.TemporaryDirectory() as tmp:
     spec.write_text(review_doc("retry-job", impact=dict(digest=hdr["digest"], dispositions=bad_disps)))
     run("bash", "tests/discovery.sh", "review", ok=False, needle="critical", cwd=repo)
 
+    # Non-dict dispositions -> blocked
+    spec.write_text(review_doc("retry-job", impact=dict(digest=hdr["digest"], dispositions=[])))
+    run("bash", "tests/discovery.sh", "review", ok=False, needle="dispositions must be an object", cwd=repo)
+
     # Extra unknown row ID -> blocked
     bad_disps = dict(full_disps)
     bad_disps["IMP-deadbeef"] = dict(status="unrelated", reason="Not in report.")
@@ -352,6 +390,7 @@ with tempfile.TemporaryDirectory() as tmp:
     run("bash", "tests/discovery.sh", "review", "--head", needle="PASS", cwd=repo)
     hs.write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: retry-job\nAUTOPILOT: 05b retry-job\n")
     run("git", "add", str(hs), cwd=repo)
+    run("bash", "tests/discovery.sh", "impact", "--plan", "--edge", needle=f"digest={hdr['digest']}", cwd=repo)
     run("bash", "tests/discovery.sh", "review", "--edge", needle="PASS", cwd=repo)
     run("git", "reset", "-q", "--hard", "HEAD", cwd=repo)
     print("PASS AC3 disposition gating across review, --head and --edge; critical/law/subject checks; stable base+digest")
@@ -449,29 +488,31 @@ with tempfile.TemporaryDirectory() as tmp:
     (nongradle / "src/app.py").write_text("def run(): pass\n")
     (ng_docs / "envelope.md").write_text("# Envelope\n")
     (ng_docs / "laws/app.md").write_text("<EDIT>\n### D1 — App stays safe\ncheck: true\nbreak: false\npath: src/app.py\n</EDIT>\n")
+    (ng_docs / "laws/global.md").write_text("<EDIT>\n### D2 — Global invariant without path\ncheck: true\nbreak: false\n</EDIT>\n")
     (ng_docs / "hop-state.md").write_text("CURRENT_HOP: NONE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: init\n")
     git_commit(nongradle, "non-gradle base", human=True)
     (ng_docs / "hop-state.md").write_text("CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: ng-slice\n")
     (ng_docs / "plans/05b-ng-slice.md").write_text("# Plan\n\n## In scope this execute\n- [ ] Edit `src/app.py`\n")
     ng_spec = ng_docs / "05b-ng-slice.md"
-    ng_spec.write_text(review_doc("ng-slice", examined=["src/app.py:1"], laws=["D1"]))
+    ng_spec.write_text(review_doc("ng-slice", examined=["src/app.py:1"], laws=["D1", "D2"]))
     git_commit(nongradle, "non-gradle open ng-slice", human=True)
 
     ng_out = run("bash", "tests/discovery.sh", "impact", "--plan", cwd=nongradle)
     ng_hdr, ng_rows = parse_impact(ng_out)
     unk = next((r for r in ng_rows if r["confidence"] == "unknown" and r["rel"] == "missing-map"), None)
     law_r = next((r for r in ng_rows if r["confidence"] == "direct" and r["target"] == "D1"), None)
-    if not unk or not law_r:
-        sys.exit(f"FAIL non-gradle missing expected missing-map unknown or D1 direct row:\n{ng_out}")
-    ng_spec.write_text(review_doc("ng-slice", examined=["src/app.py:1"], laws=["D1"],
+    glob_r = next((r for r in ng_rows if r["confidence"] == "direct" and r["rel"] == "law-global" and r["target"] == "D2"), None)
+    if not unk or not law_r or not glob_r:
+        sys.exit(f"FAIL non-gradle missing expected missing-map unknown, D1 direct, or D2 global row:\n{ng_out}")
+    ng_spec.write_text(review_doc("ng-slice", examined=["src/app.py:1"], laws=["D1", "D2"],
                                   impact=dict(digest=ng_hdr["digest"], dispositions=make_dispositions(ng_rows, skip_id=unk["id"]))))
     run("bash", "tests/discovery.sh", "review", ok=False, needle=unk["id"], cwd=nongradle)
     wrong_unk = make_dispositions(ng_rows)
     wrong_unk[unk["id"]] = dict(status="unrelated", reason="Not scope_reviewed.")
-    ng_spec.write_text(review_doc("ng-slice", examined=["src/app.py:1"], laws=["D1"],
+    ng_spec.write_text(review_doc("ng-slice", examined=["src/app.py:1"], laws=["D1", "D2"],
                                   impact=dict(digest=ng_hdr["digest"], dispositions=wrong_unk)))
     run("bash", "tests/discovery.sh", "review", ok=False, needle="scope_reviewed", cwd=nongradle)
-    ng_spec.write_text(review_doc("ng-slice", examined=["src/app.py:1"], laws=["D1"],
+    ng_spec.write_text(review_doc("ng-slice", examined=["src/app.py:1"], laws=["D1", "D2"],
                                   impact=dict(digest=ng_hdr["digest"], dispositions=make_dispositions(ng_rows))))
     run("bash", "tests/discovery.sh", "review", needle="PASS", cwd=nongradle)
     print("PASS AC5 non-Gradle explicit scope review, diverged/failing/unmapped/shallow unknowns, fail-closed missing inputs")

@@ -1,0 +1,4 @@
+# t143-law-discovery-decisions frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+ea5c1dee22ab1fa3cffc23e29659a44b74930e9f5735f5c412416c58cfc13ac5  tests/ac/t143_discovery_decisions.sh
+run: bash tests/ac/t143_discovery_decisions.sh
+run: bash tests/mutants.sh

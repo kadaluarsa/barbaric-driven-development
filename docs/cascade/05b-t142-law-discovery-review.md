@@ -78,7 +78,8 @@ flowchart LR
    signed covering law. Never infer approval from text. T142 cannot decide semantic truth.
 4. Run `bash tests/discovery.sh review` against the working tree for author feedback and Stop.
    Return zero with PASS, otherwise nonzero with FAIL, discovery, the field or cause and a
-   repair action. Outside applicable hops print an explicit n/a. At automatic readiness read
+   repair action on one line, e.g. `FAIL discovery examined — fix: cite a tracked line`.
+   Preserve this format through callers, including absent scripts. Outside applicable hops print an explicit n/a. At automatic readiness read
    HEAD. At pre-commit compare HEAD hop to staged state before any signature shortcut and
    validate the index for entry to 05b EXECUTE from its matching GENERATE. Reject mismatched or
    skipped openings for new installs. No gate on ordinary commits, cancellation or send-back.
@@ -91,6 +92,12 @@ flowchart LR
    recovery instructions. No environment opt-out. Missing wrapper, module or failed subprocess
    must block due edges including Stop and autopilot. No retroactive rewrite of accepted specs.
 
+The author and independent critic must check for omitted or misclassified conflicts and cite
+the affected law and scenario. A recognized conflict requires a halt, including unattended runs.
+Record it as conflict until resolved. The human judges disputed interpretations. A pre-signed
+list delegates that review to the agents until a halt. Detection of undeclared conflicts remains
+fallible. Include the discovery section explicitly in the 05b critic instructions.
+
 ## Acceptance criteria
 
 | ID | Observable evidence in tests/ac/t142_discovery.sh |
@@ -100,7 +107,8 @@ flowchart LR
 | AC3 | Advisory succeeds without running its text. Missing twin, contradiction, conflict and critical fail. |
 | AC4 | Stop and autopilot reject missing evidence. A working-only repair cannot clear HEAD. A committed repair passes. |
 | AC5 | The hook refuses invalid staged contents even with a valid HEAD and working copy. Clean edge passes. |
-| AC6 | Missing reader blocks readiness. Non-05b remains unaffected. Verify rollout and recovery in the plan. |
+| AC6 | Missing reader blocks readiness. Non-05b remains unaffected. An older opening survives an upgrade. Reopening requires review. Cancellation stays available. |
+| AC7 | On a manual edge, rejection precedes the authorization boundary. A valid review still reaches ownership checks. |
 
 ## Exclusions
 

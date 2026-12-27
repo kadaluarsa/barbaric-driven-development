@@ -13,6 +13,11 @@ def run(*args, ok=True, needle="", cwd=None):
                        stderr=subprocess.STDOUT, text=True, timeout=60)
     if (p.returncode == 0) != ok or needle.lower() not in p.stdout.lower():
         sys.exit(f"FAIL {args} expected success={ok} containing {needle!r}, got {p.returncode}: {p.stdout[-900:]}")
+    if not ok and needle != "REACHED_AUTH":
+        if "REACHED_AUTH" in p.stdout: sys.exit("FAIL reached authorization before discovery refusal")
+        lines=[line.lower() for line in p.stdout.splitlines() if "FAIL" in line and "discovery" in line.lower()]
+        if not any(needle.lower() in line and "fix:" in line for line in lines):
+            sys.exit(f"FAIL missing discovery diagnostic and fix: {p.stdout[-900:]}")
     print("PASS", args[0], needle or args[1], p.returncode)
 
 def commit():
@@ -36,9 +41,9 @@ def stop(red):
         "r=s.spec_gate_red('.', 'STITCH NEEDED: review spec+plan for stage 05b');"
         "print(r or 'READY');sys.exit(bool(r))",ok=not red,needle="discovery" if red else "READY")
 
-def auto(red):
+def auto(red, cause="discovery"):
     run(sys.executable,"-B","tests/lib/autopilot.py","before","after",str(repo),
-        ok=not red,needle="discovery" if red else "allowed edge")
+        ok=not red,needle=cause if red else "allowed edge")
 
 with tempfile.TemporaryDirectory() as tmp:
     repo=Path(tmp)/"installed"
@@ -67,9 +72,28 @@ with tempfile.TemporaryDirectory() as tmp:
     shard.write_text(law)
     (repo/"ledger.txt").write_text("read stored receipt\n")
     (repo/"alias").symlink_to("ledger.txt")
+    # Old pack at opening. Install the new gate without reopening this hop.
+    wrapper=repo/"tests/discovery.sh"
+    module=repo/"tests/lib/discovery.py"
+    hook=repo/".githooks/pre-commit"
+    for f in (wrapper,module,hook):
+        if f.exists(): f.unlink()
+    spec.write_text("# Legacy design\n")
     commit()
     hs.write_text(before)
     commit()
+    for f in (wrapper,module,hook):
+        original=installed/f.relative_to(repo)
+        if original.exists(): shutil.copy2(original,f)
+    commit()
+    stop(False)
+    auto(False)
+    hs.write_text(before.replace("GENERATE","NONE"))
+    commit()
+    hs.write_text(before)
+    commit()
+    stop(True)
+    auto(True)
     check(block())
     check(block(verdict="covered",laws=["D7"]))
     for key,val in [("version",2),("phase","build"),("slice","other"),("examined",[]),
@@ -94,6 +118,10 @@ with tempfile.TemporaryDirectory() as tmp:
     (docs/"envelope.md").write_text(law)
     check(block(),"duplicate")
     (docs/"envelope.md").write_text("")
+    spec.write_text(block(verdict="conflict",laws=["D7"]))
+    commit()
+    spec.write_text(block())
+    auto(True,"conflict")
     spec.write_text("# Retry\n")
     commit()
     stop(True)
@@ -115,10 +143,44 @@ with tempfile.TemporaryDirectory() as tmp:
     spec.write_text(block())
     run("bash",".githooks/pre-commit",ok=False,needle="discovery")
     hs.write_text(before)
-    (repo/"tests/discovery.sh").unlink()
+    run("git","add",str(spec))
+    hs.write_text(after)
+    (repo/"ledger.txt").write_text("")
+    run("git","add","ledger.txt")
+    (repo/"ledger.txt").write_text("read stored receipt\n")
+    run("bash",".githooks/pre-commit",ok=False,needle="examined")
+    run("git","add","ledger.txt")
+    hs.write_text(before)
+    module.unlink()
+    stop(True)
+    auto(True)
+    shutil.copy2(installed/"tests/lib/discovery.py",module)
+    wrapper.unlink()
     stop(True)
     auto(True)
     hs.write_text(before.replace("05b","06"))
     stop(False)
+    shutil.copy2(installed/"tests/discovery.sh",wrapper)
+    # Manual path. Require refusal before either authorization mechanism can run.
+    manual=before.replace("05b retry","")
+    hs.write_text(manual)
+    spec.write_text("no review\n")
+    commit()
+    hs.write_text(manual.replace("GENERATE","NONE"))
+    run("git","add",str(hs))
+    run("bash","tests/discovery.sh","review","--edge",needle="n/a")
+    hs.write_text(manual.replace("GENERATE","EXECUTE"))
+    run("git","add",str(hs))
+    run("bash","tests/discovery.sh","review","--edge",ok=False,needle="discovery")
+    run("bash",".githooks/pre-commit",ok=False,needle="discovery")
+    # A tripwire before the existing human shortcut proves early exit without any real credential.
+    code=hook.read_text()
+    marker='if [[ "${CASCADE_HUMAN:-}" == "1" ]]'
+    if code.count(marker)!=1: sys.exit("FAIL authorization boundary moved")
+    hook.write_text(code.replace(marker,'echo REACHED_AUTH\n'+marker))
+    run("bash",".githooks/pre-commit",ok=False,needle="discovery")
+    spec.write_text(block())
+    run("git","add",str(spec))
+    run("bash",".githooks/pre-commit",ok=False,needle="REACHED_AUTH")
     print("PASS t142 installed review and edge checks")
 PY

@@ -22,11 +22,16 @@ and one Python standard-library reader. Keep every existing ownership and readin
 - [ ] Wire .claude/hooks/stop_guard.py spec_gate_red and tests/lib/autopilot.py decide before
   the optional-script skip logic. Keep timeouts and actionable diagnostics. Use committed
   pre-edge state at automatic readiness. Preserve all unrelated gates.
-- [ ] In .githooks/pre-commit run the edge check before human_ok or autopilot, respecting the
-  actual index. Verify manual and automatic paths independently. Run AC4–6 including a staged
+- [ ] In .githooks/pre-commit run the edge check before the first human shortcut, returning immediately on refusal and respecting the
+  actual index. Verify manual and automatic paths independently. Run AC4–7 including a staged
   omission with a clean working copy. Ensure failed checks cannot consume signature tokens.
+- [ ] Update tests/enforcement.sh fixture setup to copy the wrapper alongside the reader in
+  current-pack fixtures. Give T27 checkout and other newly subject positive fixtures real
+  tracked evidence and a valid review. Preserve the original missing-spec diagnostic alongside
+  discovery errors and every previous assertion, including T46 token retention. Exercise
+  T57 and other pre-split fixtures. Never add an exemption for tests.
 - [ ] Document the review schema, example, remedies and upgrade behavior in USAGE.md and
-  docs/cascade/product-e2e-gre-pipeline.md (05b section). install.sh already copies tests/*.sh,
+  docs/cascade/product-e2e-gre-pipeline.md (05b section and critic brief). install.sh already copies tests/*.sh,
   tests/lib and hooks. Check an installed copy. No changes to install.sh expected.
 - [ ] Run goal and review diff, including scope and any automatically carried lines. Commit
   only scoped files. Report any mutation survivor and follow the existing send-back process.

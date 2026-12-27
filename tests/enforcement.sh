@@ -491,8 +491,27 @@ printf 'VALIDATOR: false\nVALIDATOR: true\n' > "$R/docs/cascade/goal.md"; ( cd "
 ( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q )
 printf 'VALIDATOR: true\n' > "$R/docs/cascade/goal.md"; ( cd "$R" && git add -A && git commit -qm goal >/dev/null )
 [[ "$(ap GENERATE 05b refunds)" -eq 0 ]] || { ok=0; echo "  EXECUTE->next refused with a green loop: $(tail -1 "$TMP/err")"; }
-( cd "$R" && review_fixture . refunds && git add -A && git commit -qm spec2 >/dev/null )
+( cd "$R" && printf '## In scope this execute\n\n- `docs/cascade/05b-refunds-execution-review.md`\n\n' > docs/cascade/05b-refunds.md && review_fixture . refunds && git add -A && python3 -B - <<'PY' && git add -A && git commit -qm spec2 >/dev/null )
+import json, re, subprocess
+from pathlib import Path
+out = subprocess.check_output(["bash", "tests/discovery.sh", "impact", "--plan"], text=True)
+dig = re.search(r"digest=([0-9a-f]{64})", out).group(1)
+disps = {}
+for m in re.finditer(r"^ROW\s+(\S+)\s+confidence=(\S+)\s+rel=(\S+)\s+source=(\S+)\s+target=(\S+)", out, re.M):
+    rid, conf, rel, _, tgt = m.groups()
+    if conf == "unknown": disps[rid] = {"status": "scope_reviewed", "reason": f"Reviewed {rel}."}
+    elif conf in ("direct", "dependency"): disps[rid] = {"status": "covered", "reason": f"Covered {tgt}."}
+obj = {"version": 1, "slice": "refunds", "phase": "design", "examined": ["docs/cascade/envelope.md:1"], "laws": ["D1"],
+       "interaction": "An approved hop reuses its prior authorization.", "verdict": "clear",
+       "reason": "The signed list limits transitions to the current entry.", "findings": [],
+       "impact": {"digest": dig, "dispositions": disps}}
+Path("docs/cascade/05b-refunds.md").write_text(
+    "## In scope this execute\n\n- `docs/cascade/05b-refunds-execution-review.md`\n\n"
+    f"## Law discovery\n```json\n{json.dumps(obj)}\n```\n"
+)
+PY
 [[ "$(ap EXECUTE 05b refunds)" -eq 0 ]] || { ok=0; echo "  second slice execute refused"; }
+exec_review_fixture "$R" refunds; ( cd "$R" && git add -A && git commit -qm exec-rev2 >/dev/null )
 [[ "$(ap GENERATE 10 audit)" -ne 0 ]] && grep -q 'end of the signed list' "$TMP/err" || { ok=0; echo "  agent advanced past the signed list"; }
 ( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q )
 ( cd "$R" && sed -i.bak 's/^AUTOPILOT:.*/AUTOPILOT: 05b checkout, 05b refunds, 05b extra/' docs/cascade/envelope.md && rm -f docs/cascade/envelope.md.bak && git add -A && git commit -qm "agent extends list" >/dev/null 2>"$TMP/err" ); [[ $? -ne 0 ]] && grep -q 'human-owned' "$TMP/err" || { ok=0; echo "  agent extended the AUTOPILOT list"; }
@@ -712,12 +731,12 @@ t T35 "$ok" "plugin-mode repo: Layer 2 resolved from the plugin so the farm reac
 fi
 
 # ---- T36  stage 10 may be pre-signed and is gated by audit.sh; 11 and merge never can be ----
-R="$TMP/t36"; mkrepo "$R" EXECUTE 05b "CURRENT_SLICE: a"
+R="$TMP/t36"; mkrepo "$R" NONE ""
 cp "$ROOT/tests/audit.sh" "$ROOT/tests/dsharp_strength.sh" "$R/tests/" 2>/dev/null || true
 printf '## In scope this execute\n\n- `docs/cascade/05b-a-execution-review.md`\n\n' > "$R/docs/cascade/05b-a.md"
 review_fixture "$R" a
 printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: a\nAUTOPILOT: 05b a, 10 audit\n' > "$R/docs/cascade/envelope.md"
-( cd "$R" && git add -A && CASCADE_HUMAN=1 git commit -qm "human: sign list with stage 10" >/dev/null )
+( cd "$R" && git add -A && CASCADE_HUMAN=1 git -c core.hooksPath=/dev/null commit -qm "human: sign list with stage 10" >/dev/null )
 exec_review_fixture "$R" a; ( cd "$R" && git add -A && git commit -qm "exec review a" >/dev/null )
 ok=1
 printf 'VALIDATOR: true\n' > "$R/docs/cascade/goal.md"

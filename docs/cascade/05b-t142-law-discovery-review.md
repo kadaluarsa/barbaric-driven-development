@@ -110,7 +110,7 @@ fallible. Include the discovery section explicitly in the 05b critic instruction
 | AC3 | Advisory succeeds without running its text. Duplicate subjects, invalid evidence, missing twin, contradiction, conflict and critical fail. |
 | AC4 | Stop and autopilot reject missing evidence. A working-only repair cannot clear HEAD. A committed repair passes even when unrelated gate scripts are absent. |
 | AC5 | The hook refuses invalid staged contents or indexed symlinks even with a valid HEAD and working copy. A clean edge passes. A different slice requires its own committed GENERATE opening. |
-| AC6 | Missing reader blocks readiness. Non-05b returns n/a. An older opening survives an upgrade. A fresh opening and a direct same-slice EXECUTE to GENERATE send-back require review. A shallow clone hiding the opening fails until history is fetched. Cancellation stays available through ownership checks if the module is unavailable. |
+| AC6 | Missing reader blocks readiness. Non-05b returns n/a. An older opening survives an upgrade. A current hook at opening requires review even if the wrapper is restored later. A fresh opening and a direct same-slice EXECUTE to GENERATE send-back require review. A shallow clone hiding the opening fails until history is fetched. Cancellation stays available through ownership checks if the module is unavailable. |
 | AC7 | On a manual edge, rejection precedes the authorization boundary. A valid review still reaches ownership checks. |
 | AC8 | An unsupported CLI option, a JSON fence outside the section and a non-JSON fence inside it each fail with a diagnostic. |
 

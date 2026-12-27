@@ -10,7 +10,7 @@ and one Python standard-library reader. Keep every existing ownership and readin
 - [ ] On the approved EXECUTE branch run `bash tests/goal.sh reset`. Review automatic carry to
   docs/cascade/regress.md and brief archival in docs/cascade/05b-briefs.md and docs/cascade/05b-briefs-archive.md.
   Write docs/cascade/goal.md with the commands below. Reproduce the failing oracle on the clean
-  send-back base. The previous build at `a2c70d9` is a reference for reapplying scoped changes.
+  send-back base. The latest build at `dd21854` is a reference for reapplying scoped changes.
   Keep the newly signed hop commit and revised oracle. Reapply code changes individually so the
   previous build's goal, brief archive and regression edits do not replace the current hop's.
 - [ ] Add tests/discovery.sh and tests/lib/discovery.py. Implement review, review --head
@@ -33,6 +33,8 @@ and one Python standard-library reader. Keep every existing ownership and readin
   Only if absent, check the staged envelope diff and invoke discovery on change. Fail closed
   on Git errors. Exercise all transitions and rerun the mutation gate to verify that removing
   the redundant HEAD lookup resolves survivor `27ce1792`.
+- [ ] Keep the partial-install fixture only in the frozen acceptance test. Do not reapply
+  its duplicate T9 fixture from `18185a7`. Survivor `17d2fb3e` mutated that duplicate fixture.
 - [ ] Update tests/enforcement.sh fixture setup to copy the wrapper alongside the reader in
   current-pack fixtures. Give T27 checkout and other newly subject positive fixtures real
   tracked evidence and a valid review. Preserve the original missing-spec diagnostic alongside

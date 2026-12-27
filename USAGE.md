@@ -1360,3 +1360,22 @@ earlier decision `id` to append a signed correction).
 Human ownership and append-only order-preserving subsequence checks are enforced across
 `.claude/hooks/hop_guard.py`, `tests/sign.sh`, `.githooks/pre-commit` (`verify --staged`), and
 `.github/workflows/control-line.yml` (`verify --base`).
+
+### Planned impact mapping (t144)
+
+Run `bash tests/discovery.sh impact --plan` (or `--head` / `--edge`) during `GENERATE 05b` to map
+planned paths from `## In scope this execute` (`docs/cascade/plans/05b-<slug>.md` or
+`docs/cascade/05b-<slug>.md`) against active laws and shards, Gradle module dependencies (via
+`tests/lib/affected.py`, without modifying `affected.sh`), accepted vs draft prior specs, locked
+decisions, signed discovery decisions, `docs/cascade/regress.md` commands, pending proposals, and
+advisory text hints. No command extracted from a document or linked law is ever executed.
+
+When a slice has a plan, its `## Law discovery` JSON must include `"impact": {"digest": "<64-hex>", "dispositions": {...}}`:
+
+- Every `direct` and `dependency` row ID (`IMP-…`) requires `status` in `covered`, `finding`
+  (naming a finding `subject`), or `unrelated` (disallowed for critical pending proposals), plus a
+  concrete `reason`; law rows marked `covered` must cite that law ID in `laws`.
+- Every `unknown` row ID (`UNK-…` — non-Gradle or failed/diverged module maps, unmapped non-doc
+  paths, shallow history, or >100-row truncation) requires `status: "scope_reviewed"` and a concrete
+  `reason`.
+- Advisory `hint` rows (`HNT-…`) are optional and never block.

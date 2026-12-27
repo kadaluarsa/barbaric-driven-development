@@ -198,3 +198,6 @@ REGRESS: bash tests/ac/t141_code_index.sh
 
 ### t142-law-discovery-review
 REGRESS: bash tests/ac/t142_discovery.sh
+
+### t143-law-discovery-decisions
+REGRESS: bash tests/ac/t143_discovery_decisions.sh

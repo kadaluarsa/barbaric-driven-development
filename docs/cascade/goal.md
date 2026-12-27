@@ -14,8 +14,8 @@ a cap (10, or a `GOAL_CARRY_MAX` the human signs in the envelope) — see USAGE.
 
 ```
 GOAL_STAGE: 05b
-GOAL_SLICE: t143-law-discovery-decisions
-VALIDATOR: bash tests/ac/t143_discovery_decisions.sh
+GOAL_SLICE: t144-law-discovery-impact
+VALIDATOR: bash tests/ac/t144_discovery_impact.sh
 VALIDATOR: bash tests/mutants.sh
 VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400
 VALIDATOR: bash tests/lint.sh # standing

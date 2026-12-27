@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
-# Frozen acceptance oracle for 05b t145-law-discovery-execution.
+# Frozen acceptance oracle for 05b t145-law-discovery-execution (v2, after C1–C10 critique).
 # Exercises installed copies (install.sh --no-plugin):
-#   AC1: same-file debit addition in planned file with green loop, clean design alone blocked,
-#        critical finding blocks across all gates, pending surfaces execution finding, T143 decision reuse,
-#        advisory finding stays visible without blocking.
-#   AC2: post-review code edit invalidates diff_digest (unstaged + staged-only index parity),
-#        review-only edit avoids digest cycle, law/decision edit invalidates inputs_digest,
-#        valid unchanged implementation passes manual (NONE) and automatic (autopilot) acceptance.
-#   AC3: unexpected writes, deletions, renames (tracing both paths), newly reached dependencies/laws/
-#        accepted specs/regressions/pending proposals with zero command execution, disposition enforcement.
-#   AC4: verdict/disposition send_back and frozen spec/oracle edits block acceptance while send-back
-#        (manual + t130 autopilot) stays unblocked and preserves evidence; slice_base vs hop_open across re-EXECUTE.
-#   AC5: DRIFT_GATE (unlisted path + unlisted review path), frozen oracle (t89), and loop.sh block
-#        independently even with valid execution review; pre-commit runs before CASCADE_HUMAN=1;
-#        missing reader fails closed while keeping cancellation & send-back unblocked.
-#   AC6: non-Gradle repo, pre-split repo (envelope hop flip without digest churn), shallow repo fail-closed,
-#        affected.py/watchdog.py/seam.py unchanged, USAGE.md docs, legacy/non-05b n/a.
+#   AC1: same-file debit addition in planned file with green loop, hunk-line evidence enforced on
+#        planned-behavior, clean design alone blocked (incl. stop_hook_active=True), critical finding
+#        blocks across all gates, pending surfaces execution finding, T143 decision reuse, advisory stays
+#        visible without blocking, GENERATE 05b & EXECUTE 06 return n/a.
+#   AC2: post-review code edit & mode-only chmod +x invalidate diff_digest (unstaged + staged-only index
+#        parity), planned file symlink (T) emits row and fails closed, review-only edit and unrelated
+#        regress.md/envelope.md line shifts leave digests unchanged (no cycle / no line-shift churn),
+#        law/decision edit invalidates inputs_digest, valid unchanged passes manual & automatic accept.
+#   AC3: unexpected writes, deletions, renames (tracing both paths), gradlew edit adding new dep without
+#        re-flagging planned dep, newly reached deps/laws/specs/content-hashed regressions & locked
+#        decisions/pending proposals with zero command execution, disposition enforcement.
+#   AC4: verdict/disposition send_back and post-plan_base frozen spec/oracle edits block accept while
+#        manual + t130 autopilot send-back stay unblocked preserving evidence; legitimate send-back
+#        spec/plan/oracle updates pass after re-EXECUTE with slice_base preserved and design_digest updated.
+#   AC5: DRIFT_GATE (unlisted review path), frozen oracle (t89), and loop.sh block independently; missing
+#        plan on due T145 hop fails closed; pre-commit runs before CASCADE_HUMAN=1; missing reader fails
+#        closed on due hop while keeping GENERATE->NONE cancellation and send-back unblocked; pre-T145
+#        hop (incl. plugin-mode repo without discovery.py at opening) stays n/a across all three gates.
+#   AC6: non-Gradle repo, pre-split repo (envelope hop flip without digest churn), shallow clone fails
+#        closed, affected.py/watchdog.py/seam.py unchanged, USAGE.md docs.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 python3 -B - <<'PY'
@@ -129,7 +134,7 @@ def design_doc(slug, examined, laws, impact_hdr, impact_rows, **updates):
     return f"# Stage 05b — {slug}\n\n## Law discovery\n```json\n{json.dumps(obj, indent=2)}\n```\n"
 
 
-def exec_dispositions(rows, pb_status="unchanged", overrides=None):
+def exec_dispositions(rows, pb_status="unchanged", pb_line=2, overrides=None):
     disps = {}
     overrides = overrides or {}
     for r in rows:
@@ -140,7 +145,12 @@ def exec_dispositions(rows, pb_status="unchanged", overrides=None):
         if r["confidence"] == "unknown":
             disps[r["id"]] = dict(status="scope_reviewed", reason=f"Manually reviewed {r['rel']} for {r['target']}.")
         elif r["rel"] == "planned-behavior":
-            disps[r["id"]] = dict(status=pb_status, reason=f"Checked diff inside planned path {r['target']}.")
+            ln = pb_line.get(r["target"], 2) if isinstance(pb_line, dict) else pb_line
+            disps[r["id"]] = dict(
+                status=pb_status,
+                evidence=[f"{r['target']}:{ln}"],
+                reason=f"Checked diff hunk inside planned path {r['target']}.",
+            )
         elif r["confidence"] in ("direct", "dependency"):
             disps[r["id"]] = dict(status="covered", reason=f"Reconciled {r['rel']} on {r['target']}.")
     return disps
@@ -182,13 +192,13 @@ def write_gradlew(dst: Path, mapping: list[tuple[str, str, str]]):
     gw.chmod(0o755)
 
 
-def stop_hook(cwd: Path, msg="STITCH NEEDED: accept execute for stage 05b, or send back."):
+def stop_hook(cwd: Path, msg="STITCH NEEDED: accept execute for stage 05b, or send back.", active=False):
     payload = json.dumps({
         "cwd": str(cwd),
         "session_id": "s" + uuid.uuid4().hex,
         "prompt_id": "p" + uuid.uuid4().hex,
         "last_assistant_message": msg,
-        "stop_hook_active": False,
+        "stop_hook_active": active,
     })
     out = run(sys.executable, "-B", str(cwd / ".claude/hooks/stop_guard.py"), cwd=cwd, input_text=payload).strip()
     data = json.loads(out) if out else {}
@@ -318,8 +328,12 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     git_commit(repo, "open GENERATE retry-exec", human=True)
 
-    # Verify review-exec is n/a on GENERATE 05b
+    # Verify review-exec is n/a on GENERATE 05b and on non-05b stage (EXECUTE 06)
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, needle="n/a")
+    hs_gen = (docs / "hop-state.md").read_text()
+    (docs / "hop-state.md").write_text(hs_gen.replace("GENERATE", "EXECUTE").replace("05b", "06", 1))
+    run("bash", "tests/discovery.sh", "review-exec", cwd=repo, needle="n/a")
+    (docs / "hop-state.md").write_text(hs_gen)
 
     # Write plan + oracle + design review for retry-exec
     (docs / "plans/05b-retry-exec.md").write_text(
@@ -343,7 +357,8 @@ with tempfile.TemporaryDirectory() as tmp:
     git_commit(repo, "autopilot open EXECUTE retry-exec")
 
     # =========================================================================
-    # AC1: Second debit inside planned file + green loop + T143 decision reuse
+    # AC1: Second debit inside planned file + hunk evidence + green loop +
+    #      stop_hook_active=True (C10) + T143 decision reuse + advisory
     # =========================================================================
     (repo / "retry/src/retry.py").write_text("def run_retry():\n    debit_again()\n    return 'ok'\n")
     write_goal(repo, "retry-exec", ["bash tests/ac/retry_ac.sh", "echo law-d7"])
@@ -356,12 +371,15 @@ with tempfile.TemporaryDirectory() as tmp:
         sys.exit(f"FAIL AC1 missing planned-behavior row for retry/src/retry.py: {rows1}")
     pb_id = pb_rows[0]["id"]
 
-    # Clean design alone cannot pass ANY gate
+    # Clean design alone cannot pass ANY gate (including repeated stop_hook_active=True, C10)
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="execution-review")
     run("bash", "tests/discovery.sh", "review-exec", "--head", cwd=repo, ok=False, needle="execution-review")
-    ag, _, raw = stop_hook(repo)
+    ag, _, raw = stop_hook(repo, active=False)
     if "signed edges remain" in raw or "discovery" not in ag.lower():
         sys.exit(f"FAIL AC1 stop_guard should block missing execution review without continuing autopilot: {raw}")
+    ag2, hum2, raw2 = stop_hook(repo, active=True)
+    if "signed edges remain" in raw2 or "discovery" not in hum2.lower():
+        sys.exit(f"FAIL AC1 stop_guard (stop_hook_active=True) must report to human and never continue autopilot: {raw2}")
     autopilot_check(repo, "GENERATE", "05b", "expand-exec", ok=False, needle="review-exec")
 
     # Manual accept edge (EXECUTE -> NONE) blocked by pre-commit even with CASCADE_HUMAN=1
@@ -372,6 +390,27 @@ with tempfile.TemporaryDirectory() as tmp:
     run("bash", ".githooks/pre-commit", cwd=repo, ok=False, needle="discovery", extra_env={"CASCADE_HUMAN": "1"})
     run("git", "checkout", "--", "docs/cascade/hop-state.md", cwd=repo)
     run("git", "reset", "-q", "HEAD", "--", "docs/cascade/hop-state.md", cwd=repo)
+
+    # C1: planned-behavior attestation omitting evidence OR citing an unchanged line fails closed!
+    exec_rev = docs / "05b-retry-exec-execution-review.md"
+    exec_rev.write_text(exec_doc(
+        "retry-exec", hdr1, rows1,
+        examined=["retry/src/retry.py:2"], laws=["D7"],
+        verdict="clear", reason="Trying to claim unchanged without evidence.",
+        dispositions=exec_dispositions(rows1, overrides={
+            pb_id: dict(status="unchanged", reason="No evidence provided.")
+        }),
+    ))
+    run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="evidence")
+    exec_rev.write_text(exec_doc(
+        "retry-exec", hdr1, rows1,
+        examined=["retry/src/retry.py:2"], laws=["D7"],
+        verdict="clear", reason="Trying to cite unchanged line 1 instead of changed line 2.",
+        dispositions=exec_dispositions(rows1, overrides={
+            pb_id: dict(status="unchanged", evidence=["retry/src/retry.py:1"], reason="Cited unchanged header line.")
+        }),
+    ))
+    run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="changed")
 
     # New critical finding blocks acceptance even with green loop
     crit_finding = {
@@ -384,14 +423,14 @@ with tempfile.TemporaryDirectory() as tmp:
         "check": "echo check-double-debit",
         "twin": "false",
     }
-    exec_rev = docs / "05b-retry-exec-execution-review.md"
     exec_rev.write_text(exec_doc(
         "retry-exec", hdr1, rows1,
         examined=["retry/src/retry.py:2"], laws=["D7"],
         verdict="proposed", reason="New debit call inside planned file creates double-debit risk.",
         findings=[crit_finding],
         dispositions=exec_dispositions(rows1, overrides={
-            pb_id: dict(status="finding", subject="double-debit", reason="Added second debit in retry.py:2.")
+            pb_id: dict(status="finding", subject="double-debit", evidence=["retry/src/retry.py:2"],
+                        reason="Added second debit in retry.py:2.")
         }),
     ))
     git_commit(repo, "commit execution review with critical finding")
@@ -427,14 +466,14 @@ with tempfile.TemporaryDirectory() as tmp:
         + "\n</EDIT>\n"
     )
     git_commit(repo, "human signs DEC-1 for execution finding", human=True)
-    # Restore review with OLD inputs_digest -> must fail on stale inputs_digest
     exec_rev.write_text(exec_doc(
         "retry-exec", hdr1, rows1,
         examined=["retry/src/retry.py:2"], laws=["D7"],
         verdict="proposed", reason="Resolved by DEC-1.",
         findings=[crit_finding],
         dispositions=exec_dispositions(rows1, overrides={
-            pb_id: dict(status="finding", subject="double-debit", reason="Added second debit in retry.py:2.")
+            pb_id: dict(status="finding", subject="double-debit", evidence=["retry/src/retry.py:2"],
+                        reason="Added second debit in retry.py:2.")
         }),
     ))
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="inputs_digest")
@@ -459,17 +498,19 @@ with tempfile.TemporaryDirectory() as tmp:
         verdict="proposed", reason="Critical finding declined via DEC-1; advisory jitter noted.",
         findings=[crit_finding, adv_finding],
         dispositions=exec_dispositions(rows1b, overrides={
-            pb_id: dict(status="finding", subject="double-debit", reason="Tracked under DEC-1.")
+            pb_id: dict(status="finding", subject="double-debit", evidence=["retry/src/retry.py:2"],
+                        reason="Tracked under DEC-1.")
         }),
     ))
     git_commit(repo, "refresh execution review with DEC-1 + advisory")
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, needle="PASS")
     run("bash", "tests/discovery.sh", "pending", cwd=repo, needle="retry-backoff-jitter")
-    print("PASS  AC1  same-file debit blocked with green loop; pending & T143 decision reuse + advisory work")
+    print("PASS  AC1  same-file debit & hunk evidence enforced; stop_hook_active=True & T143 reuse + advisory work")
 
     # =========================================================================
-    # AC2: Post-review edit invalidation, review-only no cycle, staged/worktree
-    #      parity, valid unchanged passes manual & automatic without proposal
+    # AC2: Post-review code & mode edits invalidate diff_digest, symlink T fails,
+    #      review-only edit & regress/envelope line shifts avoid digest churn,
+    #      staged/worktree parity, valid unchanged passes manual & automatic
     # =========================================================================
     (repo / "retry/src/retry.py").write_text("def run_retry():\n    return 'ok-unchanged'\n")
     git_commit(repo, "valid unchanged behavior implementation")
@@ -495,19 +536,42 @@ with tempfile.TemporaryDirectory() as tmp:
         if not (hdr2_wt[k] == hdr2_hd[k] == hdr2_ed[k]):
             sys.exit(f"FAIL AC2 digest {k} mismatch across worktree/head/edge: {hdr2_wt[k]} / {hdr2_hd[k]} / {hdr2_ed[k]}")
 
-    # Review-only edit avoids digest cycle
+    # Review-only edit avoids digest cycle; C8: inserting lines in regress.md does not churn digests
     exec_rev.write_text(exec_doc(
         "retry-exec", hdr2, rows2,
         examined=["retry/src/retry.py:2"], laws=["D7"],
         verdict="clear", reason="Edited review wording only; digests must stay identical.",
         findings=[],
     ))
+    reg_orig = (docs / "regress.md").read_text()
+    (docs / "regress.md").write_text("# Regress\n\nREGRESS: true\n\n" + reg_orig.split("\n\n", 1)[1])
     hdr2_rev, _ = parse_diff_impact(run("bash", "tests/discovery.sh", "impact", "--diff", cwd=repo))
     if hdr2_rev["diff_digest"] != hdr2["diff_digest"] or hdr2_rev["impact_digest"] != hdr2["impact_digest"]:
-        sys.exit("FAIL AC2 review-only edit changed diff_digest or impact_digest (digest cycle!)")
+        sys.exit("FAIL AC2 review-only edit or regress.md line shift changed diff_digest or impact_digest!")
+    (docs / "regress.md").write_text(reg_orig)
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, needle="PASS")
     git_commit(repo, "review-only wording polish")
     run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 2/2")
+
+    # C9: Mode-only post-review edit (chmod +x) invalidates diff_digest
+    (repo / "retry/src/retry.py").chmod(0o755)
+    run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="diff_digest")
+    (repo / "retry/src/retry.py").chmod(0o644)
+    run("bash", "tests/discovery.sh", "review-exec", cwd=repo, needle="PASS")
+
+    # C9: Replacing planned file with a symlink (T) emits planned-behavior row and fails closed
+    retry_bytes = (repo / "retry/src/retry.py").read_bytes()
+    (repo / "retry/src/retry.py").unlink()
+    (repo / "retry/src/retry.py").symlink_to("old_helper.py")
+    hdr_sym, rows_sym = parse_diff_impact(run("bash", "tests/discovery.sh", "impact", "--diff", cwd=repo))
+    if not any(r["rel"] == "planned-behavior" and r["target"] == "retry/src/retry.py" for r in rows_sym):
+        sys.exit(f"FAIL AC2 symlink type-change on planned file missing planned-behavior row: {rows_sym}")
+    exec_rev.write_text(exec_doc("retry-exec", hdr_sym, rows_sym, ["retry/src/retry.py:1"], ["D7"],
+                                 dispositions=exec_dispositions(rows_sym, pb_line=1)))
+    run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False)
+    (repo / "retry/src/retry.py").unlink()
+    (repo / "retry/src/retry.py").write_bytes(retry_bytes)
+    run("git", "checkout", "HEAD", "--", "docs/cascade/05b-retry-exec-execution-review.md", cwd=repo)
 
     # Post-review unstaged edit invalidates diff_digest across CLI, Stop, autopilot
     (repo / "retry/src/retry.py").write_text("def run_retry():\n    return 'sneaky-post-review'\n")
@@ -540,15 +604,16 @@ with tempfile.TemporaryDirectory() as tmp:
         "AUTOPILOT: 05b retry-exec, 05b expand-exec, 05b next-slice\n</EDIT>\n"
     )
     git_commit(repo, "autopilot accept retry-exec -> GENERATE expand-exec")
-    print("PASS  AC2  post-review edit invalidates, review-only has no cycle, manual & autopilot accept pass")
+    print("PASS  AC2  code+mode invalidation, symlink T, no cycle/line-shift churn, manual & autopilot accept pass")
 
     # =========================================================================
-    # AC3: Unexpected writes, deletions, renames, newly reached dependencies,
-    #      laws, accepted specs, regressions, pending proposals (zero exec!)
+    # AC3: Unexpected writes, deletions, renames, gradlew dep edit (C6),
+    #      newly reached deps/laws/specs/content-hashed regress & locked/pending
     # =========================================================================
     (docs / "plans/05b-expand-exec.md").write_text(
         "# Plan\n\n## In scope this execute\n\n"
         "- `retry/src/retry.py`\n"
+        "- `gradlew`\n"
         "- `docs/cascade/05b-expand-exec-execution-review.md`\n"
     )
     (repo / "tests/ac/expand_ac.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
@@ -565,13 +630,20 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     git_commit(repo, "autopilot open EXECUTE expand-exec")
 
-    # Make unexpected write (audit/src/hook.py), deletion (old_helper.py), rename (rename_me.py -> billing/src/renamed.py)
+    # C6: Legitimately edit gradlew during EXECUTE to add :retry -> :billing (preserving planned :retry -> :ledger!),
+    # PLUS unexpected write (audit/src/hook.py), deletion (old_helper.py), rename (rename_me.py -> billing/src/renamed.py)
+    write_gradlew(repo, [
+        (":retry", "retry", ":ledger,:billing"),
+        (":ledger", "ledger", ""),
+        (":audit", "audit", ":billing"),
+        (":billing", "billing", ""),
+    ])
     (repo / "retry/src/retry.py").write_text("def run_retry():\n    return 'expanded'\n")
     (repo / "audit/src/hook.py").write_text("def audit_hook():\n    return True\n")
     (repo / "retry/src/old_helper.py").unlink()
     run("git", "mv", "retry/src/rename_me.py", "billing/src/renamed.py", cwd=repo)
     write_goal(repo, "expand-exec", ["bash tests/ac/expand_ac.sh", "echo law-d7", "echo law-d8", "echo law-d9"])
-    git_commit(repo, "apply unexpected write, delete, and rename")
+    git_commit(repo, "apply gradlew dep edit, unexpected write, delete, and rename")
     run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 4/4")
 
     hdr3, rows3 = parse_diff_impact(run("bash", "tests/discovery.sh", "impact", "--diff", cwd=repo))
@@ -579,11 +651,13 @@ with tempfile.TemporaryDirectory() as tmp:
         if (repo / marker).exists():
             sys.exit(f"FAIL AC3 impact --diff executed extracted command: {marker}")
 
-    locked_ln = next(i for i, l in enumerate((docs / "envelope.md").read_text().splitlines(), 1)
-                     if "audit/src/hook.py" in l)
     rels = {(r["rel"], r["target"]) for r in rows3}
+    # C6: already-planned :ledger and D7 must NOT be re-flagged as new-* after gradlew edit!
+    if ("new-module-dependency", ":ledger") in rels or ("new-law-dependency", "D7") in rels:
+        sys.exit(f"FAIL AC3 C6 already-planned :ledger/D7 falsely flagged as new-* after gradlew edit: {rows3}")
     need_pairs = [
         ("planned-behavior", "retry/src/retry.py"),
+        ("planned-behavior", "gradlew"),
         ("unexpected-write", "audit/src/hook.py"),
         ("path-deleted", "retry/src/old_helper.py"),
         ("path-renamed", "billing/src/renamed.py"),
@@ -591,77 +665,79 @@ with tempfile.TemporaryDirectory() as tmp:
         ("new-law-path", "D8"),
         ("new-law-path", "D9"),
         ("new-accepted-spec", "docs/cascade/05b-audit-spec.md"),
-        ("new-locked-decision", f"docs/cascade/envelope.md:{locked_ln}"),
     ]
     for pair in need_pairs:
         if pair not in rels:
             sys.exit(f"FAIL AC3 missing expected diff impact row {pair}; got:\n{rows3}")
     if not any(r["rel"] == "path-renamed" and r["source"] == "retry/src/rename_me.py" and r["target"] == "billing/src/renamed.py" for r in rows3):
         sys.exit(f"FAIL AC3 path-renamed row missing old->new pair: {rows3}")
-    if not any(r["rel"].startswith("new-regression-") for r in rows3):
-        sys.exit(f"FAIL AC3 missing new-regression-* row: {rows3}")
+    if not any(r["rel"] == "new-locked-decision" and r["target"].startswith("locked:") for r in rows3):
+        sys.exit(f"FAIL AC3 missing content-hashed new-locked-decision row: {rows3}")
+    if not any(r["rel"].startswith("new-regression-") and r["target"].startswith("regress:") for r in rows3):
+        sys.exit(f"FAIL AC3 missing content-hashed new-regression-* row: {rows3}")
     pend_rows = [r for r in rows3 if r["rel"].startswith("new-pending-")]
     if not pend_rows:
         sys.exit(f"FAIL AC3 missing new-pending-* row: {rows3}")
     d8_row = next(r for r in rows3 if r["rel"] == "new-law-path" and r["target"] == "D8")
     unexp_row = next(r for r in rows3 if r["rel"] == "unexpected-write" and r["target"] == "audit/src/hook.py")
+    pb_lines3 = {"retry/src/retry.py": 2, "gradlew": 5}
 
     rev3 = docs / "05b-expand-exec-execution-review.md"
     # Omitted required row blocks
     rev3.write_text(exec_doc("expand-exec", hdr3, rows3, ["audit/src/hook.py:1"], ["D7", "D8", "D9"],
-                             dispositions=exec_dispositions(rows3, overrides={unexp_row["id"]: None})))
+                             dispositions=exec_dispositions(rows3, pb_line=pb_lines3, overrides={unexp_row["id"]: None})))
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle=unexp_row["id"])
     # Placeholder reason blocks
     rev3.write_text(exec_doc("expand-exec", hdr3, rows3, ["audit/src/hook.py:1"], ["D7", "D8", "D9"],
-                             dispositions=exec_dispositions(rows3, overrides={unexp_row["id"]: dict(status="covered", reason="TBD")})))
+                             dispositions=exec_dispositions(rows3, pb_line=pb_lines3, overrides={unexp_row["id"]: dict(status="covered", reason="TBD")})))
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="reason")
     # Critical new-pending-* dismissed as unrelated blocks
     rev3.write_text(exec_doc("expand-exec", hdr3, rows3, ["audit/src/hook.py:1"], ["D7", "D8", "D9"],
-                             dispositions=exec_dispositions(rows3, overrides={pend_rows[0]["id"]: dict(status="unrelated", reason="Trying to ignore.")})))
+                             dispositions=exec_dispositions(rows3, pb_line=pb_lines3, overrides={pend_rows[0]["id"]: dict(status="unrelated", reason="Trying to ignore.")})))
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="unrelated")
     # Covered new-law-* without citing law in laws blocks
     rev3.write_text(exec_doc("expand-exec", hdr3, rows3, ["audit/src/hook.py:1"], ["D7", "D9"],
-                             dispositions=exec_dispositions(rows3)))
+                             dispositions=exec_dispositions(rows3, pb_line=pb_lines3)))
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle=d8_row["id"])
     # Unknown disposition key blocks
-    bad_disps = exec_dispositions(rows3)
+    bad_disps = exec_dispositions(rows3, pb_line=pb_lines3)
     bad_disps["IMP-deadbeef"] = dict(status="covered", reason="Bogus row.")
     rev3.write_text(exec_doc("expand-exec", hdr3, rows3, ["audit/src/hook.py:1"], ["D7", "D8", "D9"], dispositions=bad_disps))
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="unknown")
     # Valid full dispositions pass
     rev3.write_text(exec_doc("expand-exec", hdr3, rows3, ["audit/src/hook.py:1"], ["D7", "D8", "D9"],
-                             dispositions=exec_dispositions(rows3)))
+                             dispositions=exec_dispositions(rows3, pb_line=pb_lines3)))
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, needle="PASS")
     git_commit(repo, "commit valid expand-exec execution review")
-    print("PASS  AC3  unexpected writes, deletes, renames, new dependencies/laws/specs/regress/pending enforced")
+    print("PASS  AC3  gradlew dep edit, unexpected writes, deletes, renames, new interactions enforced")
 
     # =========================================================================
     # AC4: send_back verdict/disposition, frozen spec/oracle tamper rejection,
-    #      manual + t130 send-back unblocked preserving evidence, slice_base/hop_open
+    #      manual + t130 send-back unblocked preserving evidence, C7 send-back
+    #      spec/plan/oracle update passes re-EXECUTE with slice_base preserved
     # =========================================================================
-    # verdict: send_back blocks accept
     rev3.write_text(exec_doc("expand-exec", hdr3, rows3, ["audit/src/hook.py:1"], ["D7", "D8", "D9"],
-                             verdict="send_back", reason="Needs new acceptance test in oracle."))
+                             verdict="send_back", reason="Needs new acceptance test in oracle.",
+                             dispositions=exec_dispositions(rows3, pb_line=pb_lines3)))
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="send_back")
     ag, _, raw = stop_hook(repo)
     if "signed edges remain" in raw or "send_back" not in ag.lower():
         sys.exit(f"FAIL AC4 stop_guard must block verdict send_back: {raw}")
     autopilot_check(repo, "GENERATE", "05b", "next-slice", ok=False, needle="send_back")
-    # disposition status: send_back blocks accept too
     rev3.write_text(exec_doc("expand-exec", hdr3, rows3, ["audit/src/hook.py:1"], ["D7", "D8", "D9"],
-                             dispositions=exec_dispositions(rows3, overrides={
+                             dispositions=exec_dispositions(rows3, pb_line=pb_lines3, overrides={
                                  unexp_row["id"]: dict(status="send_back", reason="Needs oracle update.")
                              })))
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="send_back")
     git_commit(repo, "record send_back evidence in execution review")
 
-    # Frozen spec edit during EXECUTE is rejected by review-exec
+    # Post-plan_base frozen spec edit during EXECUTE is rejected by review-exec
     spec3_orig = (docs / "05b-expand-exec.md").read_text()
     (docs / "05b-expand-exec.md").write_text(spec3_orig + "\n<!-- illicit edit -->\n")
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="frozen")
     (docs / "05b-expand-exec.md").write_text(spec3_orig)
 
-    # Frozen oracle edit during EXECUTE is rejected by BOTH pre-commit (t89) and review-exec
+    # Post-plan_base frozen oracle edit during EXECUTE is rejected by BOTH pre-commit (t89) and review-exec
     oracle3_orig = (repo / "tests/ac/expand_ac.sh").read_text()
     (repo / "tests/ac/expand_ac.sh").write_text("#!/usr/bin/env bash\n# tampered\nexit 0\n")
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="frozen")
@@ -686,7 +762,7 @@ with tempfile.TemporaryDirectory() as tmp:
     if not (t130_clone / "docs/cascade/05b-expand-exec-execution-review.md").is_file():
         sys.exit("FAIL AC4 send-back lost execution review evidence")
 
-    # Manual send-back EXECUTE -> GENERATE preserves evidence, updates design_digest on re-EXECUTE, keeps slice_base
+    # Manual send-back EXECUTE -> GENERATE preserves evidence, allows legitimate spec+plan+oracle edits (C7!)
     (docs / "hop-state.md").write_text(
         "CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: expand-exec\n\n<EDIT>\n"
         "AUTOPILOT: 05b retry-exec, 05b expand-exec, 05b next-slice\n</EDIT>\n"
@@ -694,19 +770,23 @@ with tempfile.TemporaryDirectory() as tmp:
     git_commit(repo, "human send-back expand-exec to GENERATE", human=True)
     if not rev3.is_file():
         sys.exit("FAIL AC4 manual send-back did not preserve execution review")
-    # Update plan in GENERATE to include audit/src/hook.py & billing/src/renamed.py, refresh design review
     (docs / "plans/05b-expand-exec.md").write_text(
         "# Plan\n\n## In scope this execute\n\n"
         "- `retry/src/retry.py`\n"
+        "- `gradlew`\n"
         "- `audit/src/hook.py`\n"
         "- `billing/src/renamed.py`\n"
         "- `docs/cascade/05b-expand-exec-execution-review.md`\n"
     )
-    run("git", "add", "docs/cascade/plans/05b-expand-exec.md", cwd=repo)
+    # C7: update the frozen oracle during send-back GENERATE and re-pin it!
+    (repo / "tests/ac/expand_ac.sh").write_text("#!/usr/bin/env bash\n# updated during send-back GENERATE\nexit 0\n")
+    (repo / "tests/ac/expand_ac.sh").chmod(0o755)
+    run("bash", "tests/oracle.sh", "--write", "--run", "bash tests/ac/expand_ac.sh", "tests/ac/expand_ac.sh", cwd=repo)
+    run("git", "add", "docs/cascade/plans/05b-expand-exec.md", "tests/ac/expand_ac.sh", "docs/cascade/05b-expand-exec.oracle", cwd=repo)
     p3b_hdr, p3b_rows = parse_plan_impact(run("bash", "tests/discovery.sh", "impact", "--plan", cwd=repo))
     (docs / "05b-expand-exec.md").write_text(design_doc("expand-exec", ["retry/src/retry.py:1", "audit/src/hook.py:1"],
                                                         ["D7", "D8", "D9"], p3b_hdr, p3b_rows))
-    git_commit(repo, "update plan & design review after send-back")
+    git_commit(repo, "update plan, oracle, and design review after send-back")
     (docs / "hop-state.md").write_text(
         "CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: expand-exec\n\n<EDIT>\n"
         "AUTOPILOT: 05b retry-exec, 05b expand-exec, 05b next-slice\n</EDIT>\n"
@@ -717,30 +797,33 @@ with tempfile.TemporaryDirectory() as tmp:
         sys.exit(f"FAIL AC4 slice_base moved after send-back: before={hdr3['base']} after={hdr3b['base']}")
     if hdr3b["design_digest"] == hdr3["design_digest"]:
         sys.exit("FAIL AC4 design_digest did not update to new hop_open design after send-back")
+    # C7: send-back GENERATE artifacts unchanged since plan_base must NOT appear as unexpected-write!
+    for gen_art in ("docs/cascade/05b-expand-exec.md", "docs/cascade/plans/05b-expand-exec.md",
+                    "docs/cascade/05b-expand-exec.oracle", "tests/ac/expand_ac.sh"):
+        if any(r["rel"] == "unexpected-write" and r["target"] == gen_art for r in rows3b):
+            sys.exit(f"FAIL AC4 C7 send-back GENERATE artifact {gen_art} falsely flagged as unexpected-write: {rows3b}")
     # Old review with old design_digest must fail
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="design_digest")
     # Refresh valid execution review for AC5
+    pb_lines3b = {"retry/src/retry.py": 2, "gradlew": 5, "audit/src/hook.py": 1}
     rev3.write_text(exec_doc("expand-exec", hdr3b, rows3b, ["audit/src/hook.py:1"], ["D7", "D8", "D9"],
-                             dispositions=exec_dispositions(rows3b)))
+                             dispositions=exec_dispositions(rows3b, pb_line=pb_lines3b)))
     git_commit(repo, "commit refreshed execution review after send-back")
     run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 4/4")
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, needle="PASS")
-    print("PASS  AC4  send_back & frozen spec/oracle blocked; manual+t130 send-back unblocked; slice_base/hop_open preserved")
+    print("PASS  AC4  send_back & post-plan_base tamper blocked; send-back spec/oracle update & slice_base preserved")
 
     # =========================================================================
-    # AC5: Scope (DRIFT_GATE), loop, oracle still block independently;
-    #      pre-commit runs before CASCADE_HUMAN=1; missing reader fails closed
+    # AC5: DRIFT_GATE, loop, oracle block independently; C3 missing plan fails
+    #      closed; pre-commit before CASCADE_HUMAN=1; C4/C5 cancellation,
+    #      missing reader fail-closed vs pre-T145 plugin-mode n/a
     # =========================================================================
-    # 5a: DRIFT_GATE: on blocks unlisted path EVEN WITH valid execution review
+    # 5a: DRIFT_GATE: on blocks unlisted execution review file EVEN WITH valid review-exec & loop
     drift_clone = Path(tmp) / "drift-clone"
     shutil.copytree(repo, drift_clone)
     env_d = drift_clone / "docs/cascade/envelope.md"
     env_d.write_text(env_d.read_text().replace("- DRIFT_GATE: off", "- DRIFT_GATE: on"))
-    # Also ensure watchdog.py reads plan from 05b-expand-exec.md (put In scope in spec without execution-review path!)
-    # First test unlisted product path (retry/src/old_helper.py deletion is outside plan!)
     git_commit(drift_clone, "enable DRIFT_GATE", human=True, no_hooks=True)
-    # Put In scope in 05b-expand-exec.md at hop_open? watchdog checks 05b-expand-exec.md at hop_open, so do a fresh mini-slice
-    # where 05b-drift-slice.md has In scope omitting 05b-drift-slice-execution-review.md!
     d_hs = drift_clone / "docs/cascade/hop-state.md"
     d_hs.write_text("CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: drift-slice\n\n<EDIT>\nAUTOPILOT: 05b drift-slice, 05b next-slice\n</EDIT>\n")
     git_commit(drift_clone, "open GENERATE drift-slice", human=True, no_hooks=True)
@@ -766,13 +849,28 @@ with tempfile.TemporaryDirectory() as tmp:
     git_commit(drift_clone, "commit valid execution review not listed in plan")
     run("bash", "tests/loop.sh", cwd=drift_clone, needle="LOOP 2/2")
     run("bash", "tests/discovery.sh", "review-exec", cwd=drift_clone, needle="PASS")
-    # Even though review-exec PASSES and loop PASSES, DRIFT_GATE blocks because execution review path was not in plan!
     ag, _, _ = stop_hook(drift_clone)
     if "DRIFT REFUSED" not in ag or "05b-drift-slice-execution-review.md" not in ag:
         sys.exit(f"FAIL AC5 DRIFT_GATE must block unlisted execution review independently: {ag}")
     autopilot_check(drift_clone, "GENERATE", "05b", "next-slice", ok=False, needle="scope gate")
 
-    # 5b: Loop failure blocks independently even when execution review is valid
+    # 5b: C3 — Omitting the slice plan on a due T145 hop fails closed instead of returning n/a!
+    noplan_clone = Path(tmp) / "noplan-clone"
+    shutil.copytree(repo, noplan_clone)
+    np_hs = noplan_clone / "docs/cascade/hop-state.md"
+    np_hs.write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: noplan-slice\n\n<EDIT>\nAUTOPILOT: 05b noplan-slice, 05b next-slice\n</EDIT>\n")
+    (noplan_clone / "docs/cascade/05b-noplan-slice.md").write_text(
+        "# Noplan\n\n## Law discovery\n```json\n" + json.dumps({
+            "version": 1, "slice": "noplan-slice", "phase": "design",
+            "examined": ["retry/src/retry.py:1"], "laws": ["D7"],
+            "interaction": "No plan section written.", "verdict": "clear",
+            "reason": "Omitted plan.", "findings": [],
+        }) + "\n```\n"
+    )
+    git_commit(noplan_clone, "open EXECUTE noplan-slice without plan", human=True, no_hooks=True)
+    run("bash", "tests/discovery.sh", "review-exec", cwd=noplan_clone, ok=False, needle="missing plan")
+
+    # 5c: Loop failure blocks independently even when execution review is valid
     loop_clone = Path(tmp) / "loop-clone"
     shutil.copytree(repo, loop_clone)
     write_goal(loop_clone, "expand-exec", ["false", "echo law-d7", "echo law-d8", "echo law-d9"])
@@ -783,7 +881,7 @@ with tempfile.TemporaryDirectory() as tmp:
         sys.exit(f"FAIL AC5 failing loop must still block stop_guard independently: {ag}")
     autopilot_check(loop_clone, "GENERATE", "05b", "next-slice", ok=False, needle="loop.sh is not n/n")
 
-    # 5c: pre-commit tripwire proves review-exec --edge runs BEFORE CASCADE_HUMAN=1
+    # 5d: pre-commit tripwire proves review-exec --edge runs BEFORE CASCADE_HUMAN=1
     trip_clone = Path(tmp) / "trip-clone"
     shutil.copytree(repo, trip_clone)
     hook = trip_clone / ".githooks/pre-commit"
@@ -792,7 +890,6 @@ with tempfile.TemporaryDirectory() as tmp:
     if code.count(marker) != 1:
         sys.exit("FAIL AC5 pre-commit authorization boundary moved")
     hook.write_text(code.replace(marker, 'echo REACHED_AUTH\n' + marker))
-    # Invalid review -> blocked BEFORE REACHED_AUTH
     (trip_clone / "docs/cascade/05b-expand-exec-execution-review.md").unlink()
     t_hs = trip_clone / "docs/cascade/hop-state.md"
     t_hs.write_text(t_hs.read_text().replace("CURRENT_HOP: EXECUTE", "CURRENT_HOP: NONE"))
@@ -800,12 +897,11 @@ with tempfile.TemporaryDirectory() as tmp:
     out_bad = run("bash", ".githooks/pre-commit", cwd=trip_clone, ok=False, needle="discovery")
     if "REACHED_AUTH" in out_bad:
         sys.exit("FAIL AC5 pre-commit reached CASCADE_HUMAN=1 before review-exec --edge refused")
-    # Restore valid review -> reaches REACHED_AUTH
     run("git", "checkout", "HEAD", "--", "docs/cascade/05b-expand-exec-execution-review.md", cwd=trip_clone)
     run("git", "add", "docs/cascade/05b-expand-exec-execution-review.md", cwd=trip_clone)
     run("bash", ".githooks/pre-commit", cwd=trip_clone, ok=False, needle="REACHED_AUTH")
 
-    # 5d: Missing reader (discovery.py or discovery.sh deleted) fails closed on accept, keeps send-back unblocked
+    # 5e: Missing reader fails closed on due hop; send-back & GENERATE->NONE cancellation stay unblocked (C4/C5)
     miss_clone = Path(tmp) / "miss-clone"
     shutil.copytree(repo, miss_clone)
     (miss_clone / "tests/lib/discovery.py").unlink()
@@ -818,27 +914,55 @@ with tempfile.TemporaryDirectory() as tmp:
     m_hs2.write_text(orig_mhs.replace("CURRENT_HOP: EXECUTE", "CURRENT_HOP: NONE"))
     run("git", "add", "docs/cascade/hop-state.md", cwd=miss_clone)
     run("bash", ".githooks/pre-commit", cwd=miss_clone, ok=False, needle="missing reader")
-    # Send-back (EXECUTE expand-exec -> GENERATE expand-exec) must NOT be blocked by discovery missing reader
+    # Send-back (EXECUTE expand-exec -> GENERATE expand-exec) stays unblocked
     m_hs2.write_text(orig_mhs.replace("CURRENT_HOP: EXECUTE", "CURRENT_HOP: GENERATE"))
     run("git", "add", "docs/cascade/hop-state.md", cwd=miss_clone)
     sb_out = run("bash", ".githooks/pre-commit", cwd=miss_clone, ok=False)
     if "FAIL discovery" in sb_out:
         sys.exit(f"FAIL AC5 send-back must not be blocked by discovery missing reader:\n{sb_out}")
-    # Restore discovery.py and remove only discovery.sh -> still fails closed on due hop
-    shutil.copy2(installed / "tests/lib/discovery.py", miss_clone / "tests/lib/discovery.py")
-    (miss_clone / "tests/discovery.sh").unlink()
-    m_hs2.write_text(orig_mhs)
-    run("git", "reset", "-q", "HEAD", "--", "docs/cascade/hop-state.md", cwd=miss_clone)
-    ag, _, raw = stop_hook(miss_clone)
+    # Commit send-back as human, then verify GENERATE -> NONE cancellation stays unblocked even with missing reader (C4)
+    git_commit(miss_clone, "human send-back with missing reader", human=True)
+    m_hs2.write_text(orig_mhs.replace("CURRENT_HOP: EXECUTE", "CURRENT_HOP: NONE"))
+    git_commit(miss_clone, "human cancels GENERATE -> NONE with missing reader", human=True)
+
+    # Restore discovery.py on fresh clone and delete only discovery.sh -> still fails closed on due hop
+    miss_sh = Path(tmp) / "miss-sh"
+    shutil.copytree(repo, miss_sh)
+    (miss_sh / "tests/discovery.sh").unlink()
+    ag, _, raw = stop_hook(miss_sh)
     if "signed edges remain" in raw or "discovery.sh" not in ag.lower():
         sys.exit(f"FAIL AC5 stop_guard must fail closed on missing discovery.sh: {raw}")
-    autopilot_check(miss_clone, "GENERATE", "05b", "next-slice", ok=False, needle="discovery.sh")
-    print("PASS  AC5  DRIFT_GATE, loop, oracle block independently; pre-commit before auth; missing reader fails closed")
+    autopilot_check(miss_sh, "GENERATE", "05b", "next-slice", ok=False, needle="discovery.sh")
+
+    # 5f: C2/C5 — Pre-T145 repo (plugin-mode skew: NO discovery.py at opening commit!) stays n/a across all 3 gates
+    old_repo = Path(tmp) / "pre-t145-repo"
+    run("git", "init", "-q", str(old_repo), cwd=tmp)
+    for folder in ("tests", ".githooks", ".claude/hooks"):
+        shutil.copytree(installed / folder, old_repo / folder)
+    (old_repo / "tests/discovery.sh").unlink()
+    (old_repo / "tests/lib/discovery.py").unlink()
+    run("git", "config", "core.hooksPath", ".githooks", cwd=old_repo)
+    (old_repo / "docs/cascade").mkdir(parents=True)
+    (old_repo / ".gitignore").write_text(".cascade/\n")
+    (old_repo / "docs/cascade/envelope.md").write_text("# Envelope\n\n## Laws\n\n<EDIT>\n</EDIT>\n")
+    (old_repo / "docs/cascade/hop-state.md").write_text(
+        "CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: legacy\n\n<EDIT>\nAUTOPILOT: 05b legacy, 05b next\n</EDIT>\n"
+    )
+    write_goal(old_repo, "legacy", ["true"])
+    git_commit(old_repo, "init pre-t145 repo without discovery", human=True, no_hooks=True)
+    run("bash", "tests/loop.sh", cwd=old_repo, needle="LOOP 1/1")
+    ag_old, hum_old, raw_old = stop_hook(old_repo)
+    if "missing reader" in raw_old.lower() or "FAIL discovery" in raw_old:
+        sys.exit(f"FAIL AC5 C5 pre-T145 plugin-mode repo falsely blocked by stop_guard: {raw_old}")
+    autopilot_check(old_repo, "GENERATE", "05b", "next", ok=True, needle="allowed edge")
+    old_hs = old_repo / "docs/cascade/hop-state.md"
+    old_hs.write_text(old_hs.read_text().replace("CURRENT_HOP: EXECUTE", "CURRENT_HOP: NONE"))
+    git_commit(old_repo, "pre-t145 manual accept succeeds", human=True)
+    print("PASS  AC5  DRIFT_GATE/loop/oracle/missing-plan/pre-commit/missing-reader/cancel/pre-T145 n/a verified")
 
     # =========================================================================
     # AC6: Non-Gradle repo, pre-split repo, shallow clone, untouched files, USAGE
     # =========================================================================
-    # 6a: Non-Gradle repo emits missing-map and completes cleanly
     ng = Path(tmp) / "nongradle-repo"
     run("git", "init", "-q", str(ng), cwd=tmp)
     for folder in ("tests", ".githooks", ".claude/hooks"):
@@ -877,7 +1001,7 @@ with tempfile.TemporaryDirectory() as tmp:
     git_commit(ng, "commit ng execution review")
     run("bash", "tests/discovery.sh", "review-exec", cwd=ng, needle="PASS")
 
-    # 6b: Shallow clone hiding opening commit fails closed
+    # Shallow clone hiding opening commit fails closed
     sh_repo = Path(tmp) / "shallow-repo"
     run("git", "clone", "--depth", "1", f"file://{ng}", str(sh_repo), cwd=tmp)
     run("bash", "tests/discovery.sh", "impact", "--diff", cwd=sh_repo, ok=False, needle="shallow")
@@ -887,7 +1011,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (ng_docs / "hop-state.md").write_text("CURRENT_HOP: NONE\nCURRENT_STAGE: \nCURRENT_SLICE: \n\n<EDIT>\nAUTOPILOT: \n</EDIT>\n")
     git_commit(ng, "accept ng-slice manually", human=True)
 
-    # 6c: Pre-split repo (hop state in envelope.md) accepts hop flip without digest churn, law edit invalidates inputs_digest
+    # Pre-split repo (hop state in envelope.md) accepts hop flip without digest churn, law edit invalidates inputs_digest
     ps = Path(tmp) / "presplit-repo"
     run("git", "init", "-q", str(ps), cwd=tmp)
     for folder in ("tests", ".githooks", ".claude/hooks"):
@@ -921,14 +1045,12 @@ with tempfile.TemporaryDirectory() as tmp:
         exec_doc("ps-slice", ps_dh, ps_dr, ["app/main.py:2"], ["D2"])
     )
     git_commit(ps, "commit presplit execution review")
-    # Law edit in envelope.md invalidates inputs_digest
     (ps_docs / "envelope.md").write_text(ps_env_tpl.format(hop="EXECUTE", stage="05b", sl="ps-slice", chk="echo law-d2-v2"))
     run("bash", "tests/discovery.sh", "review-exec", cwd=ps, ok=False, needle="inputs_digest")
-    # Hop-field-only flip to NONE in envelope.md passes without digest churn!
     (ps_docs / "envelope.md").write_text(ps_env_tpl.format(hop="NONE", stage="", sl="", chk="echo law-d2"))
     git_commit(ps, "accept presplit slice manually", human=True)
 
-    # 6d: Baseline files untouched & USAGE.md documents T145
+    # Baseline files untouched & USAGE.md documents T145
     expected_sha = {
         "tests/lib/affected.py": "1c1c4480ad2a88fe15ae397538775395636ed18c78f3ae771a304bd67fd90eb5",
         "tests/lib/watchdog.py": "49b6ec5d7e7fda28e4fe9dd017f0f9572827121aedb14079b6d5ae05416f231e",

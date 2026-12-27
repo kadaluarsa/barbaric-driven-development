@@ -145,6 +145,7 @@ with tempfile.TemporaryDirectory() as tmp:
     spec_b = docs / "05b-retry-b.md"
     spec_adv = docs / "05b-notice-adv.md"
     spec_old = docs / "05b-legacy-ref.md"
+    spec_plain = docs / "05b-legacy-plain.md"
     ledger = repo / "ledger.txt"
     old_file = repo / "old_target.txt"
 
@@ -174,6 +175,7 @@ with tempfile.TemporaryDirectory() as tmp:
                               property="Old file stays readable.",
                               evidence=["old_target.txt:2"])
     spec_old.write_text(review_doc("legacy-ref", examined=["old_target.txt:1"], findings=[old_finding]))
+    spec_plain.write_text("# Stage 05b — Legacy pre-T142 spec without discovery section\n")
     git_commit("commit reviews", human=True)
     # Delete old_target.txt in a later commit; pending must degrade cleanly without crashing
     run("git", "rm", "-q", str(old_file))
@@ -546,10 +548,20 @@ with tempfile.TemporaryDirectory() as tmp:
     run("git", "-c", "user.name=H", "-c", "user.email=h@e", "commit", "-qm", "human: fresh decline retry-a")
     run("bash", "tests/discovery.sh", "review", needle="PASS")
 
-    # Alter failure path (sequence) -> reopened with sequence delta
+    # Adding an unrelated law guarded on another path MUST NOT invalidate retry-a's decline
+    save_before_d8 = run("git", "rev-parse", "HEAD").strip()
+    (docs / "laws/other.md").write_text("<EDIT>\n### D8 — Unrelated path law\ncheck:  true\nbreak:  false\npath:   unrelated.txt\n</EDIT>\n")
+    git_commit("add unrelated law D8", human=True)
+    run("bash", "tests/discovery.sh", "review", needle="PASS")
+    run("git", "reset", "-q", "--hard", save_before_d8)
+
+    # Alter failure path (sequence) across an intermediate malformed historical commit -> delta skips bad commit and reports sequence
+    save_before_seq = run("git", "rev-parse", "HEAD").strip()
+    spec_a.write_text("# Stage 05b — retry-a\n\n## Law discovery\n```json\n{malformed\n```\n")
+    git_commit("intermediate malformed draft")
     spec_a.write_text(review_doc("retry-a", findings=[finding_obj(sequence="Timeout triggers second charge via fallback worker.")]))
     run("bash", "tests/discovery.sh", "review", ok=False, needle="sequence")
-    run("git", "checkout", "HEAD", "--", str(spec_a))
+    run("git", "reset", "-q", "--hard", save_before_seq)
 
     # Alter cited evidence content -> reopened with evidence delta
     ledger.write_text("debit_v2(job_id, amount, force=True)\n")

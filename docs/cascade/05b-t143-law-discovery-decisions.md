@@ -151,13 +151,21 @@ flowchart LR
 
 | ID | Observable evidence in tests/ac/t143_discovery_decisions.sh |
 |---|---|
-| AC1 | Replaying the debit scenario in two committed slices shows one pending group with both originating slices and no auto-assigned D-number; advisory-only reviews pass `review` while staying visible in `pending`; a deleted/shortened historical evidence file degrades cleanly in `pending` without crashing other groups. |
+| AC1 | Replaying the debit scenario in two committed slices shows one pending group with both originating slices and no auto-assigned D-number; advisory-only reviews pass `review` while staying visible in `pending`; a legacy `05b-*.md` without `## Law discovery` and a deleted/shortened historical evidence file degrade cleanly in `pending` without crashing other groups. |
 | AC2 | Unsigned appends, decisions outside `<EDIT>`, stray text inside `<EDIT>`, duplicate JSON keys, missing/unknown fields, non-hex digest, invalid date/version/action/law/reason, invalid `supersedes`, ambiguous/mismatched active decisions, and Codex/Claude bypass attempts are blocked by `hop_guard.py`, `.githooks/pre-commit`, and `discovery.sh`; `tests/sign.sh` signs valid appends and `supersedes` enables a signed correction. |
 | AC3 | Deletion, rewrite, reorder, rename (`git mv`) and symlink replacement of `docs/cascade/discovery-decisions.md` are blocked by `hop_guard.py` (both `Write` and `Edit`), `.githooks/pre-commit` (`verify --staged`) and CI `verify --base`; parallel branches appending decisions merge cleanly without deadlock; `.github/workflows/control-line.yml` has an active uncommented `eval` step running `verify --base`. |
 | AC4 | A signed scoped `decline` unblocks only its matching slice candidate (leaving a duplicate slice blocked and pending); `redesign` keeps the edge blocked and pending until a revised review removes the finding (or a signed `supersedes` replaces it). |
 | AC5 | A signed `link_law` resolves its matching critical finding when the law is active and GREEN, fails when missing, RED or THEATER, and executes against the reviewed snapshot on `--edge`/`--head` so an unstaged fix cannot pass a staged RED law. |
-| AC6 | Altering the failure path (`sequence`), altering cited evidence file content, raising severity (`advisory` to `critical`), or introducing an applicable/contradictory signed law invalidates the old decision, reopens the finding with a delta, and blocks the edge; a `conflict` verdict still blocks even when a signed `decline` matches the finding. |
+| AC6 | Altering the failure path (`sequence`, including across a malformed intermediate draft commit), altering cited evidence file content, raising severity (`advisory` to `critical`), or introducing an applicable/contradictory signed law invalidates the old decision, reopens the finding with a delta, and blocks the edge; an unrelated `path:` law leaves the decision valid; a `conflict` verdict still blocks even when a signed `decline` matches the finding. |
 | AC7 | `commands/barbar.md` and `.claude/commands/barbar.md` are byte-identical and document that `/barbar init` writes only `proposals.md` and preserves `discovery-decisions.md`; overwriting `proposals.md` preserves decision history and `pending`/`review`/`verify` verdicts; T142 (`tests/ac/t142_discovery.sh`) stays green. |
+
+## Send-back 1
+
+| Survivor | Killing check in `tests/ac/t143_discovery_decisions.sh` |
+|---|---|
+| `00bed8eb` | AC6 commits an intermediate malformed `## Law discovery` draft on `retry-a` before altering `sequence`, so skipping `ValueError` in `compute_delta` is required to report `sequence` without `UnboundLocalError`. |
+| `046c7612` | AC1 commits a pre-T142 `docs/cascade/05b-legacy-plain.md` with no `## Law discovery` section, so `pending` must skip `row is None` rather than indexing `row["findings"]`. |
+| `0a9dfcaf` | AC6 adds a signed law `D8` scoped to `path: unrelated.txt` and asserts `retry-a`'s signed decline remains valid, killing `drop-not` on `not entries` in `applicable_laws`. |
 
 ## Exclusions
 

@@ -372,11 +372,9 @@ def _exec_opening_due(root: str, slice_: str) -> bool:
     r = subprocess.run(["git", "-C", root, "log", "--first-parent", "--format=%H", "--",
                         "docs/cascade/hop-state.md", "docs/cascade/envelope.md"],
                        capture_output=True, text=True, timeout=30)
-    if r.returncode != 0:
-        return False
     open_sha = ""
     want = ("EXECUTE", "05b", slice_)
-    for sha in r.stdout.split():
+    for sha in (r.stdout.split() if r.returncode == 0 else ()):
         s = subprocess.run(["git", "-C", root, "show", f"{sha}:docs/cascade/hop-state.md"],
                            capture_output=True, text=True, timeout=30)
         if s.returncode != 0:
@@ -388,14 +386,11 @@ def _exec_opening_due(root: str, slice_: str) -> bool:
         if (f["CURRENT_HOP"].upper(), f["CURRENT_STAGE"], f["CURRENT_SLICE"]) != want:
             break
         open_sha = sha
-    if not open_sha:
-        return False
-    if subprocess.run(["git", "-C", root, "cat-file", "-e", f"{open_sha}:tests/discovery.sh"],
-                      capture_output=True, timeout=30).returncode != 0:
-        return False
-    rd = subprocess.run(["git", "-C", root, "show", f"{open_sha}:tests/lib/discovery.py"],
-                        capture_output=True, text=True, timeout=30)
-    return rd.returncode == 0 and "review-exec" in rd.stdout
+    return (bool(open_sha)
+            and subprocess.run(["git", "-C", root, "cat-file", "-e", f"{open_sha}:tests/discovery.sh"],
+                               capture_output=True, timeout=30).returncode == 0
+            and "review-exec" in subprocess.run(["git", "-C", root, "show", f"{open_sha}:tests/lib/discovery.py"],
+                                                capture_output=True, text=True, timeout=30).stdout)
 
 
 def exec_discovery_edge(root: str, slice_: str, before_path: str) -> str | None:
@@ -465,6 +460,8 @@ def status(root: str) -> str:
 def main() -> int:
     if len(sys.argv) == 3 and sys.argv[1] == "--status":
         print(status(sys.argv[2])); return 0
+    if len(sys.argv) == 4 and sys.argv[1] == "--exec-due":
+        return 0 if _exec_opening_due(sys.argv[2], sys.argv[3]) else 1
     if len(sys.argv) != 4:
         print("usage: autopilot.py <before> <after> <root> | --status <root>", file=sys.stderr)
         return 64

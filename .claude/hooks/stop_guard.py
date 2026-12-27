@@ -227,41 +227,6 @@ def record_builder(root: str, ev: dict) -> None:
         pass
 
 
-def _exec_opening_due(root: str, slice_: str) -> bool:
-    """t145 C5: inspect the EXECUTE 05b opening commit via git without importing discovery.py."""
-    r = subprocess.run(["git", "-C", root, "log", "--first-parent", "--format=%H", "--",
-                        "docs/cascade/hop-state.md", "docs/cascade/envelope.md"],
-                       capture_output=True, text=True, timeout=30)
-    if r.returncode != 0:
-        return False
-    open_sha = ""
-    want = ("EXECUTE", "05b", slice_)
-    for sha in r.stdout.split():
-        s = subprocess.run(["git", "-C", root, "show", f"{sha}:docs/cascade/hop-state.md"],
-                           capture_output=True, text=True, timeout=30)
-        if s.returncode != 0:
-            s = subprocess.run(["git", "-C", root, "show", f"{sha}:docs/cascade/envelope.md"],
-                               capture_output=True, text=True, timeout=30)
-        if s.returncode != 0:
-            break
-        vals = {}
-        for k in ("HOP", "STAGE", "SLICE"):
-            m = re.search(rf"^CURRENT_{k}:[ \t]*(.*?)[ \t]*$", s.stdout, re.M)
-            vals[k] = m.group(1) if m else ""
-        if (vals["HOP"].upper(), vals["STAGE"], vals["SLICE"]) != want:
-            break
-        open_sha = sha
-    if not open_sha:
-        return False
-    has_w = subprocess.run(["git", "-C", root, "cat-file", "-e", f"{open_sha}:tests/discovery.sh"],
-                           capture_output=True, timeout=30).returncode == 0
-    if not has_w:
-        return False
-    rd = subprocess.run(["git", "-C", root, "show", f"{open_sha}:tests/lib/discovery.py"],
-                        capture_output=True, text=True, timeout=30)
-    return rd.returncode == 0 and "review-exec" in rd.stdout
-
-
 def exec_discovery_red(root: str) -> str:
     """t145: '' unless EXECUTE 05b execution law discovery is red (or missing reader on a due hop)."""
     if hopstate_field(root, "CURRENT_HOP").upper() != "EXECUTE":
@@ -273,7 +238,11 @@ def exec_discovery_red(root: str) -> str:
         return ""
     reader = os.path.join(root, "tests", "lib", "discovery.py")
     if not os.path.isfile(reader):
-        return "FAIL discovery missing reader — fix: restore the installed pack" if _exec_opening_due(root, slice_) else ""
+        ap = os.path.join(root, "tests", "lib", "autopilot.py")
+        due = os.path.isfile(ap) and subprocess.run(
+            [sys.executable, "-B", ap, "--exec-due", root, slice_], capture_output=True, timeout=30
+        ).returncode == 0
+        return "FAIL discovery missing reader — fix: restore the installed pack" if due else ""
     script = os.path.join(root, "tests", "discovery.sh")
     t = check_timeout("CASCADE_STOP_GATE_TIMEOUT", 120)
     args = ["bash", os.path.abspath(script), "review-exec"] if os.path.isfile(script) else [sys.executable, "-B", reader, "review-exec"]

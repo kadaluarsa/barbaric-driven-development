@@ -914,12 +914,6 @@ def _exec_bases(state: tuple[str, str, str], hop_text: Optional[str] = None) -> 
     return plan_base, diff_base, ""
 
 
-def _exec_due(open_snap: Snapshot, target_snap: Snapshot, slug: str) -> bool:
-    rev_path = _exec_review_path(slug)
-    has_rev = Path(rev_path).exists() if target_snap.rev == "" else rev_path in target_snap.files
-    return has_rev or (WRAPPER in open_snap.files and READER in open_snap.files and "review-exec" in open_snap.read(READER))
-
-
 def _target_mode_bytes(snap: Snapshot, path: str) -> tuple[str, bytes]:
     if snap.rev == "":
         p = Path(path)
@@ -956,94 +950,89 @@ def _baseline_module_map(open_snap: Snapshot, active_recs: list[dict]) -> tuple[
         return affected.module_map(str(dst), entries)
 
 
-def _baseline_impact_keys(open_snap: Snapshot, slug: str, planned: list[tuple[str, int]]) -> tuple[set[tuple[str, str]], set[str], set[str]]:
-    planned_set = {p for p, _ in planned}
-    active_recs = open_snap.active_law_records()
-    projects, _ = _baseline_module_map(open_snap, active_recs)
-    keys: set[tuple[str, str]] = set()
+def _scan_impact(snap: Snapshot, slug: str, path_set: set[str], projects: dict | None,
+                 active_recs: list[dict], decisions: list[dict], dir_filter: Optional[set[str]] = None):
+    """Shared static impact scanner for both plan_base baseline and observed execution diff."""
     owned_mods, reached_mods, owned_dirs, reached_dirs = set(), set(), set(), set()
+    hits: list[tuple[str, str, str, str, str, str]] = []  # (conf, rel, src, tgt, reason, sev)
     if projects is not None:
-        for p, _ in planned:
+        for p in sorted(path_set):
             own = affected.owner(p, projects)
-            if own:
-                owned_mods.add(own)
-                if projects[own][0]:
-                    owned_dirs.add(projects[own][0])
-                fwd, _ = affected.closure(own, projects)
-                rev = {m for m in projects if m != own and own in (affected.closure(m, projects)[0] or set())}
-                for dep in ((fwd or set()) | rev) - {own}:
-                    reached_mods.add(dep)
-                    if projects[dep][0]:
-                        reached_dirs.add(projects[dep][0])
-                    keys.add(("module-dependency", dep))
+            if not own:
+                if not affected.is_docs(p) and not affected.is_build_logic(p) and p != "gradlew":
+                    hits.append(("unknown", "unmapped-path", p, p, f"changed path {p} maps to no module", ""))
+                continue
+            owned_mods.add(own)
+            if projects[own][0]:
+                owned_dirs.add(projects[own][0])
+            fwd, _ = affected.closure(own, projects)
+            rev = {m for m in projects if m != own and own in (affected.closure(m, projects)[0] or set())}
+            for dep in sorted(((fwd or set()) | rev) - {own}):
+                reached_mods.add(dep)
+                if projects[dep][0]:
+                    reached_dirs.add(projects[dep][0])
+                hits.append(("dependency", "module-dependency", p, dep, f"{own} newly reaches {dep} via module dependency", ""))
+    match_dirs = reached_dirs if dir_filter is None else (owned_dirs | reached_dirs) - dir_filter
     root_s = str(Path.cwd())
     for rec in active_recs:
+        rel_src = rec["source"][rec["source"].index("docs/cascade/"):] if "docs/cascade/" in rec["source"] else ENVELOPE
         gpaths = [ep for ep, _ in laws.path_entries(rec["path"])]
         lmod, _ = affected.module_of(rec["check"], root_s)
-        law_mods = ({lmod} if lmod else set()) | {
-            m for gp in gpaths for m, (d, _) in (projects or {}).items() if _in_dir(gp, d)
-        }
-        if not gpaths and not lmod:
-            keys.add(("law-global", rec["id"]))
-        elif any(_path_hit(planned_set, gp) for gp in gpaths):
-            keys.add(("law-path", rec["id"]))
+        law_mods = ({lmod} if lmod else set()) | {m for gp in gpaths for m, (d, _) in (projects or {}).items() if _in_dir(gp, d)}
+        if any(_path_hit(path_set, gp) for gp in gpaths):
+            hits.append(("direct", "law-path", rel_src, rec["id"], f"observed change matches {rec['id']} path", ""))
         elif law_mods & owned_mods:
-            keys.add(("law-module", rec["id"]))
+            hits.append(("direct", "law-module", rel_src, rec["id"], f"observed module is guarded by {rec['id']}", ""))
         elif law_mods & reached_mods:
-            keys.add(("law-dependency", rec["id"]))
-    accepted = accepted_specs(open_snap)
-    decisions = load_decisions(open_snap)
+            hits.append(("dependency", "law-dependency", rel_src, rec["id"], f"newly reached dependency touches law {rec['id']}", ""))
+    accepted = accepted_specs(snap)
     impacted_slices = {slug}
-    for path in sorted(open_snap.files):
+    for path in sorted(snap.files):
         m = re.fullmatch(r"docs/cascade/05b-([A-Za-z0-9._-]+)\.md", path)
-        if m and m.group(1) != slug:
-            other = m.group(1)
-            row = section(open_snap.read(path), optional=True)
-            if row:
-                cited = [r.rpartition(":")[0] for r in list(row.get("examined") or [])] + [
-                    r.rpartition(":")[0] for item in (row.get("findings") or []) for r in list(item.get("evidence") or [])
-                ]
-                other_plan = f"docs/cascade/plans/05b-{other}.md"
-                if other_plan in open_snap.files:
-                    cited += [p for p, _ in scope_paths_from_text(open_snap.read(other_plan), open_snap)[1]]
-                if path in accepted and (any(_path_hit(planned_set, c) for c in cited)
-                                         or any(_in_dir(c, d) for c in cited for d in reached_dirs)):
-                    impacted_slices.add(other)
-                    keys.add(("accepted-spec", path))
-                for item in row.get("findings") or []:
-                    grp, _, st, _, _, _ = resolve_occurrence(open_snap, other, row, item, decisions, allow_missing=True, execute_laws=False)
-                    if st in ("pending", "reopened", "redesign", "blocked"):
-                        evp = [r.rpartition(":")[0] for r in item["evidence"]]
-                        if any(_path_hit(planned_set, ep) for ep in evp):
-                            keys.add(("pending-proposal", grp))
-                        elif any(_in_dir(ep, d) for ep in evp for d in reached_dirs):
-                            keys.add(("pending-dependency", grp))
-    in_locked = in_edit = False
-    for line in open_snap.read(ENVELOPE).splitlines():
-        if re.match(r"^## Locked decisions\b", line):
-            in_locked = True
-        elif in_locked and re.match(r"^## ", line):
-            break
-        elif in_locked:
-            if "<EDIT>" in line:
-                in_edit = True
-            if in_edit and "{{" not in line and any(p in line for p in planned_set):
-                keys.add(("locked-decision", _content_hash("locked", line)))
-            if "</EDIT>" in line:
-                in_edit = False
+        if not m or m.group(1) == slug:
+            continue
+        other = m.group(1)
+        row = section(snap.read(path), optional=True)
+        if not row:
+            continue
+        cited = [r.rpartition(":")[0] for r in list(row.get("examined") or [])] + [
+            r.rpartition(":")[0] for item in (row.get("findings") or []) for r in list(item.get("evidence") or [])
+        ]
+        other_plan = f"docs/cascade/plans/05b-{other}.md"
+        if other_plan in snap.files:
+            cited += [p for p, _ in scope_paths_from_text(snap.read(other_plan), snap)[1]]
+        direct_hit = any(_path_hit(path_set, c) for c in cited)
+        dir_hit = not direct_hit and any(_in_dir(c, d) for c in cited for d in match_dirs)
+        if path in accepted and (direct_hit or dir_hit):
+            impacted_slices.add(other)
+            hits.append(("direct" if direct_hit else "dependency", "accepted-spec", path, path, f"observed diff reaches accepted spec {other}", ""))
+        for item in row.get("findings") or []:
+            grp, _, st, _, _, _ = resolve_occurrence(snap, other, row, item, decisions, allow_missing=True, execute_laws=False)
+            if st in ("pending", "reopened", "redesign", "blocked"):
+                evp = [r.rpartition(":")[0] for r in item["evidence"]]
+                if any(_path_hit(path_set, ep) for ep in evp):
+                    hits.append(("direct", "pending-proposal", path, grp, f"{item['severity']} pending proposal from {other} on changed path", item["severity"]))
+                elif any(_in_dir(ep, d) for ep in evp for d in match_dirs):
+                    hits.append(("dependency", "pending-dependency", path, grp, f"{item['severity']} pending proposal from {other} on newly reached module", item["severity"]))
+    m_locked = re.search(r"^## Locked decisions\b(.*?)(?=^## |\Z)", snap.read(ENVELOPE), re.S | re.M)
+    for block in (EDIT_RE.findall(m_locked.group(1)) if m_locked else ()):
+        for line in block.splitlines():
+            if "{{" not in line and any(p in line for p in path_set):
+                hits.append(("direct", "locked-decision", ENVELOPE, _content_hash("locked", line), "locked decision names observed changed path", ""))
     for d in decisions:
         if d["scope"] in impacted_slices:
-            keys.add(("discovery-decision", d["id"]))
-    if REGRESS in open_snap.files:
-        for line in open_snap.read(REGRESS).splitlines():
+            hits.append(("direct", "discovery-decision", DECISIONS, d["id"], f"signed {d['action']} decision for {d['scope']}/{d['group']}", ""))
+    if REGRESS in snap.files:
+        for line in snap.read(REGRESS).splitlines():
             if line.startswith("REGRESS:"):
                 cmd = line[len("REGRESS:"):].strip()
-                rpaths, rmods = _cmd_paths_and_mods(cmd, open_snap)
-                if any(_path_hit(planned_set, rp) for rp in rpaths) or any(rm in owned_mods for rm in rmods):
-                    keys.add(("regression-command", _content_hash("regress", cmd)))
-                elif any(rm in reached_mods for rm in rmods) or any(_in_dir(rp, d) for rp in rpaths for d in reached_dirs):
-                    keys.add(("regression-dependency", _content_hash("regress", cmd)))
-    return keys, owned_dirs, reached_dirs
+                rpaths, rmods = _cmd_paths_and_mods(cmd, snap)
+                kh = _content_hash("regress", cmd)
+                if any(_path_hit(path_set, rp) for rp in rpaths) or any(rm in owned_mods for rm in rmods):
+                    hits.append(("direct", "regression-command", REGRESS, kh, "regression command references observed changed path or module", ""))
+                elif any(rm in reached_mods for rm in rmods) or any(_in_dir(rp, d) for rp in rpaths for d in match_dirs):
+                    hits.append(("dependency", "regression-dependency", REGRESS, kh, "regression command references newly reached module", ""))
+    return hits, owned_dirs | reached_dirs
 
 
 def _changed_entries(diff_base: str, plan_base: str, target_snap: Snapshot, open_snap: Snapshot, slug: str) -> list[tuple[str, str, str]]:
@@ -1149,7 +1138,10 @@ def compute_diff_impact(target_snap: Snapshot, slug: str, plan_base: str, diff_b
         "version": 1, "entries": diff_items,
     }, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
-    base_keys, base_owned_dirs, base_reached_dirs = _baseline_impact_keys(open_snap, slug, planned)
+    base_recs = open_snap.active_law_records()
+    base_proj, _ = _baseline_module_map(open_snap, base_recs)
+    base_hits, base_dirs = _scan_impact(open_snap, slug, planned_set, base_proj, base_recs, load_decisions(open_snap))
+    base_targets = {tgt for _, rel, _, tgt, _, _ in base_hits if rel != "unmapped-path"}
     projects, map_why = impact_module_map(target_snap, active_recs)
     rows_by_key: dict[tuple[str, str, str, str], dict] = {}
 
@@ -1177,114 +1169,14 @@ def compute_diff_impact(target_snap: Snapshot, slug: str, plan_base: str, diff_b
         else:
             add("direct", "unexpected-write", p, p, f"observed write outside planned paths ({st})")
 
-    obs_owned_mods, obs_reached_mods, obs_owned_dirs, obs_reached_dirs = set(), set(), set(), set()
     if projects is None:
         add("unknown", "missing-map", f"{plan_path}:1", "module-map", map_why)
-    else:
-        for p in sorted(observed_paths):
-            own = affected.owner(p, projects)
-            if not own:
-                if not affected.is_docs(p) and not affected.is_build_logic(p) and p != "gradlew":
-                    add("unknown", "unmapped-path", p, p, f"changed path {p} maps to no module")
-            else:
-                obs_owned_mods.add(own)
-                if projects[own][0]:
-                    obs_owned_dirs.add(projects[own][0])
-                fwd, _ = affected.closure(own, projects)
-                rev = {m for m in projects if m != own and own in (affected.closure(m, projects)[0] or set())}
-                for dep in sorted(((fwd or set()) | rev) - {own}):
-                    obs_reached_mods.add(dep)
-                    if projects[dep][0]:
-                        obs_reached_dirs.add(projects[dep][0])
-                    if ("module-dependency", dep) not in base_keys:
-                        add("dependency", "new-module-dependency", p, dep, f"{own} newly reaches {dep} via module dependency")
-
-    new_dirs = (obs_owned_dirs - base_owned_dirs) | (obs_reached_dirs - base_reached_dirs)
-    root_s = str(Path.cwd())
-    for rec in active_recs:
-        rel_src = rec["source"][rec["source"].index("docs/cascade/"):] if "docs/cascade/" in rec["source"] else ENVELOPE
-        gpaths = [ep for ep, _ in laws.path_entries(rec["path"])]
-        lmod, _ = affected.module_of(rec["check"], root_s)
-        law_mods = ({lmod} if lmod else set()) | {
-            m for gp in gpaths for m, (d, _) in (projects or {}).items() if _in_dir(gp, d)
-        }
-        if any(_path_hit(observed_paths, gp) for gp in gpaths):
-            if ("law-path", rec["id"]) not in base_keys:
-                add("direct", "new-law-path", rel_src, rec["id"], f"observed change matches {rec['id']} path")
-        elif law_mods & obs_owned_mods:
-            if ("law-module", rec["id"]) not in base_keys and ("law-path", rec["id"]) not in base_keys:
-                add("direct", "new-law-module", rel_src, rec["id"], f"observed module is guarded by {rec['id']}")
-        elif law_mods & obs_reached_mods:
-            if ("law-dependency", rec["id"]) not in base_keys and ("law-module", rec["id"]) not in base_keys and ("law-path", rec["id"]) not in base_keys:
-                add("dependency", "new-law-dependency", rel_src, rec["id"], f"newly reached dependency touches law {rec['id']}")
-
-    accepted = accepted_specs(target_snap)
-    impacted_slices = {slug}
-    for path in sorted(target_snap.files):
-        m = re.fullmatch(r"docs/cascade/05b-([A-Za-z0-9._-]+)\.md", path)
-        if m and m.group(1) != slug:
-            other = m.group(1)
-            row = section(target_snap.read(path), optional=True)
-            if row:
-                cited = [r.rpartition(":")[0] for r in list(row.get("examined") or [])] + [
-                    r.rpartition(":")[0] for item in (row.get("findings") or []) for r in list(item.get("evidence") or [])
-                ]
-                other_plan = f"docs/cascade/plans/05b-{other}.md"
-                if other_plan in target_snap.files:
-                    cited += [p for p, _ in scope_paths_from_text(target_snap.read(other_plan), target_snap)[1]]
-                direct_hit = any(_path_hit(observed_paths, c) for c in cited)
-                dir_hit = not direct_hit and any(_in_dir(c, d) for c in cited for d in new_dirs)
-                if path in accepted and (direct_hit or dir_hit):
-                    impacted_slices.add(other)
-                    if ("accepted-spec", path) not in base_keys:
-                        add("direct" if direct_hit else "dependency", "new-accepted-spec", path, path,
-                            f"observed diff reaches accepted spec {other}")
-                for item in row.get("findings") or []:
-                    grp, _, st, _, _, _ = resolve_occurrence(target_snap, other, row, item, decisions, allow_missing=True, execute_laws=False)
-                    if st in ("pending", "reopened", "redesign", "blocked"):
-                        evp = [r.rpartition(":")[0] for r in item["evidence"]]
-                        if any(_path_hit(observed_paths, ep) for ep in evp) and ("pending-proposal", grp) not in base_keys:
-                            add("direct", "new-pending-proposal", path, grp,
-                                f"{item['severity']} pending proposal from {other} on changed path", severity=item["severity"])
-                        elif any(_in_dir(ep, d) for ep in evp for d in new_dirs) and ("pending-dependency", grp) not in base_keys and ("pending-proposal", grp) not in base_keys:
-                            add("dependency", "new-pending-dependency", path, grp,
-                                f"{item['severity']} pending proposal from {other} on newly reached module", severity=item["severity"])
-
-    in_locked = in_edit = False
-    for line in target_snap.read(ENVELOPE).splitlines():
-        if re.match(r"^## Locked decisions\b", line):
-            in_locked = True
-        elif in_locked and re.match(r"^## ", line):
-            break
-        elif in_locked:
-            if "<EDIT>" in line:
-                in_edit = True
-            if in_edit and "{{" not in line and any(p in line for p in observed_paths):
-                kh = _content_hash("locked", line)
-                if ("locked-decision", kh) not in base_keys:
-                    add("direct", "new-locked-decision", ENVELOPE, kh, "locked decision names observed changed path")
-            if "</EDIT>" in line:
-                in_edit = False
-
-    for d in decisions:
-        if d["scope"] in impacted_slices and ("discovery-decision", d["id"]) not in base_keys:
-            add("direct", "new-discovery-decision", DECISIONS, d["id"],
-                f"signed {d['action']} decision for {d['scope']}/{d['group']}")
-
-    if REGRESS in target_snap.files:
-        for line in target_snap.read(REGRESS).splitlines():
-            if line.startswith("REGRESS:"):
-                cmd = line[len("REGRESS:"):].strip()
-                rpaths, rmods = _cmd_paths_and_mods(cmd, target_snap)
-                kh = _content_hash("regress", cmd)
-                if any(_path_hit(observed_paths, rp) for rp in rpaths) or any(rm in obs_owned_mods for rm in rmods):
-                    if ("regression-command", kh) not in base_keys:
-                        add("direct", "new-regression-command", REGRESS, kh,
-                            "regression command references observed changed path or module")
-                elif any(rm in obs_reached_mods for rm in rmods) or any(_in_dir(rp, d) for rp in rpaths for d in new_dirs):
-                    if ("regression-dependency", kh) not in base_keys and ("regression-command", kh) not in base_keys:
-                        add("dependency", "new-regression-dependency", REGRESS, kh,
-                            "regression command references newly reached module")
+    obs_hits, _ = _scan_impact(target_snap, slug, observed_paths, projects, active_recs, decisions, dir_filter=base_dirs)
+    for conf, rel, src, tgt, reason, sev in obs_hits:
+        if rel == "unmapped-path":
+            add(conf, rel, src, tgt, reason, sev)
+        elif tgt not in base_targets:
+            add(conf, f"new-{rel}", src, tgt, reason, sev)
 
     rows = sorted(rows_by_key.values(), key=lambda r: (CONF_RANK[r["confidence"]], r["rel"], r["target"], r["source"], r["id"]))
     if len(rows) > MAX_IMPACT_ROWS:

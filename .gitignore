@@ -17,3 +17,5 @@ evals/fixtures/*/.cascade/
 .cascade/*.out
 .cascade/builders
 .cascade/canvas/
+.cascade/telemetry.tsv
+.cascade/telemetry.lock

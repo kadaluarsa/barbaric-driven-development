@@ -1411,3 +1411,14 @@ four digests, citing `examined` and `laws`, and answering every required row in 
 - `EXECUTE 05b <slug> -> NONE` is always manual acceptance. Send-back (`EXECUTE 05b <slug> -> GENERATE 05b <slug>`)
   and cancellation (`GENERATE -> NONE`) stay unblocked; to abandon a blocked `EXECUTE` hop, send
   back (preserving execution review evidence), revert the build, and cancel `GENERATE -> NONE`.
+
+### Validator runtime telemetry (t149)
+
+`tests/loop.sh` and `tests/enforcement.sh` record best-effort, lock-protected per-check wall times
+and outcomes to the bounded local gitignored file `.cascade/telemetry.tsv` (5,000-line whole-run
+cap, never capturing command output or environment values). Run `bash tests/telemetry.sh`
+(optionally `--root <dir>`, `--kind loop|enforcement|all`, or `--mode <mode>`) for a read-only
+median-sorted report that separates `alone`, `cached`, `batched` (including failed batch fallbacks),
+`enforcement`, and `setup` modes, links nested enforcement runs to their parent loop via
+`parent_run_id`, and surfaces interrupted runs as `INCOMPLETE`. Telemetry is never a gate: an
+unwritable `.cascade/` or missing helper leaves all verdicts, stdout, and exit codes unchanged.

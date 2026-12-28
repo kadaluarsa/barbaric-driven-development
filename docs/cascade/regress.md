@@ -204,3 +204,6 @@ REGRESS: bash tests/ac/t143_discovery_decisions.sh
 
 ### t144-law-discovery-impact
 REGRESS: bash tests/ac/t144_discovery_impact.sh
+
+### t145-law-discovery-execution
+REGRESS: bash tests/ac/t145_discovery_execution.sh

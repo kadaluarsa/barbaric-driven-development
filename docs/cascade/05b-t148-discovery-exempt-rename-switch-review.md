@@ -7,3 +7,9 @@ Overall verdict: the EXECUTE diff (`a4c751f..HEAD`) implements the T148 contract
 | R# | severity | finding | evidence |
 |---|---|---|---|
 | R1 | low | Pre-send-back `EXECUTE` rename onto a `gen_arts` path is indistinguishable from a re-opened `GENERATE` rename: if an initial `EXECUTE` attempt renames a non-exempt tracked file `old_p` into a non-frozen `gen_arts` file `p` (e.g. `docs/cascade/05b-<slug>-candidates.md`) and an unrewound autopilot send-back (`t130`) cycles through `GENERATE` and re-opens `EXECUTE` at `plan_base` without restoring `old_p` or modifying `p`, `old_p in open_snap.files` evaluates `False` and suppresses `("D", old_p, "")`. This matches Contract §2(b) and AC3(b) verbatim, so it is a narrow specification boundary rather than an implementation bug. | `tests/lib/discovery.py:1082-1085`, `docs/cascade/05b-t148-discovery-exempt-rename.md:101-104`, `tests/lib/affected.py:124-135` |
+
+## Dispositions
+
+| R# | DISPOSITION |
+|---|---|
+| R1 | rejected intentional contract boundary (C4): `old_p in open_snap.files` is explicitly required by Contract §2(b) and AC3(b) so GENERATE-phase moves into `gen_arts` are not falsely blamed on EXECUTE; pre-send-back product edits are re-evaluated on the re-opened EXECUTE commit and cannot bypass frozen `gen_arts` (`oracle`/`spec`/`plan`) without human review or GENERATE re-pinning. |

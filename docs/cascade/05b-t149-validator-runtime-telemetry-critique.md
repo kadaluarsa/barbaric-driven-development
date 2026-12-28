@@ -48,3 +48,12 @@ critic (send-back 1): claude/claude-opus-5-6
 | S3 | low | **AC3 has a timing race.** The marker appears while check 1 runs, but its row is written only after the validator exits and more Python processes start. The oracle waits a fixed 0.35 s before SIGKILL, so a loaded machine can fail a correct product. Poll `telemetry.tsv` for the check 1 row instead. | `tests/ac/t149_validator_runtime_telemetry.sh:283-286`; `tests/loop.sh:385` |
 | S4 | low | **AC2's fallback case does not check the runs after the failed batch.** It asserts the `gradle:batch-fallback#` row and `LOOP 2/2`, but not that both Gradle lines are recorded as `mode=alone` passes. A product that drops or mislabels those rows still passes, because their time falls into `setup`. | `tests/ac/t149_validator_runtime_telemetry.sh:237-252`; `tests/loop.sh:328`; `tests/loop.sh:385` |
 
+## Send-back 1 Dispositions
+
+| S# | disposition |
+|---|---|
+| S1 | fixed ORACLE AC4 — inserted `sleep 0.30` directly before the product's own `_enf_mark` in `tests/enforcement.sh` (asserting `_enf_mark` is present) instead of injecting a synthetic `_enf_mark` from the oracle. |
+| S2 | fixed ORACLE AC2 — added explicit batched-sum and per-row upper bounds against `ext_b1` (`batched_sum <= ext_b1 + 100` and each batched row `<= ext_b1 * 0.65`) so double-counting a shared build fails even when untimed setup overhead is large. |
+| S3 | fixed ORACLE AC3 — replaced the fixed `0.35s` post-marker sleep with polling `.cascade/telemetry.tsv` for the check 1 row before sending `SIGKILL`. |
+| S4 | fixed ORACLE AC2 — asserted that both `./gradlew :a:test` and `./gradlew :b:test` are recorded as `mode=alone` `pass=1` rows after the failed Gradle batch fallback. |
+

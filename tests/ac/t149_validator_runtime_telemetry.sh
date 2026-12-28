@@ -107,6 +107,7 @@ def write_goal(cwd: Path, slug: str, validators: list[str]):
 
 
 def norm_out(text: str) -> str:
+    text = re.sub(r"^.*tests/lib/cascade\.sh: line \d+: printf: write error: Broken pipe\n?", "", text, flags=re.M)
     return re.sub(r"\(\d+s\)", "(Ns)", text)
 
 
@@ -244,12 +245,18 @@ with tempfile.TemporaryDirectory() as tmp:
     cached_hit = [c for c in checks2 if c["check_id"] == "bash check_cached.sh" and c["mode"] == "cached"]
     batched_ok = [c for c in checks2 if c["mode"] == "batched" and c["check_id"] in ("./gradlew :a:test", "./gradlew :b:test")]
     batched_fb = [c for c in checks2 if c["mode"] == "batched" and c["check_id"].startswith("gradle:batch-fallback#")]
+    fallback_alone = [c for c in checks2 if c["mode"] == "alone" and c["check_id"] in ("./gradlew :a:test", "./gradlew :b:test")]
     if len(cached_alone) != 1 or len(cached_hit) != 1:
         sys.exit(f"FAIL AC2 cached mode was not kept separate from alone: {checks2}")
     if len(batched_ok) != 2 or not all(r["passed"] == 1 for r in batched_ok):
         sys.exit(f"FAIL AC2 batched Gradle rows missing or wrong mode: {checks2}")
+    batched_sum = sum(r["median_ms"] for r in batched_ok)
+    if batched_sum > ext_b1 + 100 or any(r["median_ms"] > ext_b1 * 0.65 for r in batched_ok):
+        sys.exit(f"FAIL AC2 S2 batched rows appear double-counted (sum={batched_sum}ms, rows={batched_ok}, ext={ext_b1}ms)")
     if len(batched_fb) != 1 or batched_fb[0]["failed"] != 1 or batched_fb[0]["median_ms"] < 200:
         sys.exit(f"FAIL AC2 C9 failed Gradle batch fallback not recorded as batched fail row: {checks2}")
+    if len(fallback_alone) != 2 or not all(r["passed"] == 1 for r in fallback_alone):
+        sys.exit(f"FAIL AC2 S4 failed-batch fallback alone rows missing or wrong mode: {checks2}")
 
     all_rows = parse_tsv(tfile)
     by_run = {}
@@ -276,13 +283,15 @@ with tempfile.TemporaryDirectory() as tmp:
     # AC3: Interrupted run (SIGKILL mid-loop) visibly marked INCOMPLETE
     # =========================================================================
     marker = repo / ".cascade/step1.done"
-    write_goal(repo, "tele", [f"touch {marker}", "sleep 20"])
+    step1_cmd = f"touch {marker}"
+    write_goal(repo, "tele", [step1_cmd, "sleep 20"])
     proc = subprocess.Popen(["bash", "tests/loop.sh"], cwd=repo, env=dict(env),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     deadline = time.time() + 15
-    while time.time() < deadline and not marker.exists():
+    while time.time() < deadline:
+        if tfile.is_file() and step1_cmd in tfile.read_text(encoding="utf-8", errors="replace"):
+            break
         time.sleep(0.05)
-    time.sleep(0.35)
     os.killpg(proc.pid, signal.SIGKILL)
     proc.wait(timeout=10)
     lock_dir = repo / ".git/cascade-loop.lock"
@@ -306,12 +315,14 @@ with tempfile.TemporaryDirectory() as tmp:
     t11_idx = next(i for i, l in enumerate(enf_src) if l.startswith("# ---- T11 "))
     tail_idx = next(i for i, l in enumerate(enf_src) if l.startswith('if [[ "$fail" -ne 0 ]]'))
     mini_enf = repo / "tests/mini_enforcement.sh"
-    # Inject a 0.30s header setup pause before T8 to prove C6 charges setup to enforcement:setup, NOT T8!
+    # Inject a 0.30s header setup pause before the product's own _enf_mark (S1) to prove C6 charges setup to enforcement:setup, NOT T8!
+    mark_idx = next((i for i, l in enumerate(enf_src[:t8_idx]) if l.strip() == "_enf_mark"), None)
+    if mark_idx is None:
+        sys.exit("FAIL AC4 S1 tests/enforcement.sh missing pre-T8 _enf_mark call")
     mini_body = (
-        enf_src[:t8_idx]
+        enf_src[:mark_idx]
         + ["sleep 0.30"]
-        + ["_enf_mark"]
-        + enf_src[t8_idx:t11_idx]
+        + enf_src[mark_idx:t11_idx]
         + ['t T_SYNTH_FAIL 0 "synthetic fail check"']
         + ['t_skip T_SYNTH_SKIP "synthetic skip"']
         + enf_src[tail_idx:]

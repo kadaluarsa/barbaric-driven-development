@@ -10,8 +10,8 @@
   "base": "1fef2fe0a5a8f489c798ec6072a6b99cbbddad64",
   "design_digest": "17ede7c364279cb6902103c4f757e358032d7173d401e33c3babd402f9d67b22",
   "inputs_digest": "e4d8eadb0bef7846072b017733dac91fccc5801e2ede3a101e137978a3616e88",
-  "diff_digest": "a2bc800c125b38ec6fac0999ba6c393f34746fd54865f0c9dab3931d90874932",
-  "impact_digest": "a3cfd65abb77a0057f27dec93f308462d571e80f2c82826b4e8c16510a47e21f",
+  "diff_digest": "1b63eaead19017f21ce40466f133f2a6d2549569012c0c5881c332c232ee03e7",
+  "impact_digest": "971038ab306c0bc5aa304e8ff77139ed1cfd5bebdf73a003fa12ba25d247a59e",
   "examined": [
     ".githooks/pre-commit:107",
     ".gitignore:22",

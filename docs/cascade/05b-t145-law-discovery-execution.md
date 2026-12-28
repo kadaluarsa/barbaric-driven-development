@@ -64,7 +64,7 @@ flowchart LR
   "reason": "D1 prompt budget is untouched because seam.py is not modified. Prospective exec_due checks one exact opening-commit marker (tests/discovery.sh and tests/lib/discovery.py containing review-exec) so pre-T145 repos and plugin-mode skew stay n/a while due hops fail closed even when a plan is omitted. Current-pack fixtures in tests/enforcement.sh and t81_autopilot_edge_envelope.sh are updated in scope without weakening assertions.",
   "findings": [],
   "impact": {
-    "digest": "312527f4920ac31cf49928d4cdbb5878a0305f7ec751c31462831ecde5fc7b80",
+    "digest": "9426c6dcffca4ff4f499e1a547d4dc3806212bc32c88a0b4504f0a829ca22bea",
     "dispositions": {
       "IMP-10c13947": {
         "status": "covered",
@@ -163,6 +163,18 @@ flowchart LR
 | AC4 | `verdict: "send_back"` (or a `send_back` disposition) and any post-`plan_base` diff touching the frozen spec or frozen oracle block acceptance while send-back (`EXECUTE 05b <slug> -> GENERATE 05b <slug>`, both manual and t130 autopilot) remains unblocked and preserves `05b-<slug>-execution-review.md` evidence; legitimate send-back `GENERATE` updates to the spec, plan, and pinned oracle pass cleanly after re-entering `EXECUTE` while `diff_base` (`slice_base`) still covers the slice's build and `design_digest` reflects the updated `hop_open` design. |
 | AC5 | Scope (`DRIFT_GATE: on` when an unlisted execution review file changes), frozen oracle (`t89`), and `loop.sh` failures each still block independently even when the execution review is valid; omitting the slice plan on a due T145 hop fails closed instead of returning `n/a`; pre-commit enforces `review-exec --edge` before `CASCADE_HUMAN=1`; deleting `tests/lib/discovery.py` or `tests/discovery.sh` on a due `EXECUTE 05b` hop fails closed across `stop_guard.py`, `autopilot.py`, and `pre-commit` while keeping cancellation (`GENERATE -> NONE`) and send-back (`EXECUTE X -> GENERATE X`) unblocked; a pre-T145 hop (including plugin-mode skew with no `discovery.py` at opening) stays `n/a` across all three gates. |
 | AC6 | Non-Gradle repo emits `missing-map` (`scope_reviewed`) and completes cleanly; pre-split repo (hop state in `envelope.md`) passes manual acceptance when flipping `CURRENT_HOP` without digest churn while law edits still invalidate `inputs_digest`; shallow clone hiding the opening commit fails closed; `tests/lib/affected.py`, `tests/lib/watchdog.py`, and `.claude/hooks/seam.py` are untouched; `USAGE.md` documents `impact --diff` and `review-exec`. |
+
+## Send-back 1
+
+| Survivor | Killing check in `tests/ac/t145_discovery_execution.sh` |
+|---|---|
+| `02c25b60` | AC5g opens an `EXECUTE 05b` hop under T144 (`discovery.py` without `review-exec`), upgrades to T145's `discovery.py`, and asserts `review-exec` returns `n/a (opened before execution discovery)`. |
+| `04a08f97` | AC3 asserts specifically `rel=new-regression-command` (direct path match) rather than accepting a downgraded `new-regression-dependency`. |
+| `07b2f1b1` | AC1 tests an execution review with `version: 2` and asserts `review-exec` fails naming `version`. |
+| `09fdc7b5` | AC1 tests a `planned-behavior` disposition with `evidence: []` (empty list) and asserts `review-exec` fails naming `evidence`. |
+| `0b35afff` | AC1 invokes `bash tests/discovery.sh bogus-cmd` and asserts exit 1 with `usage:`. |
+| `0bde0f14` | AC1 tests an execution finding with invalid line `retry/src/retry.py:0` and asserts `review-exec` fails naming `evidence`. |
+| `10d70f0d` | AC3 adds a locked decision referencing `retry/src/rename_me.py` and asserts `impact --diff` emits both `new-locked-decision` rows (proving the old rename source path is traced). |
 
 ## Exclusions
 

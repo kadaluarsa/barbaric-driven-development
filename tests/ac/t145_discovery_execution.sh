@@ -29,7 +29,7 @@ from pathlib import Path
 
 source = Path.cwd()
 env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "CASCADE_", "BDD_", "STUB_"))}
-env["DSHARP_CACHE"] = "off"
+env["DSHARP_CACHE"] = "on"
 env["BDD_LOOP_RUNNER"] = "shell"
 env["BDD_LOOP_CACHE"] = "off"
 
@@ -287,6 +287,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "- docs/cascade/05b-audit-spec.md\n"
         "</EDIT>\n\n## Locked decisions\n\n<EDIT>\n"
         "- audit/src/hook.py requires explicit review\n"
+        "- retry/src/rename_me.py rename requires explicit review\n"
         "</EDIT>\n\n## Settings\n\n<EDIT>\n"
         "- DRIFT_GATE: off\n"
         "</EDIT>\n"
@@ -329,7 +330,8 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     git_commit(repo, "open GENERATE retry-exec", human=True)
 
-    # Verify review-exec is n/a on GENERATE 05b and on non-05b stage (EXECUTE 06)
+    # Verify review-exec is n/a on GENERATE 05b and on non-05b stage (EXECUTE 06); invalid subcommand prints usage (0b35afff)
+    run("bash", "tests/discovery.sh", "bogus-cmd", cwd=repo, ok=False, needle="usage:")
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, needle="n/a")
     hs_gen = (docs / "hop-state.md").read_text()
     (docs / "hop-state.md").write_text(hs_gen.replace("GENERATE", "EXECUTE").replace("05b", "06", 1))
@@ -392,8 +394,16 @@ with tempfile.TemporaryDirectory() as tmp:
     run("git", "reset", "-q", "HEAD", "--", "docs/cascade/hop-state.md", cwd=repo)
     run("git", "checkout", "--", "docs/cascade/hop-state.md", cwd=repo)
 
-    # C1: planned-behavior attestation omitting evidence OR citing an unchanged line fails closed!
+    # C1: planned-behavior attestation omitting evidence, empty evidence (09fdc7b5), invalid version (07b2f1b1),
+    # invalid finding evidence line 0 (0bde0f14), or citing an unchanged line fails closed!
     exec_rev = docs / "05b-retry-exec-execution-review.md"
+    exec_rev.write_text(exec_doc(
+        "retry-exec", hdr1, rows1,
+        examined=["retry/src/retry.py:2"], laws=["D7"],
+        verdict="clear", reason="Wrong schema version.",
+        version=2,
+    ))
+    run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="version")
     exec_rev.write_text(exec_doc(
         "retry-exec", hdr1, rows1,
         examined=["retry/src/retry.py:2"], laws=["D7"],
@@ -406,12 +416,33 @@ with tempfile.TemporaryDirectory() as tmp:
     exec_rev.write_text(exec_doc(
         "retry-exec", hdr1, rows1,
         examined=["retry/src/retry.py:2"], laws=["D7"],
+        verdict="clear", reason="Empty evidence list must fail.",
+        dispositions=exec_dispositions(rows1, overrides={
+            pb_id: dict(status="unchanged", evidence=[], reason="Empty evidence list.")
+        }),
+    ))
+    run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="evidence")
+    exec_rev.write_text(exec_doc(
+        "retry-exec", hdr1, rows1,
+        examined=["retry/src/retry.py:2"], laws=["D7"],
         verdict="clear", reason="Trying to cite unchanged line 1 instead of changed line 2.",
         dispositions=exec_dispositions(rows1, overrides={
             pb_id: dict(status="unchanged", evidence=["retry/src/retry.py:1"], reason="Cited unchanged header line.")
         }),
     ))
     run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="changed")
+    exec_rev.write_text(exec_doc(
+        "retry-exec", hdr1, rows1,
+        examined=["retry/src/retry.py:2"], laws=["D7"],
+        verdict="proposed", reason="Invalid line 0 in finding evidence must fail.",
+        findings=[{
+            "subject": "bad-line-zero", "severity": "advisory",
+            "property": "Must cite positive line.", "sequence": "Line 0 is invalid.",
+            "impact": "Misleading evidence.", "evidence": ["retry/src/retry.py:0"],
+            "check": "true", "twin": "false",
+        }],
+    ))
+    run("bash", "tests/discovery.sh", "review-exec", cwd=repo, ok=False, needle="evidence")
 
     # New critical finding blocks acceptance even with green loop
     crit_finding = {
@@ -672,10 +703,13 @@ with tempfile.TemporaryDirectory() as tmp:
             sys.exit(f"FAIL AC3 missing expected diff impact row {pair}; got:\n{rows3}")
     if not any(r["rel"] == "path-renamed" and r["source"] == "retry/src/rename_me.py" and r["target"] == "billing/src/renamed.py" for r in rows3):
         sys.exit(f"FAIL AC3 path-renamed row missing old->new pair: {rows3}")
-    if not any(r["rel"] == "new-locked-decision" and r["target"].startswith("locked:") for r in rows3):
-        sys.exit(f"FAIL AC3 missing content-hashed new-locked-decision row: {rows3}")
-    if not any(r["rel"].startswith("new-regression-") and r["target"].startswith("regress:") for r in rows3):
-        sys.exit(f"FAIL AC3 missing content-hashed new-regression-* row: {rows3}")
+    # Both audit/src/hook.py AND the rename source retry/src/rename_me.py must match locked decisions (10d70f0d)!
+    locked_rows = [r for r in rows3 if r["rel"] == "new-locked-decision" and r["target"].startswith("locked:")]
+    if len(locked_rows) < 2:
+        sys.exit(f"FAIL AC3 expected >=2 content-hashed new-locked-decision rows (incl. rename old_p): {rows3}")
+    # Path-matched regression must specifically emit direct new-regression-command (04a08f97)!
+    if not any(r["rel"] == "new-regression-command" and r["target"].startswith("regress:") for r in rows3):
+        sys.exit(f"FAIL AC3 missing content-hashed new-regression-command row: {rows3}")
     pend_rows = [r for r in rows3 if r["rel"].startswith("new-pending-")]
     if not pend_rows:
         sys.exit(f"FAIL AC3 missing new-pending-* row: {rows3}")
@@ -966,6 +1000,22 @@ with tempfile.TemporaryDirectory() as tmp:
     old_hs = old_repo / "docs/cascade/hop-state.md"
     old_hs.write_text(old_hs.read_text().replace("CURRENT_HOP: EXECUTE", "CURRENT_HOP: NONE"))
     git_commit(old_repo, "pre-t145 manual accept succeeds", human=True)
+
+    # 5g: Opened under T144 (discovery.py without review-exec) then upgraded to T145 -> n/a (02c25b60)
+    t144_repo = Path(tmp) / "t144-upgrade-repo"
+    run("git", "init", "-q", str(t144_repo), cwd=tmp)
+    for folder in ("tests", ".githooks", ".claude/hooks"):
+        shutil.copytree(installed / folder, t144_repo / folder)
+    (t144_repo / "tests/lib/discovery.py").write_text("# T144 discovery reader placeholder\n")
+    (t144_repo / "docs/cascade").mkdir(parents=True)
+    (t144_repo / ".gitignore").write_text(".cascade/\n")
+    (t144_repo / "docs/cascade/envelope.md").write_text("# Envelope\n\n## Laws\n\n<EDIT>\n</EDIT>\n")
+    (t144_repo / "docs/cascade/hop-state.md").write_text(
+        "CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: pre-t145\n\n<EDIT>\nAUTOPILOT:\n</EDIT>\n"
+    )
+    git_commit(t144_repo, "open EXECUTE under T144 before T145", human=True, no_hooks=True)
+    shutil.copy2(installed / "tests/lib/discovery.py", t144_repo / "tests/lib/discovery.py")
+    run("bash", "tests/discovery.sh", "review-exec", cwd=t144_repo, needle="n/a (opened before execution discovery)")
     print("PASS  AC5  DRIFT_GATE/loop/oracle/missing-plan/pre-commit/missing-reader/cancel/pre-T145 n/a verified")
 
     # =========================================================================

@@ -13,7 +13,7 @@
   "diff_digest": "a2bc800c125b38ec6fac0999ba6c393f34746fd54865f0c9dab3931d90874932",
   "impact_digest": "a3cfd65abb77a0057f27dec93f308462d571e80f2c82826b4e8c16510a47e21f",
   "examined": [
-    ".githooks/pre-commit:106",
+    ".githooks/pre-commit:107",
     ".gitignore:22",
     "USAGE.md:1440",
     "install.sh:247",
@@ -21,7 +21,7 @@
     "tests/lib/edit_tags.py:21",
     "tests/lib/shadow_val.py:1",
     "tests/loop.sh:247",
-    "tests/regress.sh:97",
+    "tests/regress.sh:98",
     "tests/shadow.sh:1",
     "docs/cascade/laws/context.md:6"
   ],
@@ -33,7 +33,7 @@
   "dispositions": {
     "IMP-759186e3": {
       "status": "covered",
-      "evidence": [".githooks/pre-commit:106"],
+      "evidence": [".githooks/pre-commit:107"],
       "reason": "Added staged append-only JSONL verification for docs/cascade/shadow-evidence.jsonl via shadow_val.py verify-committed --staged; verified T139, T142-T145, and T151 AC4 pass."
     },
     "IMP-a9a9998c": {
@@ -73,7 +73,7 @@
     },
     "IMP-6bd1b9a1": {
       "status": "covered",
-      "evidence": ["tests/regress.sh:97"],
+      "evidence": ["tests/regress.sh:98"],
       "reason": "Added silent fail-open T149 telemetry hooks (including mode=in-goal for SKIP in goal) to regress.sh without altering stdout, exit codes, or receipts; T151 AC1 passes."
     },
     "IMP-90043908": {

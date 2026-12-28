@@ -235,12 +235,9 @@ mkdir -p "$LOGDIR" 2>/dev/null || LOGDIR=""
 
 # t149: best-effort runtime telemetry (never a gate, zero stdout/stderr, fail-open).
 _tel_py="$ROOT/tests/lib/telemetry.py"
-_tel_ms() { [[ -f "$_tel_py" ]] && python3 -B "$_tel_py" now 2>/dev/null || echo 0; }
-_tel_diff() {
-  local a="${1:-0}" b="${2:-0}"
-  [[ "$a" =~ ^[0-9]+$ && "$b" =~ ^[0-9]+$ && "$b" -ge "$a" ]] && echo $((b - a)) || echo 0
-}
-_tel() { [[ -f "$_tel_py" ]] && python3 -B "$_tel_py" "$@" >/dev/null 2>&1 || true; }
+_tel_ms() { local v=""; [[ -f "$_tel_py" ]] && v="$(python3 -B "$_tel_py" now 2>/dev/null || true)"; echo "${v:-0}"; }
+_tel_diff() { echo $(( ${2:-0} > ${1:-0} ? ${2:-0} - ${1:-0} : 0 )); }
+_tel() { [[ -f "$_tel_py" ]] && python3 -B "$_tel_py" "$@" >/dev/null 2>&1; }
 _tel_t0="$(_tel_ms)"
 _tel_run="loop-$(date +%s)-$$-$RANDOM"
 _tel_head="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo -)"

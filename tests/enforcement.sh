@@ -20,12 +20,9 @@ export BDD_LOG_SRC=test   # t103: every decision this suite provokes is a fixtur
 fail=0
 # t149: best-effort per-check runtime telemetry (never a gate, zero stdout/stderr, fail-open).
 _enf_py="$ROOT/tests/lib/telemetry.py"
-_enf_ms() { [[ -f "$_enf_py" ]] && python3 -B "$_enf_py" now 2>/dev/null || echo 0; }
-_enf_diff() {
-  local a="${1:-0}" b="${2:-0}"
-  [[ "$a" =~ ^[0-9]+$ && "$b" =~ ^[0-9]+$ && "$b" -ge "$a" ]] && echo $((b - a)) || echo 0
-}
-_enf_tel() { [[ -f "$_enf_py" ]] && python3 -B "$_enf_py" "$@" >/dev/null 2>&1 || true; }
+_enf_ms() { local v=""; [[ -f "$_enf_py" ]] && v="$(python3 -B "$_enf_py" now 2>/dev/null || true)"; echo "${v:-0}"; }
+_enf_diff() { echo $(( ${2:-0} > ${1:-0} ? ${2:-0} - ${1:-0} : 0 )); }
+_enf_tel() { [[ -f "$_enf_py" ]] && python3 -B "$_enf_py" "$@" >/dev/null 2>&1; }
 _enf_t0="$(_enf_ms)"; _enf_prev="$_enf_t0"
 _enf_run="enf-$(date +%s)-$$-$RANDOM"
 _enf_head="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo -)"

@@ -1,3 +1,4 @@
 # t151-shadow-validation frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
 394052cd7d5255dfaa54e45515eae5b2976953e6156a2571bcefb00d51bbe466  tests/ac/t151_shadow_validation.sh
 run: bash tests/ac/t151_shadow_validation.sh
+run: bash tests/mutants.sh

@@ -198,6 +198,18 @@
   `tests/ac/t149_validator_runtime_telemetry.sh` — AC1 embedded `SECRET_OUT_TOKEN`/`SECRET_FAIL_OUT` inside the
   validator command strings while asserting those tokens do not appear in `.cascade/telemetry.tsv`, and AC2 used a
   hand-rolled `gradlew` stub lacking `<testcase>` XML and `-I` init-script output for `gradle_runner.py`/`test_count.py`.
+- t148-discovery-exempt-rename: [bug-fix] After t145 (follow-up to T145 switch review finding R2).
+  In `tests/lib/discovery.py:1070-1079`, `_changed_entries` drops any git diff entry whose destination path `p`
+  matches `rev_path`, `EXEC_EXEMPT`, `EXEC_EXEMPT_PREFIX`, or an unchanged `gen_arts` path without checking `old_p`,
+  so renaming (`R*`) a non-exempt tracked source file into an exempt path (such as `docs/cascade/goal.md`,
+  `docs/cascade/05b-<slug>-execution-review.md`, or `.cascade/...`) hides the source file's deletion from
+  `diff_digest`, `path-deleted`, and impact scanning. Fix `_changed_entries` so a rename (`st.startswith("R")`) from
+  a non-exempt `old_p` into an exempt `p` emits `("D", old_p, "")` instead of being dropped, while copies (`C*`) into
+  exempt paths and exempt-to-exempt renames remain skipped. Done when a frozen oracle proves `git mv` of a tracked
+  non-exempt source file into `EXEC_EXEMPT`, `EXEC_EXEMPT_PREFIX`, and `rev_path` emits `path-deleted` for `old_p`,
+  updates `diff_digest`, and makes `review-exec` block acceptance until dispositioned (with a red twin confirming the
+  pre-fix `_changed_entries` silently drops it), while copies into exempt paths and exempt-to-exempt renames stay
+  ignored, and `t145_discovery_execution.sh`, `mutants.sh`, `D1`, `lint.sh`, and `enforcement.sh` stay green.
 - t150-dependency-aware-test-selection: [feature] After t149. Read [t150](selective-validation-spec.md#t150).
   Print each enforcement check and regression line as selected, excluded or unknown for the hop diff, with a typed
   reason. Reuse the t66 hop base and the t144/t145 rows. Done when the t142 replay selects T68 and T69 for the correct

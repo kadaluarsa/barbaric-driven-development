@@ -369,9 +369,9 @@ inst() {  # inst <pack dir> <target> [flags]
       | grep -vxE '\./tests/lib/(gradle_tuning|nightly_plan|goal_history|regress_lines|carry_out|test_count|watchdog|recall|oracle|builders|route|scorecard|effort|goal_cache|doc_parts|briefs|mutants|suite_cost|escalate|codes)\.py|\./tests/lib/nested\.sh|\./tests/lib/workflow_yaml\.sh|\./tests/(goal|regress|oracle|switch|handover|scorecard|effort|doc_parts|briefs|patterns|mutants|pr_laws|codes)\.sh|\./docs/cascade/(goal|regress)\.template\.md|\./docs/cascade/regress\.md' | sort )
 }
 OLDPACK="$TMP/oldpack"; mkdir -p "$OLDPACK"; git -C "$ROOT" archive "$BASELINE" | tar -x -C "$OLDPACK"
-# Require T142, T149, and T150 files. A missing reader and an unexpected new path must each fail.
+# Require T142, T149, T150, and T151 files. A missing reader and an unexpected new path must each fail.
 expected_install() {
-  { inst "$OLDPACK" "$1"; printf '%s\n' ./tests/discovery.sh ./tests/lib/discovery.py ./tests/telemetry.sh ./tests/lib/telemetry.py ./tests/select.sh ./tests/lib/test_select.py ./tests/lib/select_deps.json; } | sort
+  { inst "$OLDPACK" "$1"; printf '%s\n' ./tests/discovery.sh ./tests/lib/discovery.py ./tests/telemetry.sh ./tests/lib/telemetry.py ./tests/select.sh ./tests/lib/test_select.py ./tests/lib/select_deps.json ./tests/shadow.sh ./tests/lib/shadow_val.py; } | sort
 }
 [[ "$(expected_install "$TMP/i-old")" == "$(inst "$ROOT" "$TMP/i-new")" ]] \
   || { ok=0; echo "  install.sh ships other paths than $BASELINE plus T142:"; diff <(expected_install "$TMP/i-old2") <(inst "$ROOT" "$TMP/i-new2") | sed 's/^/      /' | head; }

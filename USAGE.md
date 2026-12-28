@@ -1437,3 +1437,30 @@ The selector runs no checks, writes no files, and obeys Rule #1 ("unknown means 
 corrupt dependency records, shallow clones, unresolved dynamic targets, or unmapped non-doc changes
 (`UNMAPPED`) fall back to `unknown`, which counts as selected in `SUMMARY`. `tests/affected.sh`
 and `D1` prompt budget remain unchanged.
+
+### Shadow validation and missed-failure detection (t151)
+
+`bash tests/shadow.sh` measures T150 selection accuracy against full runs without altering any loop
+or regression verdict:
+
+- `bash tests/shadow.sh predict [--root DIR] [--run-id ID] [--source real|seeded]` saves T150's
+  prediction before a run (commit, worktree fingerprint, full-closure `selector_version`, and
+  change category) under gitignored `.cascade/shadow/` and refuses late or duplicate predictions.
+- `bash tests/shadow.sh compare [--root DIR] --run-id ID [--results-run RID]` validates the
+  pre-run prediction against T149 `.cascade/telemetry.tsv` rows (rejecting tree drift, backdated
+  predictions, incomplete runs, skipped checks, missing results, or repeat comparisons while
+  reconciling `regress.sh` `SKIP in goal` lines with the parent loop), recording hits, misses,
+  T149 excluded wall time, and full-selection fraction in `.cascade/shadow/observations.jsonl`
+  (miss-preserving 5000-line cap).
+- `bash tests/shadow.sh promote [--root DIR]` copies valid observations idempotently into
+  append-only committed `docs/cascade/shadow-evidence.jsonl` (enforced on commit by
+  `.githooks/pre-commit` via `verify-committed --staged`) and reports any remaining unpromoted
+  observations/misses.
+- `bash tests/shadow.sh report [--root DIR] [--committed-only] [--source all|real|seeded] [--json]`
+  aggregates per-category accuracy (`no evidence` on zero failures, never `100%`), distinct slices
+  vs attempts, seeded vs real separation, median excluded time, `full_frac`, and open misses.
+- A miss stays open until a human commits a signed `MISS_RESOLVED: miss=<id> cause=<cause> test=<path>`
+  entry inside `docs/cascade/shadow-resolutions.md` (protected as a `SIGNATURE` file by
+  `tests/lib/edit_tags.py` and read strictly from `HEAD`), and reopens automatically if the miss
+  recurs at or after that commit. `tests/loop.sh` wires shadow hooks silently and fail-open only
+  when `BDD_SHADOW != off` and the goal invokes `enforcement.sh` or `regress.sh`.

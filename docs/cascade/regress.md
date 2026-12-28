@@ -213,3 +213,6 @@ REGRESS: bash tests/ac/t149_validator_runtime_telemetry.sh
 
 ### t148-discovery-exempt-rename
 REGRESS: bash tests/ac/t148_discovery_exempt_rename.sh
+
+### t150-dependency-aware-test-selection
+REGRESS: bash tests/ac/t150_dependency_aware_test_selection.sh

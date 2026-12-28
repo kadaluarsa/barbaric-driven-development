@@ -104,6 +104,23 @@ if [[ "$dec_changed" == 1 ]]; then
   fi
 fi
 
+# T151. Append-only and schema verification for docs/cascade/shadow-evidence.jsonl before human shortcuts.
+sh_ev_changed=0
+git diff --cached --no-renames --quiet -- docs/cascade/shadow-evidence.jsonl || sh_ev_changed=$?
+if [[ "$sh_ev_changed" -gt 1 ]]; then
+  echo "FAIL shadow-evidence staged diff — fix: check the git index" >&2
+  exit 1
+fi
+if [[ "$sh_ev_changed" == 1 ]]; then
+  if [[ ! -f tests/lib/shadow_val.py ]]; then
+    echo "FAIL shadow-evidence missing reader — fix: restore the installed pack" >&2
+    exit 1
+  elif ! result="$(python3 -B tests/lib/shadow_val.py verify-committed --root "$ROOT" --staged)"; then
+    echo "${result:-FAIL shadow-evidence append-only verification failed}" >&2
+    exit 1
+  fi
+fi
+
 # t68: a law may leave force — retired, or its block deleted — inside an open hop only if it is GREEN. Before the
 # human key on purpose: dropping a failing law to turn a gate green is I18 whoever does it. The merge gate re-proves
 # it from git (tests/retirements.sh), so --no-verify does not get around it either.

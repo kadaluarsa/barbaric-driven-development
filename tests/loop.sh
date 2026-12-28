@@ -238,12 +238,22 @@ _tel_py="$ROOT/tests/lib/telemetry.py"
 _tel_ms() { local v=""; [[ -f "$_tel_py" ]] && v="$(python3 -B "$_tel_py" now 2>/dev/null || true)"; echo "${v:-0}"; }
 _tel_diff() { echo $(( ${2:-0} > ${1:-0} ? ${2:-0} - ${1:-0} : 0 )); }
 _tel() { [[ -f "$_tel_py" ]] && python3 -B "$_tel_py" "$@" >/dev/null 2>&1; }
-_tel_t0="$(_tel_ms)"
 _tel_run="loop-$(date +%s)-$$-$RANDOM"
 _tel_head="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo -)"
 _tel_fp0="$(cascade_worktree_sha "$ROOT" 2>/dev/null || echo -)"; [[ -n "$_tel_fp0" ]] || _tel_fp0="-"
 _tel_slice="${cur_slice:--}"
 _tel_parent="${BDD_TELEMETRY_PARENT:--}"
+# t151: goal-gated best-effort shadow prediction before the full run (never a gate, zero stdout/stderr, fail-open).
+_sh_py="$ROOT/tests/lib/shadow_val.py"; _sh_active=0
+if [[ "${BDD_SHADOW:-on}" != off && -z "${CASCADE_HOPSTATE:-}" && -z "${CASCADE_ENVELOPE:-}" && -f "$_sh_py" ]]; then
+  for _sv in "${validators[@]:-}"; do
+    if [[ "$_sv" =~ (^|[[:space:]/])(enforcement|regress)\.sh([[:space:]]|$) ]]; then _sh_active=1; break; fi
+  done
+fi
+if [[ "$_sh_active" -eq 1 ]]; then
+  python3 -B "$_sh_py" predict --root "$ROOT" --run-id "$_tel_run" --commit "$_tel_head" --fp "$_tel_fp0" --slice "$_tel_slice" >/dev/null 2>&1 || true
+fi
+_tel_t0="$(_tel_ms)"
 _tel start "$ROOT" "$_tel_run" loop "$_tel_head" "$_tel_fp0" "$_tel_slice" "$_tel_parent"
 
 # loop_detail <log> — what a FAIL needs to be fixed without re-running it: Gradle's failed-test lines, then
@@ -442,6 +452,7 @@ if [[ "$k" -eq "$n" && "$n" -gt 0 ]]; then
   printf '%s %s %s\n' "$hop" "$stage" "$fp" > "$ROOT/.cascade/loop-receipt" 2>/dev/null || true
   python3 -B "$ROOT/tests/lib/decisions.py" "$ROOT" loop "PASS" "LOOP $k/$n on $hop $stage — accept edge unlocked" 2>/dev/null || true
   _tel finish "$ROOT" "$_tel_run" loop "$_tel_head" "${fp:-$_tel_fp0}" "$_tel_slice" pass "$(_tel_diff "$_tel_t0" "$(_tel_ms)")" "$_tel_parent"
+  [[ "$_sh_active" -eq 1 ]] && { python3 -B "$_sh_py" compare --root "$ROOT" --run-id "$_tel_run" >/dev/null 2>&1 || true; }
   echo "Hop edge. STITCH NEEDED: accept execute for stage $stage, or send back."
   exit 0
 fi
@@ -454,4 +465,5 @@ if [[ -z "${CASCADE_HOPSTATE:-}" && -z "${CASCADE_ENVELOPE:-}" ]] \
   [[ "$wd" == STALLED* ]] && echo "WATCHDOG: ${wd#STALLED }. End the hop: AUTOPILOT HALT with BOTTLENECK naming the failing validator (USAGE.md §B3)."
 fi
 _tel finish "$ROOT" "$_tel_run" loop "$_tel_head" "${fp:-$_tel_fp0}" "$_tel_slice" fail "$(_tel_diff "$_tel_t0" "$(_tel_ms)")" "$_tel_parent"
+[[ "$_sh_active" -eq 1 ]] && { python3 -B "$_sh_py" compare --root "$ROOT" --run-id "$_tel_run" >/dev/null 2>&1 || true; }
 exit 1

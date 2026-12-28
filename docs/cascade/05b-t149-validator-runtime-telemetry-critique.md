@@ -37,3 +37,14 @@ critic: claude/claude-opus-5-6
 | C9 | fixed SPEC Contract 3 + AC2, PLAN, ORACLE AC2 — recorded a `gradle:batch-fallback#<from>` (`result=fail`, `mode=batched`, `duration_ms=seg_ms`) row when a shared Gradle batch proves `m == 0` lines, and added AC2c exercising a failing 2-line Gradle batch. |
 | C10 | fixed SPEC Contract 1 & 5 + AC5, PLAN, ORACLE AC5 — specified whole-run trimming at `MAX_LINES = 5000` (dropping oldest whole runs so kept runs never lose their `run` row), defined `SUMMARY` to count runs with a `run` row while orphaned check rows still contribute to medians, and asserted both in AC5. |
 
+## Send-back 1
+
+critic (send-back 1): claude/claude-opus-5-6
+
+| S# | severity | finding | evidence |
+|---|---|---|---|
+| S1 | medium | **AC4's setup test proves the oracle's own mark, not the product's.** The mini script inserts `sleep 0.30` and then its own `_enf_mark` before T8. If the product's `_enf_mark` call is removed, the pause still goes to `enforcement:setup` and AC4 passes. Insert only the sleep, before the product's existing `_enf_mark` line. | `tests/ac/t149_validator_runtime_telemetry.sh:310-318`; `tests/enforcement.sh:151`; `docs/cascade/05b-t149-validator-runtime-telemetry.md:164-165` |
+| S2 | medium | **AC2 can miss double-counted batch time.** `setup` is the total minus the checks. Charging the full build to both lines therefore only shrinks `setup`, as long as the excess is below the run's untimed overhead. The external check compares only the measured total. Assert that the two batched durations together are about one build. | `tests/ac/t149_validator_runtime_telemetry.sh:267-272`; `tests/lib/telemetry.py:135`; `docs/cascade/05b-t149-validator-runtime-telemetry.md:208` |
+| S3 | low | **AC3 has a timing race.** The marker appears while check 1 runs, but its row is written only after the validator exits and more Python processes start. The oracle waits a fixed 0.35 s before SIGKILL, so a loaded machine can fail a correct product. Poll `telemetry.tsv` for the check 1 row instead. | `tests/ac/t149_validator_runtime_telemetry.sh:283-286`; `tests/loop.sh:385` |
+| S4 | low | **AC2's fallback case does not check the runs after the failed batch.** It asserts the `gradle:batch-fallback#` row and `LOOP 2/2`, but not that both Gradle lines are recorded as `mode=alone` passes. A product that drops or mislabels those rows still passes, because their time falls into `setup`. | `tests/ac/t149_validator_runtime_telemetry.sh:237-252`; `tests/loop.sh:328`; `tests/loop.sh:385` |
+

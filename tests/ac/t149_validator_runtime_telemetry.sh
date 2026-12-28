@@ -145,9 +145,13 @@ with tempfile.TemporaryDirectory() as tmp:
     # AC1: Slow vs fast ordering, failed check keeps time/result, no leaks,
     #      real install.sh .gitignore (C2), read-only report, external wall time (C4)
     # =========================================================================
-    slow_cmd = "sleep 0.45 && echo SECRET_OUT_TOKEN"
+    (repo / "slow_check.sh").write_text("#!/usr/bin/env bash\nsleep 0.45\necho SECRET_OUT_TOKEN\necho \"$SECRET_ENV_KEY\"\n")
+    (repo / "slow_check.sh").chmod(0o755)
+    (repo / "fail_check.sh").write_text("#!/usr/bin/env bash\nsleep 0.25\necho SECRET_FAIL_OUT\necho \"$SECRET_ENV_KEY\"\nexit 1\n")
+    (repo / "fail_check.sh").chmod(0o755)
+    slow_cmd = "bash slow_check.sh"
     fast_cmd = "true"
-    fail_cmd = "sleep 0.25 && echo SECRET_FAIL_OUT && exit 1"
+    fail_cmd = "bash fail_check.sh"
     write_goal(repo, "tele", [fast_cmd, slow_cmd])
     _, ext1 = run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 2/2", extra_env={"SECRET_ENV_KEY": "super-secret-xyz"})
     _, ext2 = run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 2/2", extra_env={"SECRET_ENV_KEY": "super-secret-xyz"})
@@ -208,21 +212,22 @@ with tempfile.TemporaryDirectory() as tmp:
     _, ext_c2 = run("bash", "tests/loop.sh", cwd=repo, needle="(cached)", extra_env={"BDD_LOOP_CACHE": "on"})
 
     # 2b: successful batched Gradle build proving 2 consecutive lines in 1 build (~300ms)
+    stub62 = source / "tests/ac/fixtures/gradlew-stub.py"
+    (repo / "gradle/wrapper").mkdir(parents=True, exist_ok=True)
+    (repo / "gradle/wrapper/gradle-wrapper.properties").write_text(
+        "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.3-bin.zip\n"
+    )
+    (repo / "gradle-stub.json").write_text(
+        '{"tasks": {":a:test": {"test": true, "tests": ["a.ATest#ok"]}, ":b:test": {"test": true, "tests": ["b.BTest#ok"]}}, "select": {}}\n'
+    )
     gradlew = repo / "gradlew"
     gradlew.write_text(
-        "#!/usr/bin/env bash\n"
-        'if [[ "$*" == *bddAffectedProjects* && -n "${BDD_AFFECTED_OUT:-}" ]]; then\n'
-        '  printf ":a\\ta\\t\\n:b\\tb\\t\\n" > "$BDD_AFFECTED_OUT"; exit 0\n'
-        "fi\n"
-        "sleep 0.30\n"
-        'if [[ -f fail_batch.flag && "$*" == *":a:test"* && "$*" == *":b:test"* ]]; then exit 1; fi\n'
-        "mkdir -p a/build/test-results/test b/build/test-results/test\n"
-        'printf \'<testsuite tests="1" failures="0" errors="0" skipped="0"/>\\n\' > a/build/test-results/test/TEST-a.xml\n'
-        'printf \'<testsuite tests="1" failures="0" errors="0" skipped="0"/>\\n\' > b/build/test-results/test/TEST-b.xml\n'
-        "exit 0\n"
+        f"#!/usr/bin/env bash\n"
+        f"sleep 0.25\n"
+        f'if [[ -f fail_batch.flag && "$*" == *"-I"* ]]; then exit 1; fi\n'
+        f'exec python3 -B "{stub62}" "$@"\n'
     )
     gradlew.chmod(0o755)
-    (repo / "a").mkdir(); (repo / "b").mkdir()
     write_goal(repo, "tele", ["./gradlew :a:test", "./gradlew :b:test"])
     _, ext_b1 = run("bash", "tests/loop.sh", cwd=repo, needle="proven in 1 gradle build",
                     extra_env={"BDD_LOOP_RUNNER": "auto", "BDD_GRADLE_TUNING": "off"})

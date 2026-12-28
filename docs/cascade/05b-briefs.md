@@ -194,6 +194,10 @@
   Record the time and result of each goal validator and each enforcement check in a bounded local file, with a
   read-only report. Done when a slow check sorts first, an interrupted run is marked incomplete, an unwritable
   directory leaves the verdict the same and the rows agree with the total time. No gate reads telemetry.
+  Send-back 1 (EXECUTE -> GENERATE, 925fe45): fixed two frozen-oracle fixture bugs in
+  `tests/ac/t149_validator_runtime_telemetry.sh` — AC1 embedded `SECRET_OUT_TOKEN`/`SECRET_FAIL_OUT` inside the
+  validator command strings while asserting those tokens do not appear in `.cascade/telemetry.tsv`, and AC2 used a
+  hand-rolled `gradlew` stub lacking `<testcase>` XML and `-I` init-script output for `gradle_runner.py`/`test_count.py`.
 - t150-dependency-aware-test-selection: [feature] After t149. Read [t150](selective-validation-spec.md#t150).
   Print each enforcement check and regression line as selected, excluded or unknown for the hop diff, with a typed
   reason. Reuse the t66 hop base and the t144/t145 rows. Done when the t142 replay selects T68 and T69 for the correct

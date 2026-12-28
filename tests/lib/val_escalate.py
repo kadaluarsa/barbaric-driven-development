@@ -37,19 +37,15 @@ EV_KEYS = ("observation_id", "category", "source", "selector_version", "commit",
 PATH_RE = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+")
 
 
-def _clean_env() -> dict[str, str]:
-    e = os.environ.copy()
-    for k in STRIP_ENV:
-        e.pop(k, None)
-    return e
-
-
-def _rem(deadline: float) -> float:
-    return max(0.05, deadline - time.monotonic())
-
-
 def _run(cmd: list[str], cwd: str, deadline: float) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, cwd=cwd, env=_clean_env(), capture_output=True, text=True, timeout=_rem(deadline))
+    return subprocess.run(
+        cmd,
+        cwd=cwd,
+        env={k: v for k, v in os.environ.items() if k not in STRIP_ENV},
+        capture_output=True,
+        text=True,
+        timeout=max(0.05, deadline - time.monotonic()),
+    )
 
 
 def _git(root: str, deadline: float, *args: str) -> subprocess.CompletedProcess:
@@ -62,11 +58,12 @@ def _classify_category(changed: set[str], unproven: str) -> str:
     if any(p.startswith(CAT_SHARED_PREFIXES) or p in CAT_SHARED_EXACT for p in changed):
         return "shared-infra"
     non_doc = [p for p in changed if not (p.startswith(("docs/", ".cascade/")) or p in DOC_FILES)]
-    if not non_doc:
-        return "docs-only"
-    if all(p.startswith(("tests/", "evals/")) for p in non_doc):
-        return "tests-only"
-    return "isolated-product" if len({p.split("/", 1)[0] for p in non_doc}) == 1 else "multi-module"
+    return (
+        "docs-only" if not non_doc
+        else "tests-only" if all(p.startswith(("tests/", "evals/")) for p in non_doc)
+        else "isolated-product" if len({p.split("/", 1)[0] for p in non_doc}) == 1
+        else "multi-module"
+    )
 
 
 def _resolve_bases(root: str, deadline: float) -> tuple[str, str, str]:
@@ -100,14 +97,12 @@ def _diff_paths(root: str, base_sha: str, deadline: float) -> tuple[set[str], st
     i = 0
     while i < len(toks):
         st = toks[i]
-        if st.startswith(("R", "C")) and i + 2 < len(toks):
+        if st[:1] in "RC":
             paths.update((toks[i + 1], toks[i + 2]))
             i += 3
-        elif i + 1 < len(toks):
+        else:
             paths.add(toks[i + 1])
             i += 2
-        else:
-            break
     u = _git(root, deadline, "ls-files", "--others", "--exclude-standard", "-z")
     paths.update(t for t in u.stdout.split("\0") if t)
     return paths, ""
@@ -121,9 +116,7 @@ def _run_selector(root: str, base_sha: str, deadline: float) -> tuple[bool, bool
         return False, True, "full", [], []
     if p.returncode != 0:
         return False, False, "full", [], []
-    mode = "full"
-    unmapped: list[str] = []
-    items: list[dict] = []
+    mode, unmapped, items = "full", [], []
     for ln in p.stdout.splitlines():
         if ln.startswith("SELECT "):
             m = re.search(r"mode=(\S+)", ln)
@@ -248,8 +241,6 @@ def _live_failures(root: str, commit: str, fp: str, sel_ids: set[str]) -> list[d
     latest_run = cur[-1][1]
     run_rows = [r for r in cur if r[1] == latest_run]
     failed = [r for r in run_rows if r[9] not in ("run", "setup") and r[7] == "fail" and r[6] in sel_ids]
-    if not failed:
-        return []
     parent_id = run_rows[0][10]
     run_start_s = min(int(r[0]) for r in run_rows) / 1000.0 - 1.0
     loop_logs = sorted((Path(root) / ".cascade/loop").glob("*.log")) if parent_id != "-" else []
@@ -327,56 +318,33 @@ def decide(
     if force_full or os.environ.get("BDD_FORCE_FULL") == "1":
         add([("forced-full", "explicit full validation requested via --full or BDD_FORCE_FULL=1")])
 
-    commit = "-"
-    fp = "-"
-    slice_base = ""
-    hop_base = ""
-    unproven = ""
-    changed: set[str] = set()
-    sel_ok = False
-    sel_timeout = False
-    sel_mode = "full"
-    unmapped: list[str] = []
-    items: list[dict] = []
-    category = "unknown"
-    cur_ver = "unknown"
-    head_obs: list[dict] = []
-    ev_digest = ""
-    corrupt_ev = False
-    open_misses: list[dict] = []
-    planned: set[str] = set()
+    st = {
+        "commit": "-", "fp": "-", "slice_base": "", "hop_base": "", "unproven": "",
+        "changed": set(), "sel_ok": False, "sel_timeout": False, "sel_mode": "full",
+        "unmapped": [], "items": [], "category": "unknown", "cur_ver": "unknown",
+        "head_obs": [], "ev_digest": "", "corrupt_ev": False, "open_misses": [], "planned": set(),
+    }
 
     try:
-        commit = _git(root, deadline, "rev-parse", "HEAD").stdout.strip() or "-"
-        fp = _run(["bash", "-c", '. "$1/tests/lib/cascade.sh" && cascade_worktree_sha "$1"', "_", root], root, deadline).stdout.strip() or "-"
-        slice_base, hop_base, unproven = _resolve_bases(root, deadline)
-        if slice_base and not unproven:
-            changed, unproven = _diff_paths(root, slice_base, deadline)
-        if base:
-            if _git(root, deadline, "rev-parse", "--verify", f"{base}^{{commit}}").returncode != 0:
-                unproven = unproven or "invalid explicit base"
-            else:
-                extra_ch, extra_err = _diff_paths(root, base, deadline)
-                changed |= extra_ch
-                if extra_err and not unproven:
-                    unproven = extra_err
-        category = _classify_category(changed, unproven)
-        planned = _planned_paths(root, slice_base, deadline)
-        sel_ok, sel_timeout, sel_mode, unmapped, items = _run_selector(root, slice_base, deadline)
-    except KeyboardInterrupt:
-        raise
+        st["commit"] = _git(root, deadline, "rev-parse", "HEAD").stdout.strip() or "-"
+        st["fp"] = _run(["bash", "-c", '. "$1/tests/lib/cascade.sh" && cascade_worktree_sha "$1"', "_", root], root, deadline).stdout.strip() or "-"
+        st["slice_base"], st["hop_base"], st["unproven"] = _resolve_bases(root, deadline)
+        for b in [b for b in (st["slice_base"], base) if b]:
+            ch, err = _diff_paths(root, b, deadline)
+            st["changed"], st["unproven"] = (st["changed"] | ch), (st["unproven"] or err)
+        st["category"] = _classify_category(st["changed"], st["unproven"])
+        st["planned"] = _planned_paths(root, st["slice_base"], deadline)
+        st["sel_ok"], st["sel_timeout"], st["sel_mode"], st["unmapped"], st["items"] = _run_selector(root, st["slice_base"], deadline)
     except subprocess.TimeoutExpired:
-        sel_timeout = True
+        st["sel_timeout"] = True
         add([("evaluation-timeout", "evaluation exceeded timeout deadline")])
-    except BaseException as exc:  # noqa: BLE001
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
         add([("internal-error", f"diff/selector step failed: {exc}")])
 
     try:
-        head_obs, ev_digest, corrupt_ev = _load_evidence(root, deadline)
-    except KeyboardInterrupt:
-        raise
-    except BaseException as exc:  # noqa: BLE001
-        corrupt_ev = True
+        st["head_obs"], st["ev_digest"], st["corrupt_ev"] = _load_evidence(root, deadline)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
+        st["corrupt_ev"] = True
         add([("internal-error", f"evidence read failed: {exc}")])
 
     try:
@@ -386,51 +354,44 @@ def decide(
         if vp.returncode != 0 or rp.returncode != 0:
             add([("internal-error", f"shadow_val.py exited non-zero (ver={vp.returncode}, rep={rp.returncode})")])
         else:
-            cur_ver = vp.stdout.strip() or "unknown"
-            rep = json.loads(rp.stdout)
-            open_misses = list(rep.get("open_misses", []))
-    except KeyboardInterrupt:
-        raise
+            st["cur_ver"] = vp.stdout.strip() or "unknown"
+            st["open_misses"] = list(json.loads(rp.stdout).get("open_misses", []))
     except subprocess.TimeoutExpired:
         add([("evaluation-timeout", "shadow_val.py exceeded evaluation deadline")])
-    except BaseException as exc:  # noqa: BLE001
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
         add([("internal-error", f"shadow_val.py failed: {exc}")])
 
     # Seven independent single-line condition dispatches (C10 red-twin interface; never short-circuit)
     try:
-        add(_check_shared_enforcement(changed))
-        add(_check_selector_changed(changed))
-        add(_check_unproven_scope(unproven, sel_ok, sel_mode, unmapped, items, sel_timeout))
-        add(_check_law_ci_install(changed))
-        add(_check_category_open_miss(category, open_misses))
-        add(_check_evidence_current(category, cur_ver, head_obs, corrupt_ev))
-        add(_check_out_of_scope_failure(root, changed, planned, items, failed_checks, failures_json, commit, fp))
-    except KeyboardInterrupt:
-        raise
-    except BaseException as exc:  # noqa: BLE001
+        add(_check_shared_enforcement(st["changed"]))
+        add(_check_selector_changed(st["changed"]))
+        add(_check_unproven_scope(st["unproven"], st["sel_ok"], st["sel_mode"], st["unmapped"], st["items"], st["sel_timeout"]))
+        add(_check_law_ci_install(st["changed"]))
+        add(_check_category_open_miss(st["category"], st["open_misses"]))
+        add(_check_evidence_current(st["category"], st["cur_ver"], st["head_obs"], st["corrupt_ev"]))
+        add(_check_out_of_scope_failure(root, st["changed"], st["planned"], st["items"], failed_checks, failures_json, st["commit"], st["fp"]))
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
         add([("internal-error", f"condition check failed: {exc}")])
 
-    sel_ids = {"enforcement": [], "regress": []}
-    exc_ids = {"enforcement": [], "regress": []}
-    unk_ids = {"enforcement": [], "regress": []}
-    for it in items:
+    sel_ids, exc_ids, unk_ids = {"enforcement": [], "regress": []}, {"enforcement": [], "regress": []}, {"enforcement": [], "regress": []}
+    for it in st["items"]:
         bucket = sel_ids if it["status"] == "selected" else (exc_ids if it["status"] == "excluded" else unk_ids)
         bucket[it["kind"]].append(it["id"])
     sel_digest = hashlib.sha256(
-        json.dumps({"commit": commit, "worktree_fp": fp, "selector_version": cur_ver, "items": items}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        json.dumps({"commit": st["commit"], "items": st["items"], "selector_version": st["cur_ver"], "worktree_fp": st["fp"]}, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     return {
         "version": 1,
         "decision": "full" if reasons else "targeted",
         "reasons": reasons,
         "details": details,
-        "category": category,
-        "selector_version": cur_ver,
-        "commit": commit,
-        "worktree_fp": fp,
-        "base": slice_base[:12] if slice_base else "-",
-        "slice_base": slice_base,
-        "hop_base": hop_base,
+        "category": st["category"],
+        "selector_version": st["cur_ver"],
+        "commit": st["commit"],
+        "worktree_fp": st["fp"],
+        "base": st["slice_base"][:12] if st["slice_base"] else "-",
+        "slice_base": st["slice_base"],
+        "hop_base": st["hop_base"],
         "selected_count": sum(len(v) for v in sel_ids.values()),
         "excluded_count": sum(len(v) for v in exc_ids.values()),
         "unknown_count": sum(len(v) for v in unk_ids.values()),
@@ -438,7 +399,7 @@ def decide(
         "excluded_ids": exc_ids,
         "unknown_ids": unk_ids,
         "selection_digest": sel_digest,
-        "evidence_digest": ev_digest,
+        "evidence_digest": st["ev_digest"],
     }
 
 
@@ -460,7 +421,7 @@ def main(argv: list[str]) -> int:
     ns = ap.parse_args(argv)
     res = decide(ns.root, base=ns.base, force_full=ns.full, failures_json=ns.failures_json, select_timeout=ns.timeout)
     if ns.as_json:
-        print(json.dumps(res, indent=2, sort_keys=True))
+        print(json.dumps(res, indent=2))
     else:
         rstr = ",".join(res["reasons"]) if res["reasons"] else "none"
         print(f"ESCALATE  decision={res['decision']}  category={res['category']}  selector_version={res['selector_version']}  base={res['base']}  reasons={rstr}")

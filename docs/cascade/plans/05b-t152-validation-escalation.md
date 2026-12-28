@@ -5,17 +5,22 @@
 Implement T152 automatic escalation to full validation ([spec](../05b-t152-validation-escalation.md),
 [brief](../05b-briefs.md#L226), [series](../selective-validation-spec.md#t152)): add one canonical,
 read-only, advisory decision function `decide()` in `tests/lib/val_escalate.py` (with CLI wrapper
-`tests/val_escalate.sh`) that returns `targeted` or `full` with every applicable escalation reason
-across all seven safety conditions plus explicit `--full` / `BDD_FORCE_FULL=1` and fail-closed
-error/timeout/corrupt-evidence handling, ready for T153 to invoke directly.
+`tests/val_escalate.sh`) that evaluates the full slice from `affected.slice_base`, returns `targeted`
+or `full` with every applicable escalation reason across all seven safety conditions plus explicit
+`--full` / `BDD_FORCE_FULL=1` and per-step fail-closed error/timeout/corrupt-evidence handling,
+and exposes T153-ready selection IDs and digests from the same evaluation.
 
 ## In scope this execute
 
 - `tests/lib/val_escalate.py` — new Python module implementing the single canonical `decide()`
   function and CLI (`--root`, `--base`, `--full`, `--failures-json`, `--timeout`, `--json`)
-  evaluating all seven escalation conditions independently without short-circuiting, never
-  narrowing `full` to `targeted` via any flag or environment variable, and returning `full` on
-  any internal error, timeout, or corrupt evidence.
+  evaluating all seven named escalation checks independently without short-circuiting, using
+  `affected.slice_base` (unioning any explicit `--base` additively and ignoring `CASCADE_HOPSTATE`/
+  `CASCADE_ENVELOPE` overrides), reading committed evidence from `HEAD` while widening on working-tree
+  corruption or unpromoted local misses via deadline-bounded `shadow_val.py` subprocesses, failing
+  closed on unattributed failures or hop-open plan mismatches, returning T153 selection IDs and
+  digests, and isolating per-condition errors (`Exception` + `SystemExit`) without losing earlier
+  reasons.
 - `tests/val_escalate.sh` — new executable thin read-only CLI wrapper invoking
   `tests/lib/val_escalate.py`.
 - `tests/ac/t69_gradle_tuning.sh` — add `./tests/val_escalate.sh` and `./tests/lib/val_escalate.py`
@@ -37,37 +42,38 @@ error/timeout/corrupt-evidence handling, ready for T153 to invoke directly.
 ## Implementation steps
 
 1. **Decision engine (`tests/lib/val_escalate.py`) & CLI (`tests/val_escalate.sh`)**:
-   - Reuse `tests/lib/test_select.py` (subprocess with bounded timeout for timeout/crash safety,
-     plus `_collect_diff`) and `tests/lib/shadow_val.py` (`selector_version`, `classify_category`,
-     committed `docs/cascade/shadow-evidence.jsonl`, and `HEAD:docs/cascade/shadow-resolutions.md`).
-   - Implement seven independent condition checks (never short-circuiting so simultaneous triggers
-     are all returned):
-     1. `_check_shared_enforcement` -> `shared-enforcement-changed`
+   - Resolve `slice_base` and `hop_base` cleanly from `root/tests/lib/affected.py` (stripping
+     `CASCADE_HOPSTATE`/`CASCADE_ENVELOPE` so env overrides can never narrow); if `--base` is given,
+     union its diff additively with `slice_base` (escalating `unproven-scope` if unresolvable).
+   - Run `tests/lib/test_select.py` and `tests/lib/shadow_val.py` (`report --json` and
+     `report --committed-only --json`) in subprocesses bounded by a shared monotonic deadline
+     (`select_timeout`, default 20s) so hangs or `SystemExit` in either helper cannot block or crash.
+   - Read committed evidence strictly from `HEAD:docs/cascade/shadow-evidence.jsonl` (requiring >=1
+     valid committed `real` failing observation with `green_run == False` at current `selector_version`),
+     and also validate working-tree `docs/cascade/shadow-evidence.jsonl` plus unpromoted local misses
+     so local state can only widen, never narrow.
+   - Read `planned_paths` from `git show <slice_base>:docs/cascade/plans/<stage>-<slice>.md` (never
+     uncommitted EXECUTE plan edits), bind telemetry logs strictly to the current run, and fail closed
+     on unattributed failures.
+   - Implement the seven single-line-dispatched helper checks (`add(_check_...(...))`):
+     1. `_check_shared_enforcement` -> `shared-enforcement-changed` (including gate scripts like `tests/mutants.sh`)
      2. `_check_selector_changed` -> `selector-changed`
-     3. `_check_unproven_scope` -> `unproven-scope` (unknown item, no hop base, unmapped file,
-        shallow clone, selector failure/timeout, or empty item list)
-     4. `_check_law_ci_install` -> `law-ci-install-changed` (`docs/cascade/laws/`, `tests/inv/`,
-        `docs/cascade/envelope.md`, `install.sh`, `.github/`, law/retirement scripts)
-     5. `_check_category_open_miss` -> `category-open-miss` (open miss in committed T151 evidence
-        for the diff's category)
-     6. `_check_evidence_current` -> `evidence-stale-or-absent` (and `corrupt-evidence` on
-        malformed/invalid committed JSONL; requires >=1 valid committed `real` observation for the
-        category at the current `selector_version`)
-     7. `_check_out_of_scope_failure` -> `out-of-scope-failure` (a selected check failed citing a
-        repo path outside the union of planned paths and hop diff paths, read from `--failures-json`
-        or latest `.cascade/telemetry.tsv` + `.cascade/loop/*.log` on the current commit/worktree).
-   - Support `--full` and `BDD_FORCE_FULL=1` (`forced-full`); ignore any narrowing env vars; catch
-     all exceptions in `decide()` and return `decision="full"` (`internal-error`).
-   - Emit deterministic text (`ESCALATE` + `REASON` lines) and `--json` for T153 consumption.
+     3. `_check_unproven_scope` -> `unproven-scope`
+     4. `_check_law_ci_install` -> `law-ci-install-changed` (including `docs/cascade/regress.md` and `AGENTS.md`)
+     5. `_check_category_open_miss` -> `category-open-miss` (committed + unpromoted local misses, honoring `HEAD`-committed resolutions and recurrence reopening)
+     6. `_check_evidence_current` -> `evidence-stale-or-absent` (and `corrupt-evidence`)
+     7. `_check_out_of_scope_failure` -> `out-of-scope-failure`
+   - Return T153-ready fields (`commit`, `worktree_fp`, `slice_base`, `hop_base`, `selected_ids`,
+     `excluded_ids`, `unknown_ids`, `selection_digest`, `evidence_digest`) from the same evaluation.
 2. **Install parity & docs**:
    - Update `expected_install` in `tests/ac/t69_gradle_tuning.sh` to include `./tests/val_escalate.sh`
      and `./tests/lib/val_escalate.py`.
    - Document T152 in `USAGE.md`.
 3. **Verification**:
-   - Run `bash tests/ac/t152_validation_escalation.sh` (including 7 red twins), `bash tests/ac/t69_gradle_tuning.sh`,
-     `bash tests/ac/t150_dependency_aware_test_selection.sh`, `bash tests/ac/t151_shadow_validation.sh`,
-     `bash tests/mutants.sh`, `bash tests/inv/D1_context_budget.sh --grow 400`, `bash tests/lint.sh`,
-     and `bash tests/loop.sh`.
+   - Run `bash tests/ac/t152_validation_escalation.sh` (including 7/7 red twins),
+     `bash tests/ac/t69_gradle_tuning.sh`, `bash tests/ac/t150_dependency_aware_test_selection.sh`,
+     `bash tests/ac/t151_shadow_validation.sh`, `bash tests/mutants.sh`,
+     `bash tests/inv/D1_context_budget.sh --grow 400`, `bash tests/lint.sh`, and `bash tests/loop.sh`.
 
 ## Definition of done
 

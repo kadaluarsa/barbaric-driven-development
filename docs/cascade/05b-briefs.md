@@ -224,8 +224,10 @@
   excluded failure records a miss, a late or stale prediction is refused, green runs report no evidence, retries
   count as one slice, and only a committed, human-signed record closes a miss. The full run decides every verdict.
 - t152-validation-escalation: [feature] After t151. Read [t152](selective-validation-spec.md#t152).
-  Return targeted or full with all reasons. Done when shared enforcement files, unknown scope, law or CI changes, open
-  misses, stale evidence and any error each return full, and no flag can make the result narrower. Advisory only.
+  Return targeted or full with all reasons. Done when shared enforcement files, selector or dependency-record changes,
+  unknown scope, law/envelope/CI/install changes, open misses, stale or absent evidence, selected checks failing
+  outside planned scope, and any error or timeout each return full, and no flag, environment variable, or local file
+  can make the result narrower. Advisory only.
 - t153-selective-acceptance: [feature] After t146 and t147. Read [t153](selective-validation-spec.md#t153).
   Let a slice edge use selected checks for a category that a human signed. Ship it off: the AUTOPILOT list allows the
   build and does not activate it. Done when no signature means an unchanged loop, a forged or expired signature gives

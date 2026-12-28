@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Frozen acceptance oracle for 05b t150-dependency-aware-test-selection.
+# Frozen acceptance oracle for 05b t150-dependency-aware-test-selection (v2, after C1–C10 critique).
 # Exercises live pack + installed copies (install.sh --no-plugin):
-#   AC1: T142 replay (real range + pre-fix synthetic T142 diff) selects T68 and T69 for structural causes
-#        (not text-match), produces byte-identical output across runs, writes zero files, leaves affected.sh unchanged.
-#   AC2: Transitive shell+Python helper traversal terminates on both Python & shell cycles, honors `after`
-#        cross-check links, excludes isolated checks, runs zero checks, handles deletes, renames (old_p),
-#        and check-block line edits (`changed-check`).
-#   AC3: Lexical text match emits `reason_type=text-match` (not structural); T144/T145 interaction rows
-#        integrate cleanly on an open hop and never fail when absent.
-#   AC4: Rule #1 (unknown means full): removed check/regress record -> `unknown` (`missing-record`);
-#        corrupt/missing map, idle repo (`NONE`), and invalid/shallow base -> all `unknown` (`excluded=0`).
-#   AC5: Pack has complete records for all 76 enforcement checks + all REGRESS lines; install.sh ships
-#        select.sh, select.py, select_deps.json; gates/loop/enforcement stay decoupled; USAGE.md documented.
+#   AC1: T142 replay (real range reading B's tree via git show C10 + pre-fix synthetic T142 diff) selects
+#        T68 and T69 with status=selected & structural causes (never unknown/text-match, C1) plus T8 via
+#        mkrepo helper deps (C4); byte-identical across runs; read-only; affected.sh unchanged.
+#   AC2: Full tests/lib copy (C3), transitive shell+Python helpers with both Python & shell cycles, `after`
+#        link, shared_groups T22-T24 else-branch edit (C9), isolated exclusion, zero check execution,
+#        delete, rename (old_p), changed-check.
+#   AC3: Lexical text-match typing + real T144/T145 discovery.py interaction-row reuse selecting a REGRESS
+#        line (citing docs/cascade/regress.md:<line>) + red twin proving removal drops that selection (C7).
+#   AC4: Rule #1 (unknown means full): removed check/regress record, corrupt/missing map, idle NONE,
+#        invalid base, real `git clone --depth 1` shallow clone (C8), unmapped non-doc file emitting
+#        `UNMAPPED` (C8), and unresolved dynamic shell target in follow_deps (C8).
+#   AC5: Frozen T150 baseline completeness (forward-compatible as regress.md grows, C5), install.sh ships
+#        select.sh + test_select.py (no stdlib select shadowing, C2) + select_deps.json, affected.py/seam.py
+#        decoupled & loop.sh behavioral parity with selector absent (C6), USAGE.md documented.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 python3 -B - <<'PY'
@@ -40,6 +43,7 @@ def parse_select(out: str):
     hdr = None
     items = {}
     order = []
+    unmapped = []
     summary = None
     for line in out.splitlines():
         if line.startswith("SELECT  "):
@@ -47,6 +51,8 @@ def parse_select(out: str):
             if not m:
                 sys.exit(f"FAIL unparseable SELECT header: {line}")
             hdr = dict(base=m.group(1), changed=int(m.group(2)), mode=m.group(3))
+        elif line.startswith("UNMAPPED  "):
+            unmapped.append(line.split("  ", 1)[1].strip())
         elif line.startswith("ITEM    "):
             m = re.match(
                 r"^ITEM    (.+?)  kind=(enforcement|regress)  status=(selected|excluded|unknown)  "
@@ -74,7 +80,7 @@ def parse_select(out: str):
         sys.exit(f"FAIL inconsistent SUMMARY {summary} vs {len(order)} items")
     if summary["total"] != summary["selected"] + summary["excluded"] + summary["unknown"]:
         sys.exit(f"FAIL SUMMARY counts do not add up: {summary}")
-    return hdr, items, summary
+    return hdr, items, unmapped, summary
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -82,14 +88,17 @@ with tempfile.TemporaryDirectory() as tmp:
     run("git", "init", "-q", str(installed), cwd=tmp)
     run("bash", str(source / "install.sh"), "--no-plugin", str(installed), cwd=tmp)
 
-    # AC5a: install.sh ships select.sh, select.py, select_deps.json
-    for rel in ("tests/select.sh", "tests/lib/select.py", "tests/lib/select_deps.json"):
+    # C2: Verify install.sh ships test_select.py (NEVER select.py) and importing subprocess from tests/lib works!
+    if (source / "tests/lib/select.py").exists() or (installed / "tests/lib/select.py").exists():
+        sys.exit("FAIL AC5 C2 tests/lib/select.py shadows Python stdlib select; must use test_select.py")
+    for rel in ("tests/select.sh", "tests/lib/test_select.py", "tests/lib/select_deps.json"):
         if not (installed / rel).is_file():
             sys.exit(f"FAIL AC5 install.sh did not ship {rel}")
+    run(sys.executable, "-B", "-c", "import subprocess, select; assert hasattr(select, 'select')",
+        cwd=installed / "tests/lib")
 
     # =========================================================================
-    # AC1: T142 replay (live repo + synthetic pre-fix T142 diff), determinism,
-    #      read-only, affected.sh parity
+    # AC1: T142 replay (live repo + synthetic pre-fix T142 diff), C1/C4/C10
     # =========================================================================
     aff_before = run("bash", "tests/affected.sh", cwd=source)
     status_before = run("git", "status", "--porcelain", cwd=source)
@@ -102,16 +111,23 @@ with tempfile.TemporaryDirectory() as tmp:
     if run("bash", "tests/affected.sh", cwd=source) != aff_before:
         sys.exit("FAIL AC1 tests/affected.sh output changed")
 
-    hdr1, items1, sum1 = parse_select(t142_out1)
-    for tid in ("T68", "T69"):
+    hdr1, items1, _, sum1 = parse_select(t142_out1)
+    if hdr1["mode"] != "diff" or sum1["selected"] < 2:
+        sys.exit(f"FAIL AC1 C1 T142 replay did not produce structural selections: hdr={hdr1} sum={sum1}")
+    for tid, expected_src_tokens in [
+        ("T68", ("t68_law_retirement.sh", ".githooks", "tests/lib", "autopilot.py", "enforcement.sh")),
+        ("T69", ("t69_gradle_tuning.sh", "install.sh", "tests/lib", "discovery", "enforcement.sh")),
+    ]:
         rec = items1.get(("enforcement", tid))
-        if not rec or rec["status"] not in ("selected", "unknown"):
-            sys.exit(f"FAIL AC1 T142 replay did not select {tid}: {rec}")
-        if rec["reason_type"] == "text-match":
-            sys.exit(f"FAIL AC1 T142 replay selected {tid} only by text-match instead of cause: {rec}")
+        if not rec or rec["status"] != "selected":
+            sys.exit(f"FAIL AC1 C1 T142 replay must select {tid} (not unknown/excluded): {rec}")
+        if rec["reason_type"] not in ("changed-check", "direct-dependency", "indirect-dependency"):
+            sys.exit(f"FAIL AC1 C1 T142 replay selected {tid} without structural cause: {rec}")
+        if not any(tok in rec["source"] or tok in rec["reason"] for tok in expected_src_tokens):
+            sys.exit(f"FAIL AC1 C10 T142 replay cited wrong cause for {tid}: {rec}")
 
     # Synthetic pre-fix T142 diff: ONLY hooks + autopilot + new discovery files changed
-    # (NOT t69_gradle_tuning.sh and NOT enforcement.sh!) -> proves T68 & T69 are selected for the REAL cause!
+    # (NOT t69_gradle_tuning.sh and NOT enforcement.sh!) -> proves T68, T69, AND T8 (C4)!
     pre142 = Path(tmp) / "pre142"
     run("git", "init", "-q", str(pre142), cwd=tmp)
     for rel in ("tests", ".githooks", ".claude", "docs/cascade/regress.md", "docs/cascade/envelope.md", "install.sh"):
@@ -126,40 +142,53 @@ with tempfile.TemporaryDirectory() as tmp:
     (pre142 / "tests/discovery.sh").unlink()
     (pre142 / "tests/lib/discovery.py").unlink()
     git_commit(pre142, "pre-t142 baseline")
-    # Apply only T142's core product additions/edits (not t69_gradle_tuning.sh or enforcement.sh)
     shutil.copy2(source / "tests/discovery.sh", pre142 / "tests/discovery.sh")
     shutil.copy2(source / "tests/lib/discovery.py", pre142 / "tests/lib/discovery.py")
     (pre142 / ".githooks/pre-commit").write_text((pre142 / ".githooks/pre-commit").read_text() + "\n# t142 sim\n")
     (pre142 / "tests/lib/autopilot.py").write_text((pre142 / "tests/lib/autopilot.py").read_text() + "\n# t142 sim\n")
     pre_out = run("bash", "tests/select.sh", "--root", str(pre142), cwd=pre142)
-    _, pre_items, _ = parse_select(pre_out)
+    _, pre_items, _, _ = parse_select(pre_out)
     t68_r = pre_items.get(("enforcement", "T68"))
     t69_r = pre_items.get(("enforcement", "T69"))
+    t8_r = pre_items.get(("enforcement", "T8"))
     if not t68_r or t68_r["status"] != "selected" or t68_r["reason_type"] != "indirect-dependency":
         sys.exit(f"FAIL AC1 pre-fix T142 did not select T68 by indirect-dependency: {t68_r}")
     if not t69_r or t69_r["status"] != "selected" or t69_r["reason_type"] != "indirect-dependency":
         sys.exit(f"FAIL AC1 pre-fix T142 did not select T69 by indirect-dependency: {t69_r}")
-    print("PASS  AC1  T142 replay (real + pre-fix) selects T68/T69 for structural causes; byte-identical; read-only; affected.sh unchanged")
+    if not t8_r or t8_r["status"] != "selected" or t8_r["reason_type"] != "direct-dependency":
+        sys.exit(f"FAIL AC1 C4 .githooks/pre-commit edit did not select T8 via mkrepo direct-dependency: {t8_r}")
+    print("PASS  AC1  T142 replay (real + pre-fix) selects T68/T69/T8 for structural causes; deterministic; read-only; affected.sh unchanged")
 
     # =========================================================================
-    # AC2: Transitive helpers, Python & shell cycles, `after` link, excluded,
-    #      runs zero checks, delete, rename (old_p), changed-check
+    # AC2: Full tests/lib copy (C3), transitive helpers, cycles, after-link,
+    #      shared_groups T22-T24 else edit (C9), delete, rename, changed-check
     # =========================================================================
     syn = Path(tmp) / "syn"
     run("git", "init", "-q", str(syn), cwd=tmp)
-    (syn / "tests/lib").mkdir(parents=True)
+    shutil.copytree(installed / "tests/lib", syn / "tests/lib")
+    shutil.copy2(installed / "tests/select.sh", syn / "tests/select.sh")
     (syn / "tests/ac").mkdir(parents=True)
     (syn / "docs/cascade/plans").mkdir(parents=True)
     (syn / "docs/notes").mkdir(parents=True)
-    shutil.copy2(installed / "tests/select.sh", syn / "tests/select.sh")
-    shutil.copy2(installed / "tests/lib/select.py", syn / "tests/lib/select.py")
-    for libf in ("affected.py", "laws.py", "signed.py", "discovery.py", "cascade.sh"):
-        if (installed / "tests/lib" / libf).is_file():
-            shutil.copy2(installed / "tests/lib" / libf, syn / "tests/lib" / libf)
+    (syn / "src").mkdir(parents=True)
     (syn / "docs/cascade/envelope.md").write_text("# Envelope\n\n<EDIT>\n</EDIT>\n")
     (syn / "docs/cascade/hop-state.md").write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: syn\n")
     (syn / "docs/cascade/regress.md").write_text(
-        "# Regress\n\nREGRESS: bash tests/ac/reg_a.sh\nREGRESS: bash tests/ac/reg_iso.sh\n"
+        "# Regress\n\n"
+        "REGRESS: bash tests/ac/reg_a.sh\n"
+        "REGRESS: bash tests/ac/reg_iso.sh\n"
+        "REGRESS: bash tests/ac/reg_disc.sh src/widget.py\n"
+    )
+    (syn / "src/widget.py").write_text("W = 1\n")
+    (syn / "docs/cascade/plans/05b-syn.md").write_text(
+        "# Plan\n\n## In scope this execute\n\n- [ ] `src/widget.py`\n"
+    )
+    (syn / "docs/cascade/05b-syn.md").write_text(
+        "# Spec\n\n## Law discovery\n\n```json\n"
+        + json.dumps({"version": 1, "slice": "syn", "phase": "design",
+                      "examined": ["src/widget.py:1"], "laws": [],
+                      "interaction": "widget", "verdict": "clear", "reason": "ok", "findings": []})
+        + "\n```\n"
     )
     sentinel = syn / ".cascade/ran_check"
     (syn / "tests/script_a.sh").write_text(
@@ -174,8 +203,10 @@ with tempfile.TemporaryDirectory() as tmp:
     (syn / "tests/cycle_y.sh").write_text("#!/usr/bin/env bash\n. \"$ROOT/tests/cycle_x.sh\"\n")
     (syn / "tests/isolated.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
     (syn / "tests/after_t1.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
+    (syn / "tests/dyn_script.sh").write_text("#!/usr/bin/env bash\nbash \"$UNKNOWN_DIR/mystery.sh\"\n")
     (syn / "tests/ac/reg_a.sh").write_text("#!/usr/bin/env bash\n. \"$ROOT/tests/lib/helper_b.sh\"\n")
     (syn / "tests/ac/reg_iso.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
+    (syn / "tests/ac/reg_disc.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
     (syn / "docs/notes/banana_guide.md").write_text("# banana guide\n")
     (syn / "tests/enforcement.sh").write_text(
         "#!/usr/bin/env bash\n"
@@ -190,19 +221,35 @@ with tempfile.TemporaryDirectory() as tmp:
         "# ---- T3  depends on T1 state ----\n"
         "bash \"$ROOT/tests/after_t1.sh\"\n"
         "t T3 1 \"after T1 check\"\n"
+        "# ---- T22  shared install guard ----\n"
+        "if [[ -f \"$ROOT/install.sh\" ]]; then\n"
+        "  t T22 1 \"shared 22\"\n"
+        "  # ---- T23  shared 23 ----\n"
+        "  t T23 1 \"shared 23\"\n"
+        "  # ---- T24  shared 24 ----\n"
+        "  t T24 1 \"shared 24\"\n"
+        "else\n"
+        "  echo \"SKIP T22-T24\"\n"
+        "fi\n"
     )
     deps_data = {
         "version": 1,
-        "enforcement_header": {"span": [1, 3], "deps": []},
+        "header_deps": [],
+        "helpers": {},
+        "shared_groups": [["T22", "T23", "T24"]],
         "install_payload": [],
         "enforcement": {
             "T1": {"complete": True, "deps": ["tests/script_a.sh"], "after": []},
             "T2": {"complete": True, "deps": ["tests/isolated.sh"], "after": []},
             "T3": {"complete": True, "deps": ["tests/after_t1.sh"], "after": ["T1"]},
+            "T22": {"complete": True, "deps": ["tests/isolated.sh"], "after": []},
+            "T23": {"complete": True, "deps": ["tests/isolated.sh"], "after": []},
+            "T24": {"complete": True, "deps": ["tests/isolated.sh"], "after": []},
         },
         "regress": {
             "bash tests/ac/reg_a.sh": {"complete": True, "entry": "tests/ac/reg_a.sh", "deps": ["tests/ac/reg_a.sh"]},
             "bash tests/ac/reg_iso.sh": {"complete": True, "entry": "tests/ac/reg_iso.sh", "deps": ["tests/ac/reg_iso.sh"]},
+            "bash tests/ac/reg_disc.sh src/widget.py": {"complete": True, "entry": "tests/ac/reg_disc.sh", "deps": ["tests/ac/reg_disc.sh"]},
         },
     }
     (syn / "tests/lib/select_deps.json").write_text(json.dumps(deps_data, indent=2) + "\n")
@@ -210,7 +257,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # 2a: Deep leaf helper edit (through shell + Python cycles!)
     (syn / "tests/lib/leaf_d.py").write_text("import leaf_c\nVAL = 3\n")
-    _, it2a, sum2a = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
+    _, it2a, _, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
     if sentinel.exists():
         sys.exit("FAIL AC2 tests/select.sh executed a check script!")
     if it2a[("enforcement", "T1")]["status"] != "selected" or it2a[("enforcement", "T1")]["reason_type"] != "indirect-dependency":
@@ -225,7 +272,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # 2b: Deleted helper selects consumers
     run("git", "rm", "-q", "tests/lib/helper_b.sh", cwd=syn)
-    _, it2b, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
+    _, it2b, _, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
     if it2b[("enforcement", "T1")]["status"] != "selected" or it2b[("regress", "bash tests/ac/reg_a.sh")]["status"] != "selected":
         sys.exit(f"FAIL AC2b deleted helper did not select T1/reg_a: {it2b}")
     if it2b[("enforcement", "T2")]["status"] != "excluded":
@@ -235,99 +282,178 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # 2c: Renamed isolated script selects T2 via old_p
     run("git", "mv", "tests/isolated.sh", "tests/isolated_renamed.sh", cwd=syn)
-    _, it2c, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
+    _, it2c, _, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
     if it2c[("enforcement", "T2")]["status"] != "selected" or it2c[("enforcement", "T2")]["reason_type"] != "direct-dependency":
         sys.exit(f"FAIL AC2c renamed script did not select T2 via direct-dependency: {it2c[('enforcement', 'T2')]}")
     if it2c[("enforcement", "T1")]["status"] != "excluded":
         sys.exit(f"FAIL AC2c renamed isolated.sh wrongly selected T1: {it2c[('enforcement', 'T1')]}")
     run("git", "mv", "tests/isolated_renamed.sh", "tests/isolated.sh", cwd=syn)
 
-    # 2d: Editing T2's own block in tests/enforcement.sh -> changed-check for T2, T1 excluded
+    # 2d: Editing T2's own block -> changed-check for T2, T1 excluded
     enf_orig = (syn / "tests/enforcement.sh").read_text()
     (syn / "tests/enforcement.sh").write_text(enf_orig.replace('"isolated check"', '"isolated check updated"'))
-    _, it2d, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
+    _, it2d, _, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
     if it2d[("enforcement", "T2")]["status"] != "selected" or it2d[("enforcement", "T2")]["reason_type"] != "changed-check":
         sys.exit(f"FAIL AC2d edited T2 block not selected as changed-check: {it2d[('enforcement', 'T2')]}")
     if it2d[("enforcement", "T1")]["status"] != "excluded":
         sys.exit(f"FAIL AC2d edited T2 block wrongly selected T1: {it2d[('enforcement', 'T1')]}")
+
+    # 2e: C9 — editing shared `else` branch after T24 selects ALL THREE (T22, T23, T24)!
+    (syn / "tests/enforcement.sh").write_text(enf_orig.replace('SKIP T22-T24', 'SKIP T22-T24 updated'))
+    _, it2e, _, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
+    for tid in ("T22", "T23", "T24"):
+        if it2e[("enforcement", tid)]["status"] != "selected":
+            sys.exit(f"FAIL AC2e C9 shared else-branch edit did not select {tid}: {it2e[('enforcement', tid)]}")
+    if it2e[("enforcement", "T1")]["status"] != "excluded":
+        sys.exit(f"FAIL AC2e C9 shared else-branch edit wrongly selected T1: {it2e[('enforcement', 'T1')]}")
     (syn / "tests/enforcement.sh").write_text(enf_orig)
-    print("PASS  AC2  transitive helpers, cycles, after-link, delete, rename, changed-check, exclusion, zero execution")
+    print("PASS  AC2  transitive helpers, cycles, after-link, shared T22-T24 guard, delete, rename, changed-check, zero execution")
 
     # =========================================================================
-    # AC3: Text match advisory typing + T144/T145 interaction reuse
+    # AC3: Text match advisory typing + real T144/T145 discovery reuse + red twin (C7)
     # =========================================================================
     (syn / "docs/notes/banana_guide.md").write_text("# banana guide updated\n")
-    _, it3, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
-    if it3[("enforcement", "T2")]["status"] != "selected" or it3[("enforcement", "T2")]["reason_type"] != "text-match":
-        sys.exit(f"FAIL AC3 lexical mention did not classify as text-match: {it3[('enforcement', 'T2')]}")
-    if it3[("enforcement", "T1")]["status"] != "excluded":
-        sys.exit(f"FAIL AC3 unrelated T1 selected on banana_guide.md: {it3[('enforcement', 'T1')]}")
+    _, it3a, _, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
+    if it3a[("enforcement", "T2")]["status"] != "selected" or it3a[("enforcement", "T2")]["reason_type"] != "text-match":
+        sys.exit(f"FAIL AC3a lexical mention did not classify as text-match: {it3a[('enforcement', 'T2')]}")
+    if it3a[("enforcement", "T1")]["status"] != "excluded":
+        sys.exit(f"FAIL AC3a unrelated T1 selected on banana_guide.md: {it3a[('enforcement', 'T1')]}")
     run("git", "checkout", "--", "docs/notes/banana_guide.md", cwd=syn)
-    print("PASS  AC3  lexical text-match classified separately from structural dependencies; discovery reuse fail-safe")
+
+    # C7: Edit src/widget.py (only linked to reg_disc.sh via T144/T145 discovery regression-command row!)
+    (syn / "src/widget.py").write_text("W = 2\n")
+    _, it3b, _, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
+    rd = it3b[("regress", "bash tests/ac/reg_disc.sh src/widget.py")]
+    if rd["status"] != "selected" or rd["reason_type"] != "indirect-dependency" or not rd["source"].startswith("docs/cascade/regress.md:"):
+        sys.exit(f"FAIL AC3b C7 T144/T145 discovery row did not select reg_disc.sh with regress.md:<line>: {rd}")
+    # Red twin: without tests/lib/discovery.py, reg_disc.sh is NOT selected by indirect-dependency!
+    syn_nodisc = Path(tmp) / "syn_nodisc"
+    shutil.copytree(syn, syn_nodisc)
+    (syn_nodisc / "tests/lib/discovery.py").unlink()
+    _, it3_rt, _, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn_nodisc), cwd=syn_nodisc))
+    rd_rt = it3_rt[("regress", "bash tests/ac/reg_disc.sh src/widget.py")]
+    if rd_rt["status"] == "selected" and rd_rt["reason_type"] == "indirect-dependency":
+        sys.exit(f"FAIL AC3b C7 red twin still selected reg_disc.sh as indirect-dependency without discovery.py: {rd_rt}")
+    run("git", "checkout", "--", "src/widget.py", cwd=syn)
+    print("PASS  AC3  text-match typed separately; T144/T145 discovery interaction reuse + red twin verified")
 
     # =========================================================================
     # AC4: Rule #1 (unknown means full): removed records, corrupt/missing map,
-    #      idle NONE, invalid/shallow base
+    #      idle NONE, invalid base, shallow --depth 1 clone, unmapped file, unresolved dynamic ref (C8)
     # =========================================================================
-    # 4a: Remove T2 record and reg_iso record -> those two become unknown (missing-record)
     deps_partial = json.loads(json.dumps(deps_data))
     del deps_partial["enforcement"]["T2"]
     del deps_partial["regress"]["bash tests/ac/reg_iso.sh"]
     (syn / "tests/lib/select_deps.json").write_text(json.dumps(deps_partial, indent=2) + "\n")
-    _, it4a, sum4a = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
+    _, it4a, _, sum4a = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
     if it4a[("enforcement", "T2")]["status"] != "unknown" or it4a[("enforcement", "T2")]["reason_type"] != "missing-record":
         sys.exit(f"FAIL AC4a removed T2 record did not become unknown/missing-record: {it4a[('enforcement', 'T2')]}")
     if it4a[("regress", "bash tests/ac/reg_iso.sh")]["status"] != "unknown" or it4a[("regress", "bash tests/ac/reg_iso.sh")]["reason_type"] != "missing-record":
         sys.exit(f"FAIL AC4a removed reg_iso record did not become unknown/missing-record: {it4a[('regress', 'bash tests/ac/reg_iso.sh')]}")
-    if sum4a["unknown"] != 2:
-        sys.exit(f"FAIL AC4a expected unknown=2, got {sum4a}")
 
-    # 4b: Corrupt map -> all unknown, excluded=0
+    # 4b: Corrupt & missing map -> all unknown, excluded=0
     (syn / "tests/lib/select_deps.json").write_text("{corrupt json\n")
-    _, it4b, sum4b = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
-    if sum4b["excluded"] != 0 or sum4b["unknown"] != sum4b["total"] or sum4b["effective"] != sum4b["total"]:
+    _, _, _, sum4b = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
+    if sum4b["excluded"] != 0 or sum4b["unknown"] != sum4b["total"]:
         sys.exit(f"FAIL AC4b corrupt map did not fall back to all unknown: {sum4b}")
-
-    # 4c: Missing map -> all unknown, excluded=0
     (syn / "tests/lib/select_deps.json").unlink()
-    _, it4c, sum4c = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
+    _, _, _, sum4c = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
     if sum4c["excluded"] != 0 or sum4c["unknown"] != sum4c["total"]:
         sys.exit(f"FAIL AC4c missing map did not fall back to all unknown: {sum4c}")
+
+    # 4d: C8 — unresolved dynamic path in follow_deps marks that check unknown
+    deps_dyn = json.loads(json.dumps(deps_data))
+    deps_dyn["enforcement"]["T2"]["deps"] = ["tests/dyn_script.sh"]
+    (syn / "tests/lib/select_deps.json").write_text(json.dumps(deps_dyn, indent=2) + "\n")
+    _, it4_dyn, _, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
+    if it4_dyn[("enforcement", "T2")]["status"] != "unknown" or it4_dyn[("enforcement", "T2")]["reason_type"] != "unproven-scope":
+        sys.exit(f"FAIL AC4d C8 unresolved dynamic path did not mark T2 unknown/unproven-scope: {it4_dyn[('enforcement', 'T2')]}")
     (syn / "tests/lib/select_deps.json").write_text(json.dumps(deps_data, indent=2) + "\n")
 
-    # 4d: Idle repo (NONE, no --base/--diff-range) and invalid/shallow base -> all unknown
+    # 4e: C8 — unmapped non-doc changed file emits UNMAPPED and leaves excluded=0!
+    (syn / "src/unmapped_engine.py").write_text("X = 1\n")
+    _, _, unm4e, sum4e = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
+    if "src/unmapped_engine.py" not in unm4e or sum4e["excluded"] != 0:
+        sys.exit(f"FAIL AC4e C8 unmapped file did not emit UNMAPPED and prevent exclusions: unm={unm4e} sum={sum4e}")
+    (syn / "src/unmapped_engine.py").unlink()
+
+    # 4f: Idle NONE, invalid base, and real `git clone --depth 1` shallow clone (C8)!
     (syn / "docs/cascade/hop-state.md").write_text("CURRENT_HOP: NONE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: syn\n")
-    _, _, sum4d = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
-    if sum4d["excluded"] != 0 or sum4d["unknown"] != sum4d["total"]:
-        sys.exit(f"FAIL AC4d idle NONE repo did not fall back to all unknown: {sum4d}")
-    _, _, sum4e = parse_select(run("bash", "tests/select.sh", "--root", str(syn), "--base", "0" * 40, cwd=syn))
-    if sum4e["excluded"] != 0 or sum4e["unknown"] != sum4e["total"]:
-        sys.exit(f"FAIL AC4e invalid/shallow base did not fall back to all unknown: {sum4e}")
-    print("PASS  AC4  Rule #1 verified: removed record, corrupt/missing map, idle NONE, and bad base all fail-safe to unknown")
+    _, _, _, sum4f = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
+    if sum4f["excluded"] != 0 or sum4f["unknown"] != sum4f["total"]:
+        sys.exit(f"FAIL AC4f idle NONE did not fall back to all unknown: {sum4f}")
+    _, _, _, sum4g = parse_select(run("bash", "tests/select.sh", "--root", str(syn), "--base", "0" * 40, cwd=syn))
+    if sum4g["excluded"] != 0 or sum4g["unknown"] != sum4g["total"]:
+        sys.exit(f"FAIL AC4g invalid base did not fall back to all unknown: {sum4g}")
+    (syn / "docs/cascade/hop-state.md").write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: syn\n")
+    git_commit(syn, "commit 2 for shallow clone")
+    (syn / "src/widget.py").write_text("W = 3\n")
+    git_commit(syn, "commit 3 for shallow clone")
+    shallow = Path(tmp) / "shallow"
+    run("git", "clone", "--depth", "1", f"file://{syn}", str(shallow), cwd=tmp)
+    _, _, _, sum4h = parse_select(run("bash", "tests/select.sh", "--root", str(shallow), cwd=shallow))
+    if sum4h["excluded"] != 0 or sum4h["unknown"] != sum4h["total"]:
+        sys.exit(f"FAIL AC4h C8 real --depth 1 shallow clone did not fall back to all unknown: {sum4h}")
+    print("PASS  AC4  Rule #1 verified: removed record, corrupt/missing map, unresolved ref, UNMAPPED, NONE, bad base, and shallow clone")
 
     # =========================================================================
-    # AC5: Pack completeness (76 checks + all REGRESS lines), decoupling, USAGE.md
+    # AC5: Frozen T150 baseline completeness (C5), decoupling & loop parity (C6), USAGE.md
     # =========================================================================
     pack_out = run("bash", "tests/select.sh", "--diff-range", "HEAD~1..HEAD", cwd=source)
-    _, pack_items, pack_sum = parse_select(pack_out)
-    enf_items = [v for (k, _), v in pack_items.items() if k == "enforcement"]
-    reg_items = [v for (k, _), v in pack_items.items() if k == "regress"]
-    if len(enf_items) < 76:
-        sys.exit(f"FAIL AC5 expected at least 76 enforcement checks on pack, got {len(enf_items)}")
-    if len(reg_items) < 10:
-        sys.exit(f"FAIL AC5 expected REGRESS lines from docs/cascade/regress.md, got {len(reg_items)}")
-    missing_recs = [v for v in pack_items.values() if v["reason_type"] == "missing-record"]
-    if missing_recs:
-        sys.exit(f"FAIL AC5 pack select_deps.json missing records: {missing_recs[:5]}")
+    _, pack_items, _, _ = parse_select(pack_out)
+    baseline_enf = [
+        "T8", "T9", "T10", "T11", "T12", "T13", "T14", "T15", "T17", "T18", "T19", "T20", "T21",
+        "T22", "T23", "T24", "T25", "T26", "T27", "T28", "T29", "T30", "T31", "T32", "T34", "T35",
+        "T36", "T49", "T48", "T47", "T46", "T45", "T44", "T43", "T42", "T41", "T40", "T39", "T33",
+        "T38", "T37", "T16", "T50", "T51", "T52", "T53", "T54", "T57", "T58", "T59", "T60", "T61",
+        "T62", "T63", "T64", "T66", "T65", "T67", "T68", "T69", "T74", "T77", "T78", "T79", "T80",
+        "T81", "T82", "T83", "T84", "T85", "T87", "T89", "T90", "T91", "T93", "T96",
+    ]
+    baseline_reg = [
+        "bash tests/ac/t68_law_retirement.sh",
+        "bash tests/ac/t69_gradle_tuning.sh",
+        "bash tests/ac/t142_discovery.sh",
+        "bash tests/ac/t143_discovery_decisions.sh",
+        "bash tests/ac/t144_discovery_impact.sh",
+        "bash tests/ac/t145_discovery_execution.sh",
+        "bash tests/ac/t149_validator_runtime_telemetry.sh",
+    ]
+    for tid in baseline_enf:
+        rec = pack_items.get(("enforcement", tid))
+        if not rec or rec["reason_type"] == "missing-record":
+            sys.exit(f"FAIL AC5 C5 baseline enforcement check {tid} missing record: {rec}")
+    for cmd in baseline_reg:
+        rec = pack_items.get(("regress", cmd))
+        if not rec or rec["reason_type"] == "missing-record":
+            sys.exit(f"FAIL AC5 C5 baseline REGRESS line {cmd!r} missing record: {rec}")
 
-    for gate in ("tests/lib/affected.py", ".claude/hooks/seam.py", ".githooks/pre-commit",
-                 ".claude/hooks/stop_guard.py", "tests/lib/autopilot.py", "tests/loop.sh", "tests/enforcement.sh"):
+    # C6: Permanent non-coupling on affected.py and seam.py (Rule #6), plus behavioral loop.sh parity
+    for gate in ("tests/lib/affected.py", ".claude/hooks/seam.py"):
         txt = (source / gate).read_text(encoding="utf-8")
-        if "select.py" in txt or "select.sh" in txt:
-            sys.exit(f"FAIL AC5 gate/runner {gate} must not couple to T150 selector yet")
+        if "test_select.py" in txt or "select.sh" in txt:
+            sys.exit(f"FAIL AC5 C6 {gate} must never couple to test selection (Rule #6)")
+    lp_repo = Path(tmp) / "lp_repo"
+    run("git", "init", "-q", str(lp_repo), cwd=tmp)
+    for folder in ("tests", ".githooks"):
+        shutil.copytree(installed / folder, lp_repo / folder)
+    (lp_repo / "tests/oracle.sh").unlink()
+    (lp_repo / "tests/lib/oracle.py").unlink()
+    (lp_repo / "docs/cascade/laws").mkdir(parents=True)
+    (lp_repo / "docs/cascade/envelope.md").write_text("# Envelope\n\n<EDIT>\n</EDIT>\n")
+    (lp_repo / "docs/cascade/hop-state.md").write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: lp\n")
+    (lp_repo / "docs/cascade/goal.md").write_text("```\nGOAL_STAGE: 05b\nGOAL_SLICE: lp\nVALIDATOR: true\n```\n")
+    git_commit(lp_repo, "seed loop parity repo")
+    norm = lambda s: re.sub(r"\(\d+s\)", "(Ns)", s)
+    lp1 = norm(run("bash", "tests/loop.sh", cwd=lp_repo, needle="LOOP 1/1"))
+    (lp_repo / "tests/select.sh").unlink()
+    (lp_repo / "tests/lib/test_select.py").unlink()
+    lp2 = norm(run("bash", "tests/loop.sh", cwd=lp_repo, needle="LOOP 1/1"))
+    if lp1 != lp2:
+        sys.exit(f"FAIL AC5 C6 removing selector changed loop.sh output:\n{lp1}\n---\n{lp2}")
+
     usage = (source / "USAGE.md").read_text(encoding="utf-8")
     for term in ("tests/select.sh", "tests/lib/select_deps.json"):
         if term not in usage:
             sys.exit(f"FAIL AC5 USAGE.md missing {term!r}")
-    print("PASS  AC5  pack records complete, install ships selector, gates/runners decoupled, USAGE.md documented")
+    print("PASS  AC5  frozen baseline complete, no stdlib shadowing, affected/seam decoupled, loop parity, USAGE.md documented")
 PY

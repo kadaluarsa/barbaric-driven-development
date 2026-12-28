@@ -221,8 +221,8 @@
   `nothing to commit` after restoring `hop-state.md` to its already-committed `EXECUTE` text.
 - t151-shadow-validation: [feature] After t150. Read [t151](selective-validation-spec.md#t151).
   Save each prediction before a full run, compare it with the results and record each missed failure. Done when an
-  excluded failure records a miss, a late or stale prediction is refused, green runs report no evidence and retries
-  count as one slice. The full run decides every verdict.
+  excluded failure records a miss, a late or stale prediction is refused, green runs report no evidence, retries
+  count as one slice, and only a committed, human-signed record closes a miss. The full run decides every verdict.
 - t152-validation-escalation: [feature] After t151. Read [t152](selective-validation-spec.md#t152).
   Return targeted or full with all reasons. Done when shared enforcement files, unknown scope, law or CI changes, open
   misses, stale evidence and any error each return full, and no flag can make the result narrower. Advisory only.

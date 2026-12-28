@@ -66,7 +66,7 @@ flowchart LR
   "reason": "D1 prompt budget is untouched because .claude/hooks/seam.py is not modified. val_escalate.py is purely read-only and advisory, invoking T150 and T151 in deadline-bounded subprocesses without changing any existing gate, law selector, or loop behavior.",
   "findings": [],
   "impact": {
-    "digest": "a6c0bfb007fbf7aa9d3eb2993d10909aef5a2d907a2b1711e0d315ca3995f6e0",
+    "digest": "f3ccbfd1f44764657d03017e6d65b9b1f7d62409730ac0c1f23f9ec14510bfec",
     "dispositions": {
       "IMP-070c72cf": {
         "status": "covered",

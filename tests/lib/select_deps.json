@@ -37,11 +37,28 @@
     ]
   ],
   "install_payload": [
-    "tests/",
+    "tests/*",
+    "tests/lib/",
     ".githooks/",
     ".claude/hooks/",
     ".claude/commands/",
-    "commands/"
+    ".claude/skills/",
+    ".agents/skills/",
+    ".opencode/",
+    "commands/",
+    "evals/hops/",
+    "evals/fixtures/",
+    "evals/README.md",
+    ".github/workflows/control-line.yml",
+    "AGENTS.md",
+    "CONTROL-LINE.md",
+    "VERSION",
+    "docs/cascade/goal.template.md",
+    "docs/cascade/regress.template.md",
+    "docs/cascade/hop-state.template.md",
+    "docs/cascade/product-e2e-gre-pipeline.md",
+    "docs/cascade/product-e2e-cascade.md",
+    "docs/cascade/stages/"
   ],
   "enforcement": {
     "T8": {
@@ -156,9 +173,7 @@
     },
     "T25": {
       "complete": true,
-      "deps": [
-        "install.sh"
-      ],
+      "deps": [],
       "after": []
     },
     "T26": {

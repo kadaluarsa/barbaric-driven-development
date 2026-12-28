@@ -69,10 +69,12 @@ def _parse_enforcement(text: str | None) -> tuple[int, list[dict]]:
     t_calls = [(i + 1, m.group(1)) for i, l in enumerate(lines) for m in [re.match(r"^\s*t\s+(T\d+)\s+", l)] if m]
     tail_line = next((i + 1 for i, l in enumerate(lines) if l.startswith('if [[ "$fail" -ne 0 ]]')), len(lines) + 1)
     checks = []
+    prev_end = first_hdr - 1
     for idx, (tln, tid) in enumerate(t_calls):
-        start = t_calls[idx - 1][0] + 1 if idx > 0 else first_hdr
+        start = prev_end + 1
         next_t_hdr = next((h for h in hdr_lines if h > tln), tail_line)
         end = next_t_hdr - 1 if idx + 1 == len(t_calls) or (t_calls[idx + 1][0] >= next_t_hdr) else tln
+        prev_end = end
         body = "\n".join(lines[start - 1 : end])
         checks.append({"id": tid, "start": start, "end": end, "line": tln, "body": body})
     return first_hdr - 1, checks
@@ -183,15 +185,11 @@ def _script_edges(view: _RepoView, rel: str, install_payload: list[str]) -> tupl
                             break
         except SyntaxError:
             pass
-        for lno, ln in enumerate(text.splitlines(), 1):
-            for hit in REPO_PATH_RE.findall(ln):
-                if hit != rel:
-                    edges.append((hit, f"{rel}:{lno}"))
     else:
         assigned = set(re.findall(r"(?:^|\s)([A-Z][A-Z0-9_]{2,})=", text, re.M))
         for lno, ln in enumerate(text.splitlines(), 1):
             s = ln.strip()
-            if s.startswith("#"):
+            if s.startswith("#") or s.startswith(("echo ", "printf ")):
                 continue
             for hit in REPO_PATH_RE.findall(ln):
                 if hit != rel:
@@ -234,13 +232,18 @@ def _follow_deps(view: _RepoView, direct: list[str], install_payload: list[str])
     return indirect, unresolved
 
 
-def _match_dep(dep: str, changed: set[str]) -> str | None:
+def _match_all(dep: str, changed: set[str]) -> list[str]:
+    if dep.endswith("/*"):
+        pref = dep[:-1]
+        return [c for c in sorted(changed) if c.startswith(pref) and "/" not in c[len(pref):]]
     if dep.endswith("/"):
-        for c in sorted(changed):
-            if c.startswith(dep):
-                return c
-        return None
-    return dep if dep in changed else None
+        return [c for c in sorted(changed) if c.startswith(dep)]
+    return [dep] if dep in changed else []
+
+
+def _match_dep(dep: str, changed: set[str]) -> str | None:
+    hits = _match_all(dep, changed)
+    return hits[0] if hits else None
 
 
 def _discovery_regress_hits(root: str, changed: set[str], reg_items: list[dict]) -> dict[str, str]:
@@ -360,6 +363,8 @@ def main(argv: list[str]) -> None:
             for hname, hdeps in helpers_map.items():
                 if re.search(rf"\b{re.escape(hname)}\b", c["body"]):
                     direct.extend(hdeps)
+            for d in direct:
+                matched_paths.update(_match_all(d, changed))
             if changed_own is not None:
                 row = {"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "changed-check",
                        "source": f"tests/enforcement.sh:{changed_own}", "reason": f"changed line {changed_own} in {tid} block"}
@@ -367,7 +372,6 @@ def main(argv: list[str]) -> None:
                 row = {"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "direct-dependency",
                        "source": "tests/enforcement.sh:1", "reason": "shared enforcement header changed"}
             elif (hit_direct := next(((d, m) for d in direct for m in [_match_dep(d, changed)] if m), None)):
-                matched_paths.add(hit_direct[1])
                 row = {"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "direct-dependency",
                        "source": f"tests/enforcement.sh:{c['line']}", "reason": f"direct dependency {hit_direct[0]} matched {hit_direct[1]}"}
             elif (after_hit := next((a for a in rec.get("after", []) if a in selected_enf), None)):
@@ -375,8 +379,9 @@ def main(argv: list[str]) -> None:
                        "source": f"tests/enforcement.sh:{c['line']}", "reason": f"ordered after selected check {after_hit}"}
             else:
                 indirect, unresolved = _follow_deps(view, direct, install_payload)
+                for d in indirect:
+                    matched_paths.update(_match_all(d, changed))
                 if (hit_ind := next(((d, src, m) for d, src in indirect.items() for m in [_match_dep(d, changed)] if m), None)):
-                    matched_paths.add(hit_ind[2])
                     row = {"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "indirect-dependency",
                            "source": hit_ind[1], "reason": f"indirect dependency {hit_ind[0]} matched {hit_ind[2]}"}
                 elif unresolved:
@@ -389,7 +394,7 @@ def main(argv: list[str]) -> None:
                 else:
                     row = {"id": tid, "kind": "enforcement", "status": "excluded", "reason_type": "none",
                            "source": f"tests/enforcement.sh:{c['line']}", "reason": "no matching dependency"}
-        if row["status"] == "selected":
+        if row["status"] in ("selected", "unknown"):
             selected_enf.add(tid)
         results.append(row)
 
@@ -408,16 +413,18 @@ def main(argv: list[str]) -> None:
                             "source": f"docs/cascade/regress.md:{lno}", "reason": f"entry or regress line changed ({entry or lno})"})
             continue
         direct = list(rec.get("deps", []))
+        for d in direct:
+            matched_paths.update(_match_all(d, changed))
         hit_direct = next(((d, m) for d in direct for m in [_match_dep(d, changed)] if m), None)
         if hit_direct:
-            matched_paths.add(hit_direct[1])
             results.append({"id": cmd, "kind": "regress", "status": "selected", "reason_type": "direct-dependency",
                             "source": f"docs/cascade/regress.md:{lno}", "reason": f"direct dependency {hit_direct[0]} matched {hit_direct[1]}"})
             continue
         indirect, unresolved = _follow_deps(view, direct, install_payload)
+        for d in indirect:
+            matched_paths.update(_match_all(d, changed))
         hit_ind = next(((d, src, m) for d, src in indirect.items() for m in [_match_dep(d, changed)] if m), None)
         if hit_ind:
-            matched_paths.add(hit_ind[2])
             results.append({"id": cmd, "kind": "regress", "status": "selected", "reason_type": "indirect-dependency",
                             "source": hit_ind[1], "reason": f"indirect dependency {hit_ind[0]} matched {hit_ind[2]}"})
             continue

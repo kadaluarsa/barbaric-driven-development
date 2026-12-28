@@ -10,8 +10,8 @@
   "base": "a4c751f7ddff4eccfd71c47f84f141178716f049",
   "design_digest": "6e8d121c7d64b193a6679411ee377b4b8f474da155a3716a4d0a9a67de5ee3b9",
   "inputs_digest": "e4d8eadb0bef7846072b017733dac91fccc5801e2ede3a101e137978a3616e88",
-  "diff_digest": "47eb8a563cf359aa755227408bd1244e827a0c510d1d96e0a9249a92c4b6efe1",
-  "impact_digest": "2e3813f509eb0f467a4b05c085accf5a1daf75a68f0b57b3d2059b3994747183",
+  "diff_digest": "e3f6c03cee132b08f79d2bede9d49af5ff8928ee2b6f21852e290b1cc22c54e2",
+  "impact_digest": "8a8b74760471f2ef2890c3f025c9e7fff10eaa16210146bdf02e9409d724834c",
   "examined": [
     "tests/lib/discovery.py:1069",
     "docs/cascade/laws/context.md:6"
@@ -26,6 +26,10 @@
       "status": "covered",
       "evidence": ["tests/lib/discovery.py:1069"],
       "reason": "Factored _is_exempt in _changed_entries and emitted ('D', old_p, '') when a non-exempt tracked source file is renamed into an exempt path or (with old_p in open_snap.files) onto an unchanged send-back gen_arts path, keeping non-rename exempt writes, exempt-to-exempt renames, and the legacy envelope-only hop-field skip unchanged."
+    },
+    "IMP-0be52e11": {
+      "status": "unrelated",
+      "reason": "T90 switch-review documentation artifact required by tests/switch.sh after enforcement.sh recorded claude/unknown; does not affect product behavior or D1."
     },
     "UNK-127c9ba4": {
       "status": "scope_reviewed",

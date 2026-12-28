@@ -15,11 +15,15 @@ non-exempt tracked file when it is renamed (`R*`) into an exempt path (`rev_path
 - [ ] Update `_changed_entries` in `tests/lib/discovery.py` so that:
   - exempt-path classification is factored cleanly via a helper covering `rev_path`, `EXEC_EXEMPT`,
     and `EXEC_EXEMPT_PREFIX`;
-  - whenever an entry's destination `p` is exempt (or is an unchanged `gen_arts` path when
-    `plan_base != diff_base`), if `st.startswith("R")` and `old_p` is not exempt, emit
-    `("D", old_p, "")` instead of dropping the entry;
-  - non-rename exempt entries (`M`, `A`, `D`, `??`, `C*`) and exempt-to-exempt renames (`old_p`
-    also exempt) remain skipped.
+  - whenever an entry's destination `p` is exempt, if `st.startswith("R")` and `old_p` is not
+    exempt, emit `("D", old_p, "")` instead of dropping the entry;
+  - whenever an entry is skipped by the send-back `gen_arts` rule (`plan_base != diff_base` and
+    unchanged `p in gen_arts`), emit `("D", old_p, "")` only if `st.startswith("R")`, `old_p` is
+    not exempt, and `old_p in open_snap.files`;
+  - keep the legacy envelope-only hop-field skip (`STATE not in target_snap.files and p == ENVELOPE and st == "M"`)
+    unchanged;
+  - non-rename exempt entries (`M`, `A`, `D`, `??`, defensively `C*`) and exempt-to-exempt renames
+    (`old_p` also exempt across all three exempt kinds) remain skipped.
 - [ ] Author and commit `docs/cascade/05b-t148-discovery-exempt-rename-execution-review.md`
   reconciling this slice's execution diff before acceptance.
 

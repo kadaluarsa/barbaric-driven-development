@@ -21,3 +21,18 @@ critic: claude/claude-opus-5-6
 | C8 | low | Negative `review-exec` checks accept any `FAIL discovery` text, so a stale digest or schema error would satisfy them. They should require `missing disposition` plus the row ID. AC1 also never drops the `new-law-path` disposition alone, although the spec says that row blocks too. | `tests/ac/t148_discovery_exempt_rename.sh:208-217`, `tests/lib/discovery.py:1278`, `docs/cascade/05b-t148-discovery-exempt-rename.md:125` |
 | C9 | low | AC5 claims `tests/lib/affected.py` is unchanged, but the oracle compares only `discovery.py` between source and install. Nothing in the oracle checks `affected.py`. | `docs/cascade/05b-t148-discovery-exempt-rename.md:129`, `tests/ac/t148_discovery_exempt_rename.sh:324-326` |
 | C10 | low | Contract 2 lists two skip branches but omits the third, the legacy envelope-only hop-field skip. That branch is limited to `M`, so it cannot hide a rename, but the rewrite touches the same loop and no T148 fixture runs without `hop-state.md`. State that it must stay unchanged. | `tests/lib/discovery.py:1073-1077`, `docs/cascade/05b-t148-discovery-exempt-rename.md:98-104`, `tests/ac/t148_discovery_exempt_rename.sh:118` |
+
+## Dispositions
+
+| C# | disposition |
+|---|---|
+| C1 | fixed BRIEF, SPEC AC2, ORACLE AC2b — made `src/billing.py` large enough (>3KB) that `git diff -M` keeps `R*` similarity even after appending the execution-review JSON block (verified with `assert_git_rename` both before and after writing the review), and required checking `impact --diff` before writing the review. |
+| C2 | fixed BRIEF, SPEC Contract 2, PLAN — marked `C*` copy entries as defensive since `git diff -M` only detects renames (`R*`). |
+| C3 | fixed BRIEF, SPEC Contract 3 & AC1, ORACLE AC1 — added explicit staged pre-commit testing (`review-exec --edge` over `git diff --cached` with staged `hop-state.md` accept edge) alongside worktree and `--head` modes. |
+| C4 | fixed BRIEF, SPEC Contract 2(b) & AC3, PLAN, ORACLE AC3 — scoped the `gen_arts` rename preservation to `old_p in open_snap.files` so EXECUTE renames are caught while GENERATE-phase moves (`AC3b`) are not misattributed to EXECUTE. |
+| C5 | fixed SPEC AC2, ORACLE AC2b — added full `review-exec` fail-then-pass checks to `r2b` while verifying `git -M` still detects `R*` after writing the review. |
+| C6 | fixed ORACLE AC5 — replaced regex matching of the loop text with layout-independent Python `ast` location of `def _changed_entries` so any valid implementation structure passes the red twin. |
+| C7 | fixed BRIEF, SPEC AC4, PLAN, ORACLE AC4 — expanded exempt-to-exempt rename tests to cover all three source exempt classes (`EXEC_EXEMPT` `goal.md`, `EXEC_EXEMPT_PREFIX` `.cascade/pre.txt`, and `rev_path` `05b-exren-execution-review.md`). |
+| C8 | fixed SPEC Contract 3 & AC1–AC3, ORACLE AC1–AC3 — tightened negative `review-exec` checks to assert `missing disposition` plus the exact omitted row ID, and added an AC1 negative case dropping only `new-law-path` (`D1`). |
+| C9 | fixed SPEC AC5, ORACLE AC5 — updated AC5 to run `bash tests/affected.sh` on the source tree and match the spec claim exactly. |
+| C10 | fixed SPEC Contract 2, PLAN — explicitly stated that the legacy envelope-only hop-field skip branch (`STATE not in target_snap.files and p == ENVELOPE and st == "M"`) remains unchanged. |

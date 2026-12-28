@@ -1,5 +1,5 @@
 # t148-discovery-exempt-rename frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
 # fails-before-fix: yes
-05a3d4d75d66d72037463daa0ba6cd64cbfe3680aa1b3f354f05a1bb0fa7133a  tests/ac/t148_discovery_exempt_rename.sh
+e53ab3d0f5878c52ab9642f9d8fcb07d8d7ef2eaae940e70d718a495bbbc1c49  tests/ac/t148_discovery_exempt_rename.sh
 run: bash tests/ac/t148_discovery_exempt_rename.sh
 run: bash tests/mutants.sh

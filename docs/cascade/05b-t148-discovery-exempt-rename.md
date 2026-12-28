@@ -96,12 +96,16 @@ flowchart LR
 2. **Preserve source deletion on rename into exempt or unchanged send-back `gen_arts` path.**
    In `_changed_entries(diff_base, plan_base, target_snap, open_snap, slug)`:
    - Whenever a diff entry `(st, p, old_p)` would be skipped because:
-     (a) `p` is exempt (`_is_exempt(p)`), OR
+     (a) `p` is exempt (`_is_exempt(p)`), emit `("D", old_p, "")` if `st.startswith("R")` and
+         `not _is_exempt(old_p)`; otherwise skip.
      (b) `plan_base != diff_base and p in gen_arts and _target_mode_bytes(open_snap, p) == _target_mode_bytes(target_snap, p)`,
-   - If `st.startswith("R")` and `old_p` is **not** exempt (`not _is_exempt(old_p)`), emit
-     `("D", old_p, "")` into `out` instead of dropping the entry.
-   - Otherwise (non-rename exempt writes `M`/`A`/`D`/`??`, copies `C*`, or renames where `old_p` is
-     itself exempt), skip the entry as before.
+         emit `("D", old_p, "")` if `st.startswith("R")`, `not _is_exempt(old_p)`, and
+         `old_p in open_snap.files` (so a rename that already happened during the re-opened
+         GENERATE before `plan_base` is not misattributed to EXECUTE); otherwise skip.
+   - Keep the legacy envelope-only hop-field skip (`STATE not in target_snap.files and p == ENVELOPE and st == "M"`)
+     completely unchanged (it matches only `M`, never a rename).
+   - Non-rename exempt writes (`M`/`A`/`D`/`??`, and defensively `C*`) and renames where `old_p` is
+     itself exempt remain skipped.
 3. **Downstream execution-discovery enforcement.**
    Because `("D", old_p, "")` flows into `compute_diff_impact`:
    - `diff_digest` hashes the deleted `old_p` entry (`status: "D"`, `base_mode`/`base_sha256` from
@@ -109,8 +113,10 @@ flowchart LR
    - `old_p` is included in `observed_paths` so `_scan_impact` reports any `new-*` interactions
      (accepted specs, regressions, law shards, decisions) referencing `old_p`;
    - a direct required `path-deleted` row is emitted for `old_p`;
-   - `bash tests/discovery.sh review-exec` (both worktree and `--head` modes) refuses acceptance
-     until the `path-deleted` row and any triggered impact rows are dispositioned.
+   - `bash tests/discovery.sh review-exec` in all three modes — worktree (default), committed
+     (`--head`), and staged pre-commit (`--edge`, `git diff --cached`) — refuses acceptance with
+     `missing disposition` naming the omitted row ID until the `path-deleted` row and any
+     triggered impact rows are dispositioned.
 4. **No collateral behavior changes.**
    - Non-exempt renames (`old_p` → non-exempt `p`) continue emitting `(st, p, old_p)` (`path-renamed`).
    - Normal edits to exempt files (`M docs/cascade/goal.md`, untracked/added `.cascade/*`), copies
@@ -122,11 +128,11 @@ flowchart LR
 
 | ID | Observable evidence in tests/ac/t148_discovery_exempt_rename.sh |
 |---|---|
-| AC1 | In an installed copy (`install.sh --no-plugin`) where `docs/cascade/goal.md` did not exist at `diff_base` (asserting `git diff --name-status -M` reports `R*`), `git mv src/billing.py docs/cascade/goal.md` (`EXEC_EXEMPT`) causes `impact --diff` to emit a direct `path-deleted` row for `src/billing.py`, emit `new-law-path` for `D1` guarding `src/billing.py`, and change `diff_digest`; `review-exec` fails until `path-deleted` (and `new-law-path`) are dispositioned, and passes in both worktree and `--head` modes once dispositioned. |
-| AC2 | `git mv -f src/billing.py .cascade/moved.py` (`EXEC_EXEMPT_PREFIX`) and `git mv -f src/billing.py docs/cascade/05b-<slug>-execution-review.md` (`rev_path`) each emit `path-deleted` for `src/billing.py` in `impact --diff` and block `review-exec` until dispositioned. |
-| AC3 | After a send-back (`plan_base != diff_base`) where `docs/cascade/05b-<slug>-candidates.md` (in `gen_arts`) was added at `plan_base` (absent at `diff_base`), renaming a non-exempt tracked file (`src/same.py`) onto `docs/cascade/05b-<slug>-candidates.md` with identical bytes to `open_snap` (`git diff --name-status -M <diff_base>` reports `R*`) emits `path-deleted` for `src/same.py` in `impact --diff` instead of dropping it. |
-| AC4 | Normal exempt edits (`M docs/cascade/goal.md`, `A .cascade/tmp.txt`), copying a source file into an exempt path while keeping the source intact, and exempt-to-exempt renames (`git mv -f docs/cascade/goal.md .cascade/goal-old.md`) emit zero `path-deleted` rows. |
-| AC5 | Red twin: reverting `_changed_entries` in a temp installed copy to the pre-T148 `continue`-only filter silently drops AC1's `git mv` into `docs/cascade/goal.md` (zero `path-deleted` rows, `review-exec` falsely passes); `install.sh --no-plugin` ships the updated `tests/lib/discovery.py` and `tests/lib/affected.py` is unchanged. |
+| AC1 | In an installed copy (`install.sh --no-plugin`) where `docs/cascade/goal.md` did not exist at `diff_base` (asserting `git diff --name-status -M` reports `R*`), `git mv src/billing.py docs/cascade/goal.md` (`EXEC_EXEMPT`) causes `impact --diff` to emit a direct `path-deleted` row for `src/billing.py`, emit `new-law-path` for `D1` guarding `src/billing.py`, and change `diff_digest`; `review-exec` fails with `missing disposition` naming the omitted row ID when either `path-deleted` OR `new-law-path` is dropped, and passes once dispositioned across worktree, staged `--edge`, and `--head` modes. |
+| AC2 | `git mv -f src/billing.py .cascade/moved.py` (`EXEC_EXEMPT_PREFIX`) and `git mv src/billing.py docs/cascade/05b-<slug>-execution-review.md` (`rev_path`, verified both before writing the review and with a review appended while preserving `R*` similarity) each emit `path-deleted` for `src/billing.py` in `impact --diff` and block `review-exec` (`missing disposition` + row ID) until dispositioned. |
+| AC3 | After a send-back (`plan_base != diff_base`): (a) renaming a non-exempt tracked file (`src/same.py`) that still existed at `open_snap` onto an unchanged `gen_arts` path (`docs/cascade/05b-<slug>-candidates.md`) emits `path-deleted` and gates `review-exec`; (b) a file (`src/gen_moved.py`) already renamed into `gen_arts` during GENERATE (`old_p not in open_snap.files`) is NOT misattributed as deleted during EXECUTE. |
+| AC4 | Normal exempt edits (`M docs/cascade/goal.md`, `A .cascade/note.txt`), copying a source file into an exempt path while keeping the source intact, and exempt-to-exempt renames across all three exempt kinds (`goal.md` → `.cascade/`, `.cascade/` → `regress.md`, and `rev_path` → `.cascade/`) emit zero `path-deleted` rows. |
+| AC5 | Red twin (layout-independent via AST replacement of `_changed_entries`): reverting `_changed_entries` in a temp installed copy to the pre-T148 `continue`-only filter silently drops AC1's `git mv` into `docs/cascade/goal.md` (zero `path-deleted` rows, `review-exec` falsely passes); `install.sh --no-plugin` ships the updated `tests/lib/discovery.py` and `bash tests/affected.sh` succeeds. |
 
 ## Exclusions
 

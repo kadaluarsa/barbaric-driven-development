@@ -204,12 +204,14 @@
   so renaming (`R*`) a non-exempt tracked source file into an exempt path (such as `docs/cascade/goal.md`,
   `docs/cascade/05b-<slug>-execution-review.md`, or `.cascade/...`) hides the source file's deletion from
   `diff_digest`, `path-deleted`, and impact scanning. Fix `_changed_entries` so a rename (`st.startswith("R")`) from
-  a non-exempt `old_p` into an exempt `p` emits `("D", old_p, "")` instead of being dropped, while copies (`C*`) into
-  exempt paths and exempt-to-exempt renames remain skipped. Done when a frozen oracle proves `git mv` of a tracked
-  non-exempt source file into `EXEC_EXEMPT`, `EXEC_EXEMPT_PREFIX`, and `rev_path` emits `path-deleted` for `old_p`,
-  updates `diff_digest`, and makes `review-exec` block acceptance until dispositioned (with a red twin confirming the
-  pre-fix `_changed_entries` silently drops it), while copies into exempt paths and exempt-to-exempt renames stay
-  ignored, and `t145_discovery_execution.sh`, `mutants.sh`, `D1`, `lint.sh`, and `enforcement.sh` stay green.
+  a non-exempt `old_p` into an exempt `p` (or unchanged send-back `gen_arts` when `old_p` existed at `open_snap`)
+  emits `("D", old_p, "")` instead of being dropped, while non-rename exempt edits (defensively including `C*`) and
+  exempt-to-exempt renames remain skipped. Done when a frozen oracle proves `git mv` of a tracked non-exempt source
+  file into `EXEC_EXEMPT`, `EXEC_EXEMPT_PREFIX`, and `rev_path` emits `path-deleted` for `old_p` in `impact --diff`,
+  updates `diff_digest`, and makes `review-exec` (worktree, `--head`, and staged `--edge`) block acceptance until
+  dispositioned (with a red twin confirming the pre-fix `_changed_entries` silently drops it), while copies keeping
+  the source intact and exempt-to-exempt renames across all three exempt kinds stay ignored, and
+  `t145_discovery_execution.sh`, `mutants.sh`, `D1`, `lint.sh`, and `enforcement.sh` stay green.
 - t150-dependency-aware-test-selection: [feature] After t149. Read [t150](selective-validation-spec.md#t150).
   Print each enforcement check and regression line as selected, excluded or unknown for the hop diff, with a typed
   reason. Reuse the t66 hop base and the t144/t145 rows. Done when the t142 replay selects T68 and T69 for the correct

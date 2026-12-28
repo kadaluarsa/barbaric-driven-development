@@ -1272,8 +1272,6 @@ def validate_exec(target_snap: Snapshot, slug: str, plan_base: str, diff_base: s
     for k in disps:
         require(k in by_id, f"unknown disposition {k}")
     for r in imp["rows"]:
-        if r["confidence"] == "hint":
-            continue
         rid = r["id"]
         require(rid in disps, f"missing disposition {rid} ({r['rel']} {r['target']})")
         d = disps[rid]

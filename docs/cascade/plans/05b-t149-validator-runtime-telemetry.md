@@ -3,7 +3,7 @@
 ## Goal
 
 Deliver the [T149 contract](../05b-t149-validator-runtime-telemetry.md) by recording per-validator
-and per-enforcement-check runtime telemetry to a bounded local gitignored file
+and per-enforcement-check runtime telemetry to a bounded, gitignored, lock-protected local file
 (`.cascade/telemetry.tsv`) with a read-only median-sorted report (`bash tests/telemetry.sh`),
 keeping all loop/enforcement verdicts, exit codes, stdout, affected-law selection, and D1 prompt
 budget completely unchanged.
@@ -14,27 +14,34 @@ budget completely unchanged.
   archival, write the EXECUTE goal with the validators below, and confirm the T149 frozen oracle
   fails before implementation.
 - [ ] Add `tests/lib/telemetry.py` implementing:
-  - bounded local storage under `.cascade/telemetry.tsv` (5,000-line cap trimming oldest rows while
-    preserving the newest runs, never writing command output or environment values);
-  - `start`, `record`, and `finish` subcommands that record `ts_ms`, `run_id`, `kind`, `commit`,
-    `fingerprint`, `slice`, `check_id`, `result` (`pass`, `fail`, `skip`, `incomplete`, `complete`),
-    `duration_ms`, and `mode` (`alone`, `cached`, `batched`, `enforcement`, `setup`, `run`), computing
-    the `setup` row so `sum(check rows + setup row)` agrees with run wall time and leaving interrupted
-    runs visibly marked `incomplete`;
-  - fail-open error handling so an unwritable or missing `.cascade/` never alters exit status or
-    emits errors;
-  - read-only `report` subcommand grouping checks by `(kind, check_id, mode)` (never mixing cached,
-    batched, and alone times), sorting by median duration descending with sample and outcome counts,
-    and surfacing any incomplete runs.
+  - bounded local storage under `.cascade/telemetry.tsv` with 11 tab-separated fields (including
+    `parent_run_id` so nested `enforcement.sh` runs link to their parent `loop.sh` run), protected
+    by `fcntl.flock` on `.cascade/telemetry.lock` and atomic temp-file `os.replace` rewrites so
+    concurrent writers and `SIGKILL` never lose or corrupt rows;
+  - whole-run trimming at `MAX_LINES = 5000` (dropping oldest complete runs by `run_id` order so
+    run lifecycle rows stay intact), never recording command stdout/stderr or environment values;
+  - `start`, `record`, and `finish` subcommands that record true measured wall time on the `run`
+    row (never inflating `total_ms` to hide double-counting), compute `setup` as
+    `max(0, total_ms - checks_sum_ms)`, leave interrupted runs visibly marked `incomplete`, and
+    swallow write errors fail-open (Rule #7);
+  - read-only `report` subcommand grouping non-`run` rows by `(kind, check_id, mode)`, sorting by
+    median duration descending with sample/pass/fail/skip counts, reporting `INCOMPLETE` runs, and
+    clearly defining `SUMMARY` counts (counting runs with a `run` row while still including any
+    externally orphaned check rows in check medians).
 - [ ] Add `tests/telemetry.sh` thin read-only wrapper invoking `tests/lib/telemetry.py report`.
-- [ ] Instrument `tests/loop.sh` (best-effort fail-open, zero stdout/stderr change) to record
-  `start`, each goal validator with exact mode (`alone`, `cached`, `batched` with exact segment
-  wall-time split), and normal-exit `finish` with `setup` row.
-- [ ] Instrument `tests/enforcement.sh` (best-effort fail-open, zero stdout/stderr change) to record
-  `start`, each enforcement check (`T8`–`T96`, pass/fail/skip), and normal-exit `finish` with
-  `setup` row.
+- [ ] Instrument `tests/loop.sh` (best-effort fail-open, zero stdout/stderr change) to export
+  `BDD_TELEMETRY_PARENT` to validators, record `start`, each goal validator (`alone`, `cached`,
+  `batched` with exact segment wall-time split when `m >= 1` and a `gradle:batch-fallback#<from>`
+  `fail`/`batched` row when `m == 0`), and normal-exit `finish` with `setup` row.
+- [ ] Instrument `tests/enforcement.sh` (best-effort fail-open, zero stdout/stderr change) with
+  `start`, a pre-check mark before `T8` (so header/helper setup is charged to `enforcement:setup`
+  rather than `T8`), per-check `t()` and public `t_skip <ID> <msg>` helpers (resetting the timer
+  after each telemetry write so write overhead is not charged to the next check), and normal-exit
+  `finish`.
+- [ ] Add `.cascade/telemetry.tsv` and `.cascade/telemetry.lock` to `.gitignore` and `install.sh`
+  so both the pack repo and installed product repos gitignore telemetry files automatically.
 - [ ] Update `expected_install` in `tests/ac/t69_gradle_tuning.sh` to include `./tests/telemetry.sh`
-  and `./tests/lib/telemetry.py` (shipped automatically by `install.sh`).
+  and `./tests/lib/telemetry.py`.
 - [ ] Document `bash tests/telemetry.sh` and `.cascade/telemetry.tsv` in `USAGE.md`.
 - [ ] Author and commit `docs/cascade/05b-t149-validator-runtime-telemetry-execution-review.md`
   reconciling this slice's execution diff before acceptance.
@@ -45,7 +52,7 @@ No edits to `tests/ac/t149_validator_runtime_telemetry.sh`,
 `docs/cascade/05b-t149-validator-runtime-telemetry.oracle`,
 `docs/cascade/05b-t149-validator-runtime-telemetry.md`, `tests/lib/affected.py`,
 `.claude/hooks/seam.py` (D1), `tests/inv/*`, `.githooks/pre-commit`, `.claude/hooks/stop_guard.py`,
-`tests/lib/autopilot.py`, `install.sh`, or T150–T153 features.
+`tests/lib/autopilot.py`, or T150–T153 features.
 
 ## Definition of done
 
@@ -64,7 +71,7 @@ bash tests/enforcement.sh
 
 None. Keep `tests/lib/telemetry.py` concise and cohesive so `tests/mutants.sh` kills 100% of
 sampled mutations cleanly and `tests/ac/t149_validator_runtime_telemetry.sh` runs fast (<15s per
-invocation so 40 mutants finish in ~5–8 minutes!).
+invocation).
 
 ## Ask of you
 

@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
-# Frozen acceptance oracle for 05b t149-validator-runtime-telemetry.
+# Frozen acceptance oracle for 05b t149-validator-runtime-telemetry (v2, after C1–C10 critique).
 # Exercises installed copies (install.sh --no-plugin):
-#   AC1: slow vs fast median ordering, sample/pass/fail counts, failed check keeps time & fail result,
-#        no stdout/env leakage, gitignored .cascade/telemetry.tsv, strictly read-only report.
-#   AC2: mode separation (alone vs cached vs batched with exact segment time split), setup row sum
-#        agrees with total run wall time within tolerance.
+#   AC1: real install.sh .gitignore ignores telemetry.tsv & telemetry.lock (C2), slow vs fast median
+#        ordering, failed check keeps time & fail result, no stdout/env leakage, read-only report,
+#        true wall-time agreement vs external timer (C4).
+#   AC2: mode separation (alone vs cached vs batched + failed batch fallback C9), setup row sum
+#        agrees with stored total (+-150ms) and external wall time without double-counting (C4).
 #   AC3: interrupted run (SIGKILL mid-loop) visibly marked INCOMPLETE with completed check preserved.
-#   AC4: enforcement.sh per-check telemetry (pass/fail/skip + setup sum), unwritable .cascade/ leaves
-#        loop.sh and enforcement.sh stdout, verdicts, and exit codes identical (fail-open).
-#   AC5: 5000-line size bound trims oldest rows keeping newest, --kind/--mode filters, empty repo,
-#        malformed rows ignored cleanly.
-#   AC6: install.sh ships telemetry.sh & telemetry.py; affected.py, seam.py, pre-commit, stop_guard.py,
-#        autopilot.py untouched; USAGE.md documents T149.
+#   AC4: enforcement.sh per-check telemetry (pass/fail/t_skip C7, setup excluded from T8 C6,
+#        nested parent_run_id linked to parent loop C1), unwritable .cascade/ AND missing telemetry.py
+#        leave full normalized stdout+stderr, verdicts, and exit codes identical (C8).
+#   AC5: whole-run 5000-line cap preserving newest run lifecycle & SUMMARY semantics (C10), concurrent
+#        writers (flock + atomic replace C5) lose 0 rows, --kind/--mode filters, empty repo, malformed
+#        rows ignored cleanly.
+#   AC6: install.sh ships telemetry.sh & telemetry.py; root .gitignore ignores telemetry files;
+#        forward-compatible gate non-coupling check (C3); USAGE.md documents T149.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 python3 -B - <<'PY'
-import hashlib, os, re, shutil, signal, stat, subprocess, sys, tempfile, time
+import hashlib, os, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 source = Path.cwd()
@@ -29,11 +32,13 @@ def run(*args, ok=True, needle="", cwd=None, extra_env=None):
     e = dict(env)
     if extra_env:
         e.update(extra_env)
+    t0 = time.monotonic()
     p = subprocess.run(args, cwd=cwd or repo, env=e,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+    elapsed_ms = int((time.monotonic() - t0) * 1000)
     if (p.returncode == 0) != ok or (needle and needle not in p.stdout):
         sys.exit(f"FAIL {args} expected ok={ok} needle={needle!r}, got rc={p.returncode}:\n{p.stdout[-1200:]}")
-    return p.stdout
+    return p.stdout, elapsed_ms
 
 
 def git_commit(cwd, msg="fixture"):
@@ -48,12 +53,13 @@ def parse_tsv(path: Path):
         if not line.strip():
             continue
         parts = line.split("\t")
-        if len(parts) != 10:
-            sys.exit(f"FAIL malformed telemetry row ({len(parts)} cols): {line!r}")
+        if len(parts) != 11:
+            sys.exit(f"FAIL malformed telemetry row ({len(parts)} cols, expected 11): {line!r}")
         rows.append(dict(
             ts_ms=int(parts[0]), run_id=parts[1], kind=parts[2], commit=parts[3],
             fingerprint=parts[4], slice=parts[5], check_id=parts[6],
             result=parts[7], duration_ms=int(parts[8]), mode=parts[9],
+            parent_run_id=parts[10],
         ))
     return rows
 
@@ -100,6 +106,10 @@ def write_goal(cwd: Path, slug: str, validators: list[str]):
     (cwd / "docs/cascade/goal.md").write_text("\n".join(lines))
 
 
+def norm_out(text: str) -> str:
+    return re.sub(r"\(\d+s\)", "(Ns)", text)
+
+
 with tempfile.TemporaryDirectory() as tmp:
     installed = Path(tmp) / "installed"
     run("git", "init", "-q", str(installed), cwd=tmp)
@@ -110,19 +120,21 @@ with tempfile.TemporaryDirectory() as tmp:
         sys.exit("FAIL AC6 install.sh did not ship tests/telemetry.sh and tests/lib/telemetry.py")
 
     # =========================================================================
-    # Repo 1: Installed repo for AC1, AC2, AC3, AC4, AC5
+    # Repo 1: Installed repo using install.sh's REAL .gitignore (C2!)
     # =========================================================================
     repo = Path(tmp) / "repo"
     run("git", "init", "-q", str(repo), cwd=tmp)
     for folder in ("tests", ".githooks", ".claude/hooks"):
         shutil.copytree(installed / folder, repo / folder)
-    # Remove oracle so lightweight loop tests run directly
+    shutil.copy2(installed / ".gitignore", repo / ".gitignore")
     (repo / "tests/oracle.sh").unlink()
     (repo / "tests/lib/oracle.py").unlink()
-    (repo / ".gitignore").write_text(".cascade/\n")
     docs = repo / "docs/cascade"
     (docs / "laws").mkdir(parents=True)
-    (docs / "envelope.md").write_text("# Envelope\n\n## Laws\n\n<EDIT>\n</EDIT>\n\n## Settings\n\n<EDIT>\n- LOOP_CACHE_PATHS: app.txt :: bash check_cached.sh\n</EDIT>\n")
+    (docs / "envelope.md").write_text(
+        "# Envelope\n\n## Laws\n\n<EDIT>\n</EDIT>\n\n## Settings\n\n<EDIT>\n"
+        "- LOOP_CACHE_PATHS: app.txt :: bash check_cached.sh\n</EDIT>\n"
+    )
     (docs / "hop-state.md").write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: tele\n")
     (repo / "app.txt").write_text("v1\n")
     (repo / "check_cached.sh").write_text("#!/usr/bin/env bash\nsleep 0.25\n")
@@ -130,30 +142,36 @@ with tempfile.TemporaryDirectory() as tmp:
     git_commit(repo, "seed tele repo")
 
     # =========================================================================
-    # AC1: Slow vs fast ordering, failed check keeps time/result, no leaks, read-only report
+    # AC1: Slow vs fast ordering, failed check keeps time/result, no leaks,
+    #      real install.sh .gitignore (C2), read-only report, external wall time (C4)
     # =========================================================================
     slow_cmd = "sleep 0.45 && echo SECRET_OUT_TOKEN"
     fast_cmd = "true"
     fail_cmd = "sleep 0.25 && echo SECRET_FAIL_OUT && exit 1"
     write_goal(repo, "tele", [fast_cmd, slow_cmd])
-    run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 2/2", extra_env={"SECRET_ENV_KEY": "super-secret-xyz"})
-    run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 2/2", extra_env={"SECRET_ENV_KEY": "super-secret-xyz"})
+    _, ext1 = run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 2/2", extra_env={"SECRET_ENV_KEY": "super-secret-xyz"})
+    _, ext2 = run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 2/2", extra_env={"SECRET_ENV_KEY": "super-secret-xyz"})
 
     write_goal(repo, "tele", [fast_cmd, fail_cmd])
-    run("bash", "tests/loop.sh", cwd=repo, ok=False, needle="LOOP 1/2", extra_env={"SECRET_ENV_KEY": "super-secret-xyz"})
+    _, ext3 = run("bash", "tests/loop.sh", cwd=repo, ok=False, needle="LOOP 1/2", extra_env={"SECRET_ENV_KEY": "super-secret-xyz"})
 
     tfile = repo / ".cascade/telemetry.tsv"
     if not tfile.is_file():
         sys.exit("FAIL AC1 .cascade/telemetry.tsv was not created")
-    if ".cascade/telemetry.tsv" in run("git", "status", "--short", cwd=repo):
-        sys.exit("FAIL AC1 .cascade/telemetry.tsv is not gitignored")
+    # C2: verify install.sh's actual .gitignore ignores BOTH telemetry.tsv and telemetry.lock!
+    st_out, _ = run("git", "status", "--short", cwd=repo)
+    if ".cascade/telemetry" in st_out:
+        sys.exit(f"FAIL AC1 C2 .cascade/telemetry files are not gitignored by install.sh .gitignore:\n{st_out}")
+    run("git", "check-ignore", "-q", ".cascade/telemetry.tsv", cwd=repo)
+    run("git", "check-ignore", "-q", ".cascade/telemetry.lock", cwd=repo)
+
     raw_tsv = tfile.read_text(encoding="utf-8")
     for leak in ("SECRET_OUT_TOKEN", "SECRET_FAIL_OUT", "super-secret-xyz"):
         if leak in raw_tsv:
             sys.exit(f"FAIL AC1 telemetry leaked {leak!r}")
 
     sha_before = hashlib.sha256(tfile.read_bytes()).hexdigest()
-    rep1 = run("bash", "tests/telemetry.sh", "--root", str(repo), cwd=repo)
+    rep1, _ = run("bash", "tests/telemetry.sh", "--root", str(repo), cwd=repo)
     sha_after = hashlib.sha256(tfile.read_bytes()).hexdigest()
     if sha_before != sha_after:
         sys.exit("FAIL AC1 tests/telemetry.sh modified .cascade/telemetry.tsv")
@@ -174,17 +192,22 @@ with tempfile.TemporaryDirectory() as tmp:
         sys.exit(f"FAIL AC1 failed check did not preserve time/result: {fail_c}")
     if inc1 or not sum1 or (sum1["runs"], sum1["complete"], sum1["incomplete"]) != (3, 3, 0):
         sys.exit(f"FAIL AC1 unexpected summary/incompletes: sum={sum1} inc={inc1}")
-    print("PASS  AC1  slow>fast ordering, failed check time+result, no stdout/env leak, read-only report")
+    # C4: verify run totals agree with external wall-clock measurements!
+    ac1_run_rows = [r for r in parse_tsv(tfile) if r["mode"] == "run"]
+    for rr, ext_ms in zip(ac1_run_rows, (ext1, ext2, ext3)):
+        if abs(rr["duration_ms"] - ext_ms) > 1500:
+            sys.exit(f"FAIL AC1 C4 stored run duration={rr['duration_ms']}ms disagrees with external={ext_ms}ms")
+    print("PASS  AC1  real .gitignore, slow>fast, fail time+result, no leaks, read-only, wall-time match")
 
     # =========================================================================
-    # AC2: Mode separation (alone vs cached vs batched) + setup row sum agreement
+    # AC2: Mode separation (alone vs cached vs batched + failed batch fallback C9)
+    #      + non-tautological sum vs stored total AND external wall time (C4)
     # =========================================================================
-    # 2a: cached mode (run twice with BDD_LOOP_CACHE=on; 1st = alone, 2nd = cached)
     write_goal(repo, "tele", ["bash check_cached.sh"])
-    run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 1/1", extra_env={"BDD_LOOP_CACHE": "on"})
-    run("bash", "tests/loop.sh", cwd=repo, needle="(cached)", extra_env={"BDD_LOOP_CACHE": "on"})
+    _, ext_c1 = run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 1/1", extra_env={"BDD_LOOP_CACHE": "on"})
+    _, ext_c2 = run("bash", "tests/loop.sh", cwd=repo, needle="(cached)", extra_env={"BDD_LOOP_CACHE": "on"})
 
-    # 2b: batched Gradle mode (synthetic ./gradlew proving 2 consecutive lines in 1 build)
+    # 2b: successful batched Gradle build proving 2 consecutive lines in 1 build (~300ms)
     gradlew = repo / "gradlew"
     gradlew.write_text(
         "#!/usr/bin/env bash\n"
@@ -192,6 +215,7 @@ with tempfile.TemporaryDirectory() as tmp:
         '  printf ":a\\ta\\t\\n:b\\tb\\t\\n" > "$BDD_AFFECTED_OUT"; exit 0\n'
         "fi\n"
         "sleep 0.30\n"
+        'if [[ -f fail_batch.flag && "$*" == *":a:test"* && "$*" == *":b:test"* ]]; then exit 1; fi\n'
         "mkdir -p a/build/test-results/test b/build/test-results/test\n"
         'printf \'<testsuite tests="1" failures="0" errors="0" skipped="0"/>\\n\' > a/build/test-results/test/TEST-a.xml\n'
         'printf \'<testsuite tests="1" failures="0" errors="0" skipped="0"/>\\n\' > b/build/test-results/test/TEST-b.xml\n'
@@ -200,25 +224,34 @@ with tempfile.TemporaryDirectory() as tmp:
     gradlew.chmod(0o755)
     (repo / "a").mkdir(); (repo / "b").mkdir()
     write_goal(repo, "tele", ["./gradlew :a:test", "./gradlew :b:test"])
-    run("bash", "tests/loop.sh", cwd=repo, needle="proven in 1 gradle build",
-        extra_env={"BDD_LOOP_RUNNER": "auto", "BDD_GRADLE_TUNING": "off"})
+    _, ext_b1 = run("bash", "tests/loop.sh", cwd=repo, needle="proven in 1 gradle build",
+                    extra_env={"BDD_LOOP_RUNNER": "auto", "BDD_GRADLE_TUNING": "off"})
 
-    rep2 = run("bash", "tests/telemetry.sh", "--root", str(repo), cwd=repo)
+    # 2c: C9 — failed shared Gradle batch (m == 0) records gradle:batch-fallback#0 (fail, batched) instead of hiding in setup!
+    (repo / "fail_batch.flag").write_text("1\n")
+    _, ext_b2 = run("bash", "tests/loop.sh", cwd=repo, needle="LOOP 2/2",
+                    extra_env={"BDD_LOOP_RUNNER": "auto", "BDD_GRADLE_TUNING": "off"})
+    (repo / "fail_batch.flag").unlink()
+
+    rep2, _ = run("bash", "tests/telemetry.sh", "--root", str(repo), cwd=repo)
     checks2, _, _ = parse_report(rep2)
     cached_alone = [c for c in checks2 if c["check_id"] == "bash check_cached.sh" and c["mode"] == "alone"]
     cached_hit = [c for c in checks2 if c["check_id"] == "bash check_cached.sh" and c["mode"] == "cached"]
-    batched_rows = [c for c in checks2 if c["mode"] == "batched" and c["check_id"] in ("./gradlew :a:test", "./gradlew :b:test")]
+    batched_ok = [c for c in checks2 if c["mode"] == "batched" and c["check_id"] in ("./gradlew :a:test", "./gradlew :b:test")]
+    batched_fb = [c for c in checks2 if c["mode"] == "batched" and c["check_id"].startswith("gradle:batch-fallback#")]
     if len(cached_alone) != 1 or len(cached_hit) != 1:
         sys.exit(f"FAIL AC2 cached mode was not kept separate from alone: {checks2}")
-    if len(batched_rows) != 2 or not all(r["passed"] == 1 for r in batched_rows):
+    if len(batched_ok) != 2 or not all(r["passed"] == 1 for r in batched_ok):
         sys.exit(f"FAIL AC2 batched Gradle rows missing or wrong mode: {checks2}")
+    if len(batched_fb) != 1 or batched_fb[0]["failed"] != 1 or batched_fb[0]["median_ms"] < 200:
+        sys.exit(f"FAIL AC2 C9 failed Gradle batch fallback not recorded as batched fail row: {checks2}")
 
-    # Verify sum(check rows + setup row) agrees with run wall time within +-150ms for EVERY completed run
     all_rows = parse_tsv(tfile)
     by_run = {}
     for r in all_rows:
         by_run.setdefault(r["run_id"], []).append(r)
-    for rid, rlist in by_run.items():
+    ext_map = [ext1, ext2, ext3, ext_c1, ext_c2, ext_b1, ext_b2]
+    for (rid, rlist), ext_ms in zip(by_run.items(), ext_map):
         run_rows = [r for r in rlist if r["mode"] == "run"]
         setup_rows = [r for r in rlist if r["mode"] == "setup"]
         other_rows = [r for r in rlist if r["mode"] != "run"]
@@ -230,28 +263,28 @@ with tempfile.TemporaryDirectory() as tmp:
         sum_ms = sum(r["duration_ms"] for r in other_rows)
         if abs(total_ms - sum_ms) > 150:
             sys.exit(f"FAIL AC2 run {rid} sum={sum_ms}ms disagrees with total={total_ms}ms")
-    print("PASS  AC2  alone/cached/batched modes separated; setup row sum agrees with run wall time")
+        if abs(total_ms - ext_ms) > 1500:
+            sys.exit(f"FAIL AC2 C4 run {rid} total={total_ms}ms disagrees with external={ext_ms}ms (possible double-counting)")
+    print("PASS  AC2  alone/cached/batched + failed batch fallback separated; sum & external wall-time agree")
 
     # =========================================================================
     # AC3: Interrupted run (SIGKILL mid-loop) visibly marked INCOMPLETE
     # =========================================================================
     marker = repo / ".cascade/step1.done"
     write_goal(repo, "tele", [f"touch {marker}", "sleep 20"])
-    e3 = dict(env)
-    proc = subprocess.Popen(["bash", "tests/loop.sh"], cwd=repo, env=e3,
+    proc = subprocess.Popen(["bash", "tests/loop.sh"], cwd=repo, env=dict(env),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     deadline = time.time() + 15
     while time.time() < deadline and not marker.exists():
         time.sleep(0.05)
-    time.sleep(0.35)  # allow check 1 telemetry row to flush
+    time.sleep(0.35)
     os.killpg(proc.pid, signal.SIGKILL)
     proc.wait(timeout=10)
-    # Clean stale lock if any before next tests
     lock_dir = repo / ".git/cascade-loop.lock"
     if lock_dir.exists():
         shutil.rmtree(lock_dir)
 
-    rep3 = run("bash", "tests/telemetry.sh", "--root", str(repo), cwd=repo)
+    rep3, _ = run("bash", "tests/telemetry.sh", "--root", str(repo), cwd=repo)
     _, inc3, sum3 = parse_report(rep3)
     if len(inc3) != 1 or inc3[0]["kind"] != "loop" or inc3[0]["completed_checks"] < 1:
         sys.exit(f"FAIL AC3 interrupted run not reported as INCOMPLETE with completed check: {rep3}")
@@ -260,28 +293,31 @@ with tempfile.TemporaryDirectory() as tmp:
     print("PASS  AC3  interrupted loop run visibly marked INCOMPLETE with completed check preserved")
 
     # =========================================================================
-    # AC4: Enforcement per-check telemetry + unwritable .cascade/ fail-open
+    # AC4: Enforcement per-check telemetry (C1 parent_run_id, C6 setup split,
+    #      C7 public t_skip) + unwritable .cascade/ AND missing telemetry.py (C8)
     # =========================================================================
     enf_src = (installed / "tests/enforcement.sh").read_text(encoding="utf-8").splitlines()
     t8_idx = next(i for i, l in enumerate(enf_src) if l.startswith("# ---- T8 / T9"))
     t11_idx = next(i for i, l in enumerate(enf_src) if l.startswith("# ---- T11 "))
     tail_idx = next(i for i, l in enumerate(enf_src) if l.startswith('if [[ "$fail" -ne 0 ]]'))
     mini_enf = repo / "tests/mini_enforcement.sh"
+    # Inject a 0.30s header setup pause before T8 to prove C6 charges setup to enforcement:setup, NOT T8!
     mini_body = (
         enf_src[:t8_idx]
+        + ["sleep 0.30"]
+        + ["_enf_mark"]
         + enf_src[t8_idx:t11_idx]
         + ['t T_SYNTH_FAIL 0 "synthetic fail check"']
-        + ['echo "SKIP  T_SYNTH_SKIP  synthetic skip"']
-        + ['_enf_skip T_SYNTH_SKIP']
+        + ['t_skip T_SYNTH_SKIP "synthetic skip"']
         + enf_src[tail_idx:]
     )
     mini_enf.write_text("\n".join(mini_body) + "\n", encoding="utf-8")
     mini_enf.chmod(0o755)
-    out_enf = run("bash", "tests/mini_enforcement.sh", cwd=repo, ok=False, needle="FAIL  T_SYNTH_FAIL")
-    if "PASS  T8 " not in out_enf or "PASS  T9 " not in out_enf or "PASS  T10 " not in out_enf:
-        sys.exit(f"FAIL AC4 mini_enforcement did not preserve T8-T10 PASS lines:\n{out_enf}")
+    # Run mini_enforcement.sh INSIDE tests/loop.sh so C1 parent_run_id linking is exercised end-to-end!
+    write_goal(repo, "tele", ["bash tests/mini_enforcement.sh"])
+    _, ext_enf = run("bash", "tests/loop.sh", cwd=repo, ok=False, needle="FAIL  bash tests/mini_enforcement.sh")
 
-    rep_enf = run("bash", "tests/telemetry.sh", "--root", str(repo), "--kind", "enforcement", cwd=repo)
+    rep_enf, _ = run("bash", "tests/telemetry.sh", "--root", str(repo), "--kind", "enforcement", cwd=repo)
     enf_checks, enf_inc, enf_sum = parse_report(rep_enf)
     enf_by_id = {c["check_id"]: c for c in enf_checks}
     for tid, want in [("T8", (1, 0, 0)), ("T9", (1, 0, 0)), ("T10", (1, 0, 0)),
@@ -291,90 +327,139 @@ with tempfile.TemporaryDirectory() as tmp:
         c = enf_by_id[tid]
         if (c["passed"], c["failed"], c["skipped"]) != want or c["mode"] != "enforcement":
             sys.exit(f"FAIL AC4 wrong enforcement stats for {tid}: {c}")
+    if "enforcement:setup" not in enf_by_id or enf_by_id["enforcement:setup"]["median_ms"] < 200:
+        sys.exit(f"FAIL AC4 C6 pre-T8 setup pause was not attributed to enforcement:setup: {enf_by_id}")
     if enf_inc or not enf_sum or enf_sum["complete"] != 1:
         sys.exit(f"FAIL AC4 enforcement run summary wrong: {enf_sum} inc={enf_inc}")
-    # Verify enforcement setup + checks sum agrees with enforcement:run total
-    enf_rows = [r for r in parse_tsv(tfile) if r["kind"] == "enforcement"]
+
+    all_after_enf = parse_tsv(tfile)
+    enf_rows = [r for r in all_after_enf if r["kind"] == "enforcement"]
+    loop_run_ids = {r["run_id"] for r in all_after_enf if r["kind"] == "loop" and r["mode"] == "run"}
     enf_run_row = next(r for r in enf_rows if r["mode"] == "run")
+    if enf_run_row["parent_run_id"] not in loop_run_ids:
+        sys.exit(f"FAIL AC4 C1 nested enforcement run did not link parent_run_id to loop run: {enf_run_row}")
     enf_sum_ms = sum(r["duration_ms"] for r in enf_rows if r["mode"] != "run")
     if abs(enf_run_row["duration_ms"] - enf_sum_ms) > 150:
         sys.exit(f"FAIL AC4 enforcement sum={enf_sum_ms}ms disagrees with total={enf_run_row['duration_ms']}ms")
 
-    # Unwritable .cascade/ leaves loop.sh and enforcement.sh verdicts + stdout identical
+    # C8: Full normalized stdout+stderr parity under (a) unwritable .cascade/ AND (b) missing telemetry.py!
     ro_repo = Path(tmp) / "ro-repo"
     shutil.copytree(repo, ro_repo)
     write_goal(ro_repo, "tele", ["true", "echo ok"])
-    # Capture baseline stdout with writable .cascade/
-    base_loop_out = run("bash", "tests/loop.sh", cwd=ro_repo, needle="LOOP 2/2")
-    # Now make .cascade/ and telemetry.tsv read-only
+    base_loop_out, _ = run("bash", "tests/loop.sh", cwd=ro_repo, needle="LOOP 2/2")
+    base_enf_out, _ = run("bash", "tests/mini_enforcement.sh", cwd=ro_repo, ok=False, needle="FAIL  T_SYNTH_FAIL")
+
     ro_tfile = ro_repo / ".cascade/telemetry.tsv"
+    ro_lfile = ro_repo / ".cascade/telemetry.lock"
     ro_tfile.chmod(0o444)
+    if ro_lfile.exists():
+        ro_lfile.chmod(0o444)
     (ro_repo / ".cascade").chmod(0o555)
     try:
-        ro_loop_out = run("bash", "tests/loop.sh", cwd=ro_repo, needle="LOOP 2/2")
-        if "Traceback" in ro_loop_out or "PermissionError" in ro_loop_out or "telemetry" in ro_loop_out.lower():
-            sys.exit(f"FAIL AC4 unwritable .cascade/ leaked telemetry error:\n{ro_loop_out}")
-        # Verdict lines must match
-        norm = lambda s: [l for l in s.splitlines() if l.startswith(("PASS ", "FAIL ", "LOOP ", "Hop edge."))]
-        if norm(base_loop_out) != norm(ro_loop_out):
-            sys.exit(f"FAIL AC4 unwritable .cascade/ changed loop verdict:\n{base_loop_out}\n---\n{ro_loop_out}")
-        ro_enf_out = run("bash", "tests/mini_enforcement.sh", cwd=ro_repo, ok=False, needle="FAIL  T_SYNTH_FAIL")
-        if "Traceback" in ro_enf_out or "PermissionError" in ro_enf_out:
-            sys.exit(f"FAIL AC4 unwritable .cascade/ leaked error in enforcement.sh:\n{ro_enf_out}")
+        ro_loop_out, _ = run("bash", "tests/loop.sh", cwd=ro_repo, needle="LOOP 2/2")
+        ro_enf_out, _ = run("bash", "tests/mini_enforcement.sh", cwd=ro_repo, ok=False, needle="FAIL  T_SYNTH_FAIL")
+        if norm_out(base_loop_out) != norm_out(ro_loop_out):
+            sys.exit(f"FAIL AC4 C8 unwritable .cascade/ changed loop.sh output:\n{base_loop_out}\n---\n{ro_loop_out}")
+        if norm_out(base_enf_out) != norm_out(ro_enf_out):
+            sys.exit(f"FAIL AC4 C8 unwritable .cascade/ changed enforcement.sh output:\n{base_enf_out}\n---\n{ro_enf_out}")
     finally:
         (ro_repo / ".cascade").chmod(0o755)
         ro_tfile.chmod(0o644)
-    print("PASS  AC4  enforcement.sh per-check telemetry & unwritable .cascade/ fail-open verified")
+        if ro_lfile.exists():
+            ro_lfile.chmod(0o644)
+
+    # Missing tests/lib/telemetry.py must also leave full stdout+stderr & exit codes identical!
+    (ro_repo / "tests/lib/telemetry.py").unlink()
+    miss_loop_out, _ = run("bash", "tests/loop.sh", cwd=ro_repo, needle="LOOP 2/2")
+    miss_enf_out, _ = run("bash", "tests/mini_enforcement.sh", cwd=ro_repo, ok=False, needle="FAIL  T_SYNTH_FAIL")
+    if norm_out(base_loop_out) != norm_out(miss_loop_out):
+        sys.exit(f"FAIL AC4 C8 missing telemetry.py changed loop.sh output:\n{base_loop_out}\n---\n{miss_loop_out}")
+    if norm_out(base_enf_out) != norm_out(miss_enf_out):
+        sys.exit(f"FAIL AC4 C8 missing telemetry.py changed enforcement.sh output:\n{base_enf_out}\n---\n{miss_enf_out}")
+    print("PASS  AC4  nested enforcement telemetry (parent_run_id/setup/t_skip) & full fail-open parity verified")
 
     # =========================================================================
-    # AC5: 5000-line cap, --mode filter, empty repo, malformed lines ignored
+    # AC5: Whole-run 5000-line cap (C10), concurrent writers (C5), filters, empty, malformed
     # =========================================================================
     cap_repo = Path(tmp) / "cap-repo"
     (cap_repo / ".cascade").mkdir(parents=True)
-    # Seed 5050 lines + 2 malformed lines
-    seed_lines = [
-        f"{1000 + i}\trun-{i}\tloop\t{'a'*40}\tfp\ts\tchk-{i}\tpass\t10\talone"
-        for i in range(5050)
-    ] + ["bad-malformed-line", "1\t2\t3"]
+    # Seed 2520 complete 2-row runs (= 5040 rows) so whole-run trim drops oldest whole runs cleanly
+    seed_lines = []
+    for i in range(2520):
+        rid = f"run-{i:04d}"
+        seed_lines.append(f"{1000+i}\t{rid}\tloop\t{'a'*40}\tfp\ts\tloop:run\tpass\t10\trun\t-")
+        seed_lines.append(f"{1000+i}\t{rid}\tloop\t{'a'*40}\tfp\ts\tchk-{i}\tpass\t10\talone\t-")
     cap_file = cap_repo / ".cascade/telemetry.tsv"
     cap_file.write_text("\n".join(seed_lines) + "\n", encoding="utf-8")
     run(sys.executable, "-B", str(installed / "tests/lib/telemetry.py"),
-        "record", str(cap_repo), "run-newest", "loop", "b" * 40, "fp", "s", "chk-newest", "pass", "999", "alone",
-        cwd=cap_repo)
+        "start", str(cap_repo), "run-newest", "loop", "b" * 40, "fp", "s", "-", cwd=cap_repo)
+    run(sys.executable, "-B", str(installed / "tests/lib/telemetry.py"),
+        "record", str(cap_repo), "run-newest", "loop", "b" * 40, "fp", "s", "chk-newest", "pass", "999", "alone", "-", cwd=cap_repo)
+    run(sys.executable, "-B", str(installed / "tests/lib/telemetry.py"),
+        "finish", str(cap_repo), "run-newest", "loop", "b" * 40, "fp", "s", "pass", "1005", "-", cwd=cap_repo)
     kept = cap_file.read_text(encoding="utf-8").splitlines()
     if len(kept) > 5000:
         sys.exit(f"FAIL AC5 telemetry.tsv exceeded 5000-line bound: {len(kept)}")
-    if "chk-newest" not in kept[-1] or any(l.startswith("1000\t") for l in kept):
-        sys.exit("FAIL AC5 trimming did not drop oldest rows while retaining newest")
-    # Report ignores malformed lines cleanly and filters by --mode
-    cap_file.write_text(cap_file.read_text(encoding="utf-8") + "corrupt\tline\n", encoding="utf-8")
-    rep_cap = run("bash", str(installed / "tests/telemetry.sh"), "--root", str(cap_repo), "--mode", "alone", cwd=cap_repo)
-    c_cap, _, _ = parse_report(rep_cap)
-    if not c_cap or c_cap[0]["check_id"] != "chk-newest":
-        sys.exit(f"FAIL AC5 newest slowest check not first or malformed row crashed report: {rep_cap[:400]}")
+    if any(l.startswith("1000\t") for l in kept) or not any("run-newest" in l for l in kept):
+        sys.exit("FAIL AC5 whole-run trim did not drop oldest run while retaining newest")
+    # Every surviving run must still have its run row intact (no half-trimmed runs, C10!)
+    kept_rows = parse_tsv(cap_file)
+    kept_rids = {r["run_id"] for r in kept_rows}
+    kept_run_rids = {r["run_id"] for r in kept_rows if r["mode"] == "run"}
+    if kept_rids != kept_run_rids:
+        sys.exit(f"FAIL AC5 C10 trimming orphaned check rows from their run row: {len(kept_rids - kept_run_rids)} orphans")
+
+    # Add one malformed line and one externally orphaned check row -> report ignores malformed, includes orphan median, counts SUMMARY by run rows
+    cap_file.write_text(
+        cap_file.read_text(encoding="utf-8")
+        + "corrupt\tline\n"
+        + f"999999\torphan-run\tloop\t{'c'*40}\tfp\ts\tchk-orphan\tpass\t500\talone\t-\n",
+        encoding="utf-8",
+    )
+    rep_cap, _ = run("bash", str(installed / "tests/telemetry.sh"), "--root", str(cap_repo), "--mode", "alone", cwd=cap_repo)
+    c_cap, inc_cap, sum_cap = parse_report(rep_cap)
+    if not c_cap or c_cap[0]["check_id"] != "chk-newest" or not any(c["check_id"] == "chk-orphan" for c in c_cap):
+        sys.exit(f"FAIL AC5 newest/orphan check missing from report: {rep_cap[:400]}")
+    if inc_cap or not sum_cap or sum_cap["runs"] != len(kept_run_rids) or sum_cap["incomplete"] != 0:
+        sys.exit(f"FAIL AC5 C10 SUMMARY miscounted runs/orphans: sum={sum_cap} expected={len(kept_run_rids)}")
+
+    # C5: Concurrent writers (2 parallel processes writing 30 rows each -> 0 lost, 0 corrupted)
+    conc_repo = Path(tmp) / "conc-repo"
+    (conc_repo / ".cascade").mkdir(parents=True)
+    worker = (
+        "import subprocess, sys\n"
+        "tel, root, tag = sys.argv[1:4]\n"
+        "for i in range(30):\n"
+        "    subprocess.check_call([sys.executable, '-B', tel, 'record', root, f'r-{tag}', 'loop', 'a'*40, 'fp', 's', f'c-{tag}-{i}', 'pass', '5', 'alone', '-'])\n"
+    )
+    p1 = subprocess.Popen([sys.executable, "-B", "-c", worker, str(installed / "tests/lib/telemetry.py"), str(conc_repo), "w1"])
+    p2 = subprocess.Popen([sys.executable, "-B", "-c", worker, str(installed / "tests/lib/telemetry.py"), str(conc_repo), "w2"])
+    if p1.wait(timeout=30) != 0 or p2.wait(timeout=30) != 0:
+        sys.exit("FAIL AC5 C5 concurrent writer process failed")
+    conc_rows = parse_tsv(conc_repo / ".cascade/telemetry.tsv")
+    if len(conc_rows) != 60 or len({r["check_id"] for r in conc_rows}) != 60:
+        sys.exit(f"FAIL AC5 C5 concurrent writers lost or corrupted rows: got {len(conc_rows)} rows")
 
     empty_dir = Path(tmp) / "empty-dir"
     empty_dir.mkdir()
     run("bash", str(installed / "tests/telemetry.sh"), "--root", str(empty_dir), cwd=empty_dir, needle="TELEMETRY empty")
-    print("PASS  AC5  5000-line cap, --mode filter, empty repo, malformed-row resilience verified")
+    print("PASS  AC5  whole-run 5000-line cap, concurrent writers, filters, empty, malformed resilience verified")
 
     # =========================================================================
-    # AC6: Protected files untouched & USAGE.md documents T149
+    # AC6: Root .gitignore, forward-compatible non-coupling (C3), USAGE.md
     # =========================================================================
-    expected_sha = {
-        "tests/lib/affected.py": "1c1c4480ad2a88fe15ae397538775395636ed18c78f3ae771a304bd67fd90eb5",
-        ".claude/hooks/seam.py": "b024c9a1c67d0210ccb394ae860dd7dfdb7a055c44b17ada895b37e6e906024d",
-        ".githooks/pre-commit": "9fb904b7216bd3daf15a27efa7a41935513dc0c50e6df9737c8a818bad9189d2",
-        ".claude/hooks/stop_guard.py": "74d22cf57f8a31523c0adbe6710c5421d494fefcadff92922195cf88634254c1",
-        "tests/lib/autopilot.py": "70ae17b951fe1ff026d1d2940237c74161930f1a9ec0e5aa6e3d8fb340ac8136",
-    }
-    for rel, want in expected_sha.items():
-        got = hashlib.sha256((source / rel).read_bytes()).hexdigest()
-        if got != want:
-            sys.exit(f"FAIL AC6 {rel} was modified: expected {want}, got {got}")
+    root_gi = (source / ".gitignore").read_text(encoding="utf-8")
+    for pat in (".cascade/telemetry.tsv", ".cascade/telemetry.lock"):
+        if pat not in root_gi.splitlines():
+            sys.exit(f"FAIL AC6 C2 root .gitignore missing {pat!r}")
+    for gate in ("tests/lib/affected.py", ".claude/hooks/seam.py", ".githooks/pre-commit",
+                 ".claude/hooks/stop_guard.py", "tests/lib/autopilot.py"):
+        txt = (source / gate).read_text(encoding="utf-8")
+        if "telemetry.tsv" in txt or "telemetry.py" in txt:
+            sys.exit(f"FAIL AC6 gate {gate} must never read telemetry (Rule #7)")
     usage = (source / "USAGE.md").read_text(encoding="utf-8")
     for term in ("tests/telemetry.sh", ".cascade/telemetry.tsv"):
         if term not in usage:
             sys.exit(f"FAIL AC6 USAGE.md missing {term!r}")
-    print("PASS  AC6  install.sh ships telemetry, protected files untouched, USAGE.md documented")
+    print("PASS  AC6  install.sh ships telemetry, root .gitignore updated, gates decoupled, USAGE.md documented")
 PY

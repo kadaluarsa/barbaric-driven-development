@@ -207,3 +207,6 @@ REGRESS: bash tests/ac/t144_discovery_impact.sh
 
 ### t145-law-discovery-execution
 REGRESS: bash tests/ac/t145_discovery_execution.sh
+
+### t149-validator-runtime-telemetry
+REGRESS: bash tests/ac/t149_validator_runtime_telemetry.sh

@@ -1066,9 +1066,13 @@ def _changed_entries(diff_base: str, plan_base: str, target_snap: Snapshot, open
                  f"docs/cascade/05b-{slug}.oracle", f"docs/cascade/05b-{slug}-critique.md",
                  f"docs/cascade/05b-{slug}-candidates.md"} | _oracle_paths(open_snap, slug))
     base_snap = Snapshot(diff_base)
+    def _is_exempt(path: str) -> bool:
+        return path == rev_path or path in EXEC_EXEMPT or path.startswith(EXEC_EXEMPT_PREFIX)
     out: list[tuple[str, str, str]] = []
     for st, p, old_p in entries:
-        if p == rev_path or p in EXEC_EXEMPT or p.startswith(EXEC_EXEMPT_PREFIX):
+        if _is_exempt(p):
+            if st.startswith("R") and not _is_exempt(old_p):
+                out.append(("D", old_p, ""))
             continue
         if STATE not in target_snap.files and p == ENVELOPE and st == "M":
             bm, bb = _target_mode_bytes(base_snap, ENVELOPE)
@@ -1076,6 +1080,8 @@ def _changed_entries(diff_base: str, plan_base: str, target_snap: Snapshot, open
             if bm == tm and _strip_hop_fields(bb.decode(errors="replace")) == _strip_hop_fields(tb.decode(errors="replace")):
                 continue
         if plan_base != diff_base and p in gen_arts and _target_mode_bytes(open_snap, p) == _target_mode_bytes(target_snap, p):
+            if st.startswith("R") and old_p in open_snap.files and not _is_exempt(old_p):
+                out.append(("D", old_p, ""))
             continue
         out.append((st, p, old_p))
     out.sort(key=lambda e: (e[1], e[0], e[2]))

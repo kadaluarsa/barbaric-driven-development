@@ -36,10 +36,10 @@ class _RepoView:
         self.root, self.rev = root, rev
         self._texts: dict[str, str | None] = {}
         self._edges: dict[str, tuple[list[tuple[str, str]], list[str]]] = {}
-        self._tree_files: set[str] | None = None
-        if rev:
-            p = _git(root, "ls-tree", "-r", "--name-only", "-z", rev)
-            self._tree_files = {t.decode("utf-8", errors="surrogateescape") for t in p.stdout.split(b"\0") if t}
+        self._tree_files: set[str] | None = (
+            {t.decode("utf-8", errors="surrogateescape") for t in _git(root, "ls-tree", "-r", "--name-only", "-z", rev).stdout.split(b"\0") if t}
+            if rev else None
+        )
 
     def read_text(self, rel: str) -> str | None:
         if rel not in self._texts:
@@ -159,13 +159,10 @@ def _script_edges(view: _RepoView, rel: str, install_payload: list[str]) -> tupl
     if rel in view._edges:
         return view._edges[rel]
     if rel == "install.sh":
-        res = ([(p, "install.sh:1") for p in install_payload], [])
-        view._edges[rel] = res
-        return res
+        return view._edges.setdefault(rel, ([(p, "install.sh:1") for p in install_payload], []))
     text = view.read_text(rel)
     if text is None:
-        view._edges[rel] = ([], [])
-        return [], []
+        return view._edges.setdefault(rel, ([], []))
     edges: list[tuple[str, str]] = []
     unresolved: list[str] = []
     if rel.endswith(".py"):
@@ -190,8 +187,7 @@ def _script_edges(view: _RepoView, rel: str, install_payload: list[str]) -> tupl
             for hit in REPO_PATH_RE.findall(ln):
                 if hit != rel:
                     edges.append((hit, f"{rel}:{lno}"))
-        view._edges[rel] = (edges, unresolved)
-        return edges, unresolved
+        return view._edges.setdefault(rel, (edges, unresolved))
 
     assigned = set(re.findall(r"(?:^|\s)([A-Z][A-Z0-9_]{2,})=", text, re.M))
     for lno, ln in enumerate(text.splitlines(), 1):
@@ -202,9 +198,8 @@ def _script_edges(view: _RepoView, rel: str, install_payload: list[str]) -> tupl
             if hit != rel:
                 edges.append((hit, f"{rel}:{lno}"))
         for m in CP_DIR_RE.finditer(ln):
-            d = m.group(1).rstrip("/")
-            if d == "lib":
-                d = "tests/lib"
+            raw_d = m.group(1).rstrip("/")
+            d = "tests/lib" if raw_d == "lib" else raw_d
             if d in ("tests/lib", ".githooks", ".claude/hooks", ".claude/commands", "commands", "tests"):
                 edges.append((d + "/", f"{rel}:{lno}"))
         for m in FOR_COPY_RE.finditer(ln):
@@ -215,8 +210,7 @@ def _script_edges(view: _RepoView, rel: str, install_payload: list[str]) -> tupl
             var = m.group(1)
             if var not in KNOWN_ROOT_VARS and var not in assigned:
                 unresolved.append(f"{rel}:{lno} (${var})")
-    view._edges[rel] = (edges, unresolved)
-    return edges, unresolved
+    return view._edges.setdefault(rel, (edges, unresolved))
 
 
 def _follow_deps(view: _RepoView, direct: list[str], install_payload: list[str]) -> tuple[dict[str, str], list[str]]:
@@ -300,7 +294,7 @@ def main(argv: list[str]) -> None:
     ap.add_argument("--base", default="")
     ap.add_argument("--diff-range", dest="diff_range", default="")
     ns = ap.parse_args(argv)
-    root = os.path.abspath(ns.root or ns.default_root)
+    root = os.path.abspath(ns.root if ns.root else ns.default_root)
 
     base_label, rev, changed, renames, enf_lines, reg_lines, unproven = _collect_diff(root, ns.base, ns.diff_range)
     view = _RepoView(root, rev)
@@ -356,60 +350,48 @@ def main(argv: list[str]) -> None:
         tid = c["id"]
         rec = enf_recs.get(tid)
         if not isinstance(rec, dict) or rec.get("complete") is not True:
-            results.append({"id": tid, "kind": "enforcement", "status": "unknown", "reason_type": "missing-record",
-                            "source": f"tests/enforcement.sh:{c['line']}", "reason": "missing or incomplete dependency record"})
-            continue
-        grp_ids = group_of.get(tid, [tid])
-        changed_own = next((ln for gid in grp_ids if gid in block_by_id for ln in sorted(enf_lines)
-                            if block_by_id[gid]["start"] <= ln <= block_by_id[gid]["end"]), None)
-        if changed_own is not None:
+            row = {"id": tid, "kind": "enforcement", "status": "unknown", "reason_type": "missing-record",
+                   "source": f"tests/enforcement.sh:{c['line']}", "reason": "missing or incomplete dependency record"}
+        else:
+            grp_ids = group_of.get(tid, [tid])
+            changed_own = next((ln for gid in grp_ids if gid in block_by_id for ln in sorted(enf_lines)
+                                if block_by_id[gid]["start"] <= ln <= block_by_id[gid]["end"]), None)
+            direct = list(rec.get("deps", [])) + header_deps
+            for hname, hdeps in helpers_map.items():
+                if re.search(rf"\b{re.escape(hname)}\b", c["body"]):
+                    direct.extend(hdeps)
+            if changed_own is not None:
+                row = {"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "changed-check",
+                       "source": f"tests/enforcement.sh:{changed_own}", "reason": f"changed line {changed_own} in {tid} block"}
+            elif header_changed:
+                row = {"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "direct-dependency",
+                       "source": "tests/enforcement.sh:1", "reason": "shared enforcement header changed"}
+            elif (hit_direct := next(((d, m) for d in direct for m in [_match_dep(d, changed)] if m), None)):
+                matched_paths.add(hit_direct[1])
+                row = {"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "direct-dependency",
+                       "source": f"tests/enforcement.sh:{c['line']}", "reason": f"direct dependency {hit_direct[0]} matched {hit_direct[1]}"}
+            elif (after_hit := next((a for a in rec.get("after", []) if a in selected_enf), None)):
+                row = {"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "direct-dependency",
+                       "source": f"tests/enforcement.sh:{c['line']}", "reason": f"ordered after selected check {after_hit}"}
+            else:
+                indirect, unresolved = _follow_deps(view, direct, install_payload)
+                if (hit_ind := next(((d, src, m) for d, src in indirect.items() for m in [_match_dep(d, changed)] if m), None)):
+                    matched_paths.add(hit_ind[2])
+                    row = {"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "indirect-dependency",
+                           "source": hit_ind[1], "reason": f"indirect dependency {hit_ind[0]} matched {hit_ind[2]}"}
+                elif unresolved:
+                    row = {"id": tid, "kind": "enforcement", "status": "unknown", "reason_type": "unproven-scope",
+                           "source": f"tests/enforcement.sh:{c['line']}", "reason": f"unresolved dynamic target {unresolved[0]}"}
+                elif (tm := _text_match(c["body"], changed)):
+                    matched_paths.add(tm)
+                    row = {"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "text-match",
+                           "source": f"tests/enforcement.sh:{c['line']}", "reason": f"advisory text match on {tm}"}
+                else:
+                    row = {"id": tid, "kind": "enforcement", "status": "excluded", "reason_type": "none",
+                           "source": f"tests/enforcement.sh:{c['line']}", "reason": "no matching dependency"}
+        if row["status"] == "selected":
             selected_enf.add(tid)
-            results.append({"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "changed-check",
-                            "source": f"tests/enforcement.sh:{changed_own}", "reason": f"changed line {changed_own} in {tid} block"})
-            continue
-        direct = list(rec.get("deps", [])) + header_deps
-        for hname, hdeps in helpers_map.items():
-            if re.search(rf"\b{re.escape(hname)}\b", c["body"]):
-                direct.extend(hdeps)
-        if header_changed:
-            selected_enf.add(tid)
-            results.append({"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "direct-dependency",
-                            "source": "tests/enforcement.sh:1", "reason": "shared enforcement header changed"})
-            continue
-        hit_direct = next(((d, m) for d in direct for m in [_match_dep(d, changed)] if m), None)
-        if hit_direct:
-            matched_paths.add(hit_direct[1])
-            selected_enf.add(tid)
-            results.append({"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "direct-dependency",
-                            "source": f"tests/enforcement.sh:{c['line']}", "reason": f"direct dependency {hit_direct[0]} matched {hit_direct[1]}"})
-            continue
-        after_hit = next((a for a in rec.get("after", []) if a in selected_enf), None)
-        if after_hit:
-            selected_enf.add(tid)
-            results.append({"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "direct-dependency",
-                            "source": f"tests/enforcement.sh:{c['line']}", "reason": f"ordered after selected check {after_hit}"})
-            continue
-        indirect, unresolved = _follow_deps(view, direct, install_payload)
-        hit_ind = next(((d, src, m) for d, src in indirect.items() for m in [_match_dep(d, changed)] if m), None)
-        if hit_ind:
-            matched_paths.add(hit_ind[2])
-            selected_enf.add(tid)
-            results.append({"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "indirect-dependency",
-                            "source": hit_ind[1], "reason": f"indirect dependency {hit_ind[0]} matched {hit_ind[2]}"})
-            continue
-        if unresolved:
-            results.append({"id": tid, "kind": "enforcement", "status": "unknown", "reason_type": "unproven-scope",
-                            "source": f"tests/enforcement.sh:{c['line']}", "reason": f"unresolved dynamic target {unresolved[0]}"})
-            continue
-        tm = _text_match(c["body"], changed)
-        if tm:
-            matched_paths.add(tm)
-            selected_enf.add(tid)
-            results.append({"id": tid, "kind": "enforcement", "status": "selected", "reason_type": "text-match",
-                            "source": f"tests/enforcement.sh:{c['line']}", "reason": f"advisory text match on {tm}"})
-            continue
-        results.append({"id": tid, "kind": "enforcement", "status": "excluded", "reason_type": "none",
-                        "source": f"tests/enforcement.sh:{c['line']}", "reason": "no matching dependency"})
+        results.append(row)
 
     for r in reg_items:
         cmd, lno = r["id"], r["line"]

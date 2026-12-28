@@ -187,29 +187,28 @@ def _script_edges(view: _RepoView, rel: str, install_payload: list[str]) -> tupl
             for hit in REPO_PATH_RE.findall(ln):
                 if hit != rel:
                     edges.append((hit, f"{rel}:{lno}"))
-        return view._edges.setdefault(rel, (edges, unresolved))
-
-    assigned = set(re.findall(r"(?:^|\s)([A-Z][A-Z0-9_]{2,})=", text, re.M))
-    for lno, ln in enumerate(text.splitlines(), 1):
-        s = ln.strip()
-        if s.startswith("#"):
-            continue
-        for hit in REPO_PATH_RE.findall(ln):
-            if hit != rel:
-                edges.append((hit, f"{rel}:{lno}"))
-        for m in CP_DIR_RE.finditer(ln):
-            raw_d = m.group(1).rstrip("/")
-            d = "tests/lib" if raw_d == "lib" else raw_d
-            if d in ("tests/lib", ".githooks", ".claude/hooks", ".claude/commands", "commands", "tests"):
-                edges.append((d + "/", f"{rel}:{lno}"))
-        for m in FOR_COPY_RE.finditer(ln):
-            for tok in m.group(2).split():
-                if re.fullmatch(r"[A-Za-z0-9_.-]+", tok):
-                    edges.append((f"tests/{tok}.sh", f"{rel}:{lno}"))
-        for m in DYN_EXEC_RE.finditer(ln):
-            var = m.group(1)
-            if var not in KNOWN_ROOT_VARS and var not in assigned:
-                unresolved.append(f"{rel}:{lno} (${var})")
+    else:
+        assigned = set(re.findall(r"(?:^|\s)([A-Z][A-Z0-9_]{2,})=", text, re.M))
+        for lno, ln in enumerate(text.splitlines(), 1):
+            s = ln.strip()
+            if s.startswith("#"):
+                continue
+            for hit in REPO_PATH_RE.findall(ln):
+                if hit != rel:
+                    edges.append((hit, f"{rel}:{lno}"))
+            for m in CP_DIR_RE.finditer(ln):
+                raw_d = m.group(1).rstrip("/")
+                d = "tests/lib" if raw_d == "lib" else raw_d
+                if d in ("tests/lib", ".githooks", ".claude/hooks", ".claude/commands", "commands", "tests"):
+                    edges.append((d + "/", f"{rel}:{lno}"))
+            for m in FOR_COPY_RE.finditer(ln):
+                for tok in m.group(2).split():
+                    if re.fullmatch(r"[A-Za-z0-9_.-]+", tok):
+                        edges.append((f"tests/{tok}.sh", f"{rel}:{lno}"))
+            for m in DYN_EXEC_RE.finditer(ln):
+                var = m.group(1)
+                if var not in KNOWN_ROOT_VARS and var not in assigned:
+                    unresolved.append(f"{rel}:{lno} (${var})")
     return view._edges.setdefault(rel, (edges, unresolved))
 
 
@@ -246,32 +245,33 @@ def _match_dep(dep: str, changed: set[str]) -> str | None:
 
 def _discovery_regress_hits(root: str, changed: set[str], reg_items: list[dict]) -> dict[str, str]:
     dpy = Path(root) / "tests/lib/discovery.py"
-    if not dpy.is_file() or not reg_items or not changed:
-        return {}
     by_hash = {
         "regress:" + hashlib.sha256(" ".join(r["id"].split()).encode("utf-8")).hexdigest()[:12]: (r["id"], r["line"])
         for r in reg_items
     }
-    code = (
-        "import importlib.util, json, os, sys\n"
-        "root, dpy = sys.argv[1], sys.argv[2]\n"
-        "changed = set(json.loads(sys.argv[3]))\n"
-        "os.chdir(root)\n"
-        "sys.path.insert(0, os.path.dirname(dpy))\n"
-        "spec = importlib.util.spec_from_file_location('_bdd_disc', dpy)\n"
-        "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)\n"
-        "snap = mod.Snapshot('')\n"
-        "st = snap.state()\n"
-        "if st[0] not in ('GENERATE', 'EXECUTE'): raise SystemExit(0)\n"
-        "recs = snap.active_law_records()\n"
-        "proj, _ = mod.impact_module_map(snap, recs)\n"
-        "hits, _ = mod._scan_impact(snap, st[2] or 'hop', changed, proj, recs, mod.load_decisions(snap))\n"
-        "out = [tgt for _, rel, _, tgt, _, _ in hits if rel in ('regression-command', 'regression-dependency')]\n"
-        "print(json.dumps(out))\n"
-    )
-    p = subprocess.run([sys.executable, "-B", "-c", code, root, str(dpy), json.dumps(sorted(changed))],
-                       capture_output=True, text=True, timeout=20)
-    tgts = json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip().startswith("[") else []
+    tgts: list[str] = []
+    if dpy.is_file() and reg_items and changed:
+        code = (
+            "import importlib.util, json, os, sys\n"
+            "root, dpy = sys.argv[1], sys.argv[2]\n"
+            "changed = set(json.loads(sys.argv[3]))\n"
+            "os.chdir(root)\n"
+            "sys.path.insert(0, os.path.dirname(dpy))\n"
+            "spec = importlib.util.spec_from_file_location('_bdd_disc', dpy)\n"
+            "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)\n"
+            "snap = mod.Snapshot('')\n"
+            "st = snap.state()\n"
+            "if st[0] not in ('GENERATE', 'EXECUTE'): raise SystemExit(0)\n"
+            "recs = snap.active_law_records()\n"
+            "proj, _ = mod.impact_module_map(snap, recs)\n"
+            "hits, _ = mod._scan_impact(snap, st[2] or 'hop', changed, proj, recs, mod.load_decisions(snap))\n"
+            "out = [tgt for _, rel, _, tgt, _, _ in hits if rel in ('regression-command', 'regression-dependency')]\n"
+            "print(json.dumps(out))\n"
+        )
+        p = subprocess.run([sys.executable, "-B", "-c", code, root, str(dpy), json.dumps(sorted(changed))],
+                           capture_output=True, text=True, timeout=20)
+        if p.returncode == 0 and p.stdout.strip().startswith("["):
+            tgts = json.loads(p.stdout)
     return {by_hash[t][0]: f"docs/cascade/regress.md:{by_hash[t][1]}" for t in tgts if t in by_hash}
 
 

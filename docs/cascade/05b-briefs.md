@@ -190,3 +190,22 @@
   orientation passes on open hops and `NONE` (silent outside cascade repos), `tests/effort.sh` resolves Opus 5.6
   profiles and rejects red-twin invalid/downgraded mappings, conductor docs reflect Opus 5.6 single-model calibration
   and checkpointing without weakening Layer 0/1 gates or D1 budget, and T85, T90, T93, and `bash tests/barbar.sh` pass.
+- t149-validator-runtime-telemetry: [feature] After t145. Read [t149](selective-validation-spec.md#t149).
+  Record the time and result of each goal validator and each enforcement check in a bounded local file, with a
+  read-only report. Done when a slow check sorts first, an interrupted run is marked incomplete, an unwritable
+  directory leaves the verdict the same and the rows agree with the total time. No gate reads telemetry.
+- t150-dependency-aware-test-selection: [feature] After t149. Read [t150](selective-validation-spec.md#t150).
+  Print each enforcement check and regression line as selected, excluded or unknown for the hop diff, with a typed
+  reason. Reuse the t66 hop base and the t144/t145 rows. Done when the t142 replay selects T68 and T69 for the correct
+  cause or reports unknown, indirect helpers are followed and affected-law output is unchanged. Runs no checks.
+- t151-shadow-validation: [feature] After t150. Read [t151](selective-validation-spec.md#t151).
+  Save each prediction before a full run, compare it with the results and record each missed failure. Done when an
+  excluded failure records a miss, a late or stale prediction is refused, green runs report no evidence and retries
+  count as one slice. The full run decides every verdict.
+- t152-validation-escalation: [feature] After t151. Read [t152](selective-validation-spec.md#t152).
+  Return targeted or full with all reasons. Done when shared enforcement files, unknown scope, law or CI changes, open
+  misses, stale evidence and any error each return full, and no flag can make the result narrower. Advisory only.
+- t153-selective-acceptance: [feature] After t146 and t147. Read [t153](selective-validation-spec.md#t153).
+  Let a slice edge use selected checks for a category that a human signed. Ship it off: the AUTOPILOT list allows the
+  build and does not activate it. Done when no signature means an unchanged loop, a forged or expired signature gives
+  a full run, a missed failure suspends the category and merge, CI and nightly runs stay full.

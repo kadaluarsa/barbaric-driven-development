@@ -10,8 +10,8 @@
   "base": "87584aabe0c487578e28be10899363b2249d2478",
   "design_digest": "49e66ef988c9dc7df9f62ac01fec340d705f85536f05ccd1e0ffb6873ab58b81",
   "inputs_digest": "e4d8eadb0bef7846072b017733dac91fccc5801e2ede3a101e137978a3616e88",
-  "diff_digest": "6aa4ece88218508f5c939a86f704a995f36f54d8325b4b045a7773ca8d2b2d86",
-  "impact_digest": "33387a5644665a711ede2b2e88fe3bbf5da4fd700aece9ad10c852745f09bd98",
+  "diff_digest": "65ff6fc0409220a4719ca30af0faff654bd589d675ff6e37427e66c52797c930",
+  "impact_digest": "559aa390be2dd137460d6a9d8d89b49bdc939c3dcf3ba3309f83a1a0a7265686",
   "examined": [
     "tests/lib/telemetry.py:1",
     "tests/telemetry.sh:1",
@@ -68,6 +68,10 @@
       "status": "covered",
       "evidence": ["tests/telemetry.sh:1"],
       "reason": "Added read-only wrapper tests/telemetry.sh invoking tests/lib/telemetry.py report."
+    },
+    "IMP-424d3944": {
+      "status": "unrelated",
+      "reason": "T90 switch-review documentation artifact required by tests/switch.sh after multi-builder provenance; does not affect product behavior or D1."
     },
     "UNK-717858c5": {
       "status": "scope_reviewed",

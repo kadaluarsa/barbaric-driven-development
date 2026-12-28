@@ -116,14 +116,12 @@ for l in "${lines[@]:-}"; do
   [[ -n "$SN" && "${owner[$p]:-}" != "$SI" ]] && continue
   if [[ "$CI" -eq 1 && "$l" =~ [[:space:]]#[[:space:]]*gate-only[[:space:]]*$ ]]; then
     mark SKIP "$l"
-    echo "SKIP  gate-only  $l"; skipped=$((skipped + 1))
     _reg_tel record "$ROOT" "$_reg_run" regress "$_reg_head" "$_reg_fp" "$_reg_slice" "$l" skip 0 regress "$_reg_parent"
-    continue
+    echo "SKIP  gate-only  $l"; skipped=$((skipped + 1)); continue
   fi
   if [[ -n "$done_here" ]] && grep -qxF -- "$l" <<<"$done_here"; then
-    echo "SKIP  in goal  $l"; ingoal=$((ingoal + 1))
     _reg_tel record "$ROOT" "$_reg_run" regress "$_reg_head" "$_reg_fp" "$_reg_slice" "$l" pass 0 in-goal "$_reg_parent"
-    continue
+    echo "SKIP  in goal  $l"; ingoal=$((ingoal + 1)); continue
   fi
   n=$((n + 1))
   log=/dev/null; [[ -n "$LOGDIR" ]] && log="$LOGDIR/$i.log"

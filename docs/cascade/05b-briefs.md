@@ -216,6 +216,9 @@
   Print each enforcement check and regression line as selected, excluded or unknown for the hop diff, with a typed
   reason. Reuse the t66 hop base and the t144/t145 rows. Done when the t142 replay selects T68 and T69 for the correct
   cause or reports unknown, indirect helpers are followed and affected-law output is unchanged. Runs no checks.
+  Send-back 1 (EXECUTE -> GENERATE, b857f96): fixed one fixture setup line in AC4f of
+  `tests/ac/t150_dependency_aware_test_selection.sh` where `git_commit(syn, "commit 2 for shallow clone")` failed with
+  `nothing to commit` after restoring `hop-state.md` to its already-committed `EXECUTE` text.
 - t151-shadow-validation: [feature] After t150. Read [t151](selective-validation-spec.md#t151).
   Save each prediction before a full run, compare it with the results and record each missed failure. Done when an
   excluded failure records a miss, a late or stale prediction is refused, green runs report no evidence and retries

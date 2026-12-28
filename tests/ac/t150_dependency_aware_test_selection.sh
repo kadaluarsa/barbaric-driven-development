@@ -386,6 +386,7 @@ with tempfile.TemporaryDirectory() as tmp:
     if sum4g["excluded"] != 0 or sum4g["unknown"] != sum4g["total"]:
         sys.exit(f"FAIL AC4g invalid base did not fall back to all unknown: {sum4g}")
     (syn / "docs/cascade/hop-state.md").write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: syn\n")
+    (syn / "src/widget.py").write_text("W = 2\n")
     git_commit(syn, "commit 2 for shallow clone")
     (syn / "src/widget.py").write_text("W = 3\n")
     git_commit(syn, "commit 3 for shallow clone")

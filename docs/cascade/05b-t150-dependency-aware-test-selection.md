@@ -64,7 +64,7 @@ flowchart LR
   "reason": "D1 prompt budget is unchanged because .claude/hooks/seam.py is untouched. tests/lib/affected.py is only imported read-only for hop_base and is never modified, tests/enforcement.sh is not split or modified, test_select.py avoids shadowing Python stdlib select, and t69_gradle_tuning.sh expected_install is updated in scope.",
   "findings": [],
   "impact": {
-    "digest": "c14e274fdd0429e4cecfeda201f96fdf7cb0e8463bbf6da61e01f017f235d501",
+    "digest": "a9799c45362365f7c6ce9b97b519bfe8d5060523014e96f72b9c75920b3d5715",
     "dispositions": {
       "IMP-070c72cf": {
         "status": "covered",

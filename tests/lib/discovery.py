@@ -1028,7 +1028,8 @@ def _scan_impact(snap: Snapshot, slug: str, path_set: set[str], projects: dict |
                 cmd = line[len("REGRESS:"):].strip()
                 rpaths, rmods = _cmd_paths_and_mods(cmd, snap)
                 kh = _content_hash("regress", cmd)
-                if any(_path_hit(path_set, rp) for rp in rpaths) or any(rm in owned_mods for rm in rmods):
+                reg_hits = [rp for rp in rpaths if _path_hit(path_set, rp)] + [rm for rm in rmods if rm in owned_mods]
+                if reg_hits:
                     hits.append(("direct", "regression-command", REGRESS, kh, "regression command references observed changed path or module", ""))
                 elif any(rm in reached_mods for rm in rmods) or any(_in_dir(rp, d) for rp in rpaths for d in match_dirs):
                     hits.append(("dependency", "regression-dependency", REGRESS, kh, "regression command references newly reached module", ""))
@@ -1204,7 +1205,8 @@ def compute_diff_impact(target_snap: Snapshot, slug: str, plan_base: str, diff_b
 
 
 def _check_evidence_exec(snap: Snapshot, key: str, refs) -> None:
-    require(isinstance(refs, list) and refs, key)
+    require(isinstance(refs, list), key)
+    require(bool(refs), key)
     for ref in refs:
         require(isinstance(ref, str), key)
         path, _, line = ref.rpartition(":")

@@ -127,6 +127,33 @@
   tests/inv/D1_context_budget.sh --grow 400` stays green. The frozen oracle fails on the tree before the slice. Out of
   scope: running mutants at GENERATE, scoring whether the critic was right, prompt-hook changes (D1).
 
+- t154-sendback-shift-left: [feature] proposed 2026-12-28 (human asked for the draft; no edge is signed). A human
+  send-back repairs one slice. It does not ask which check could have caught the error earlier, and the pattern
+  report does not see the same error in a second slice. Evidence (main at `a05b9e1`, 3.5.34): (1) three
+  `human SENDBACK` lines with one reason ("the permission check is missing") on the slices `checkout`, `refund` and
+  `payout` give `PATTERNS: 0 group(s) at --min 3 from 3 event(s)`. `reason()` in `tests/patterns.sh` keeps the
+  `<stage> <slice> — ` prefix that `commands/barbar.md` tells the agent to write, so each slice is its own group. No
+  lesson is drafted at the default `--min`, thus no lesson can reach ESCALATE (B29). The t104 fixture hides this: its
+  slices are `t9`, `t12` and `t13`, and all numbers become `N`. (2) The send-back step in `commands/barbar.md` asks
+  only for a one-line reason.
+  Fix: (a) For a SENDBACK event, the group key drops a leading `<stage> <slice> — `; for a `git SENDBACK` it drops the
+  same part of the commit subject. The evidence lines still show the slice. A reason with no such prefix keeps its key
+  (lesson L4). (b) At a human send-back, the agent proposes one answer to "What could have caught this before the
+  human did?": `type`, `lint`, `ac-test`, `law` or `none`, with one sentence. The human confirms or changes it. The
+  agent writes it below the send-back note as `Caught earlier by: <class> — <sentence>`. `none` needs a reason.
+  (c) The answer is not in the group key. (d) A new check must be seen to fail on the rejected commit and to pass on
+  the repaired tree. An `ac-test` goes through GENERATE, because the oracle is read-only on EXECUTE. A `law` is only a
+  proposal, with its validator and red twin; the human signs it.
+  Done when: the three events above print one group, `seen 3 times`, with three evidence lines that name the three
+  slices; `--propose` drafts one lesson for it and not three; two different reasons in one slice stay two groups; L4
+  still matches its events; the send-back step names the five classes and refuses to invent an answer when the human
+  gives none; the t106, t107, t110, t137 and t140 acceptance suites stay green, and t104 is green after one change that
+  the human approves: `tests/ac/t104_pattern_report.sh` lines 107 and 114 assert the reason text with its prefix;
+  `bash tests/inv/D1_context_budget.sh --grow 400` stays green. The frozen oracle fails on the tree before the slice.
+  Out of scope: a gate that refuses a send-back with no answer, automatic signing, an LLM step, changes to the
+  autopilot send-back (t130), prompt-hook changes. Open decisions for the human: (1) build (a) alone first, as a
+  bug-fix slice, or (a) and (b) together; (2) the order against t146-law-discovery-history (PR #51), which joins
+  send-backs and reuses the grouping of `tests/patterns.sh`: (a) before t146 lets t146 use the corrected groups.
 - t124-survivor-lessons: [feature] requested 2026-12-15. A mutant survivor is a lesson about oracle writing, but the
   lesson system cannot see it. Evidence: `tests/lib/mutants.py:419-424` prints each open survivor (`id`, `path:line`,
   operator) to stdout only; `tests/patterns.sh` counts `decisions.log` lines with `src=agent` or `src=human` and

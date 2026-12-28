@@ -10,8 +10,8 @@
   "base": "61344e3dbe80c744438be8b8342c3607418fdd3c",
   "design_digest": "022f7995468c11c74e54c8f69a545c6709f05ac243d2df5c7597f8fbc163a5c6",
   "inputs_digest": "e4d8eadb0bef7846072b017733dac91fccc5801e2ede3a101e137978a3616e88",
-  "diff_digest": "2ed2152683aa3154bdb2a1d89d1defc25ade5609b8e2b7ac6fdd2dc8f17fedb5",
-  "impact_digest": "3b4b9d4d235597ce0a12715ad266dec63ed83d2f5e34a293b427f4ab34ac7153",
+  "diff_digest": "caccecb1874ed814eb3e67447205696c1a63b2862ded3298037d519780ffefef",
+  "impact_digest": "18391bd769dd13d339b494180e92d28b5ca1cb3f8fb6a81b5f3917408e665f00",
   "examined": [
     "tests/lib/discovery.py:824",
     ".githooks/pre-commit:62",
@@ -64,6 +64,10 @@
       "status": "covered",
       "evidence": ["tests/lib/discovery.py:1"],
       "reason": "Implemented impact --diff, review-exec, shared _scan_impact, four cycle-free digests, hunk-cited planned-behavior checks, frozen-artifact checks, and execution-review pending projection."
+    },
+    "IMP-c2d1708d": {
+      "status": "unrelated",
+      "reason": "Independent T90 switch review artifact required because a Claude session joined this EXECUTE hop; docs-only review file with zero product or law impact."
     },
     "UNK-18a8d59b": {
       "status": "scope_reviewed",

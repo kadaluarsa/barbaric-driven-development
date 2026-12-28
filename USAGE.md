@@ -1464,3 +1464,23 @@ or regression verdict:
   `tests/lib/edit_tags.py` and read strictly from `HEAD`), and reopens automatically if the miss
   recurs at or after that commit. `tests/loop.sh` wires shadow hooks silently and fail-open only
   when `BDD_SHADOW != off` and the goal invokes `enforcement.sh` or `regress.sh`.
+
+### Automatic escalation to full validation (t152)
+
+`bash tests/val_escalate.sh` (`tests/lib/val_escalate.py:decide()`) is a single read-only,
+advisory decision function returning `targeted` or `full` with every active reason across all
+seven escalation conditions evaluated from `affected.slice_base`:
+
+1. `shared-enforcement-changed` (`.githooks/`, `.claude/hooks/`, `tests/lib/`, core gate scripts)
+2. `selector-changed` (T150/T151/T152 selector, dependency map, or escalation code)
+3. `unproven-scope` (`unknown` item, `UNMAPPED` file, no hop base, shallow clone, selector timeout/error)
+4. `law-ci-install-changed` (`docs/cascade/laws/`, `tests/inv/`, `envelope.md`, `regress.md`, `AGENTS.md`, `install.sh`, `.github/`)
+5. `category-open-miss` (any unresolved miss in committed evidence or unpromoted local `.cascade/shadow/` for the diff's category)
+6. `evidence-stale-or-absent` (missing, corrupt, stale `selector_version`, seeded-only, or green-only committed `HEAD` evidence)
+7. `out-of-scope-failure` (a selected check failed outside the hop-open plan + diff scope or with unattributable failure paths)
+
+Pass `--full` or set `BDD_FORCE_FULL=1` to force `full` (`forced-full`). No flag, environment
+variable, `--base`, `CASCADE_HOPSTATE`, or uncommitted local file can narrow `full` to `targeted`,
+and any crash, `SystemExit`, timeout, or corrupt evidence returns `full`. `--json` emits T153-ready
+`selected_ids`, `excluded_ids`, `unknown_ids`, `selection_digest`, `evidence_digest`, `commit`, and
+`worktree_fp` from the same evaluation.

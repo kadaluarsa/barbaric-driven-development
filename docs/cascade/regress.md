@@ -216,3 +216,6 @@ REGRESS: bash tests/ac/t148_discovery_exempt_rename.sh
 
 ### t150-dependency-aware-test-selection
 REGRESS: bash tests/ac/t150_dependency_aware_test_selection.sh
+
+### t151-shadow-validation
+REGRESS: bash tests/ac/t151_shadow_validation.sh

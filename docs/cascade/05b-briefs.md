@@ -228,6 +228,9 @@
   unknown scope, law/envelope/CI/install changes, open misses, stale or absent evidence, selected checks failing
   outside planned scope, and any error or timeout each return full, and no flag, environment variable, or local file
   can make the result narrower. Advisory only.
+  Send-back 1 (EXECUTE -> GENERATE, 4f9403f): seeded dummy `install.sh` in `BASE` of
+  `tests/ac/t152_validation_escalation.sh` because `install.sh --no-plugin` does not copy `install.sh` into installed
+  product repos, causing `FileNotFoundError` in AC2 `f_c4`, AC3 `f_m1`, and AC4 `f_cr`.
 - t153-selective-acceptance: [feature] After t146 and t147. Read [t153](selective-validation-spec.md#t153).
   Let a slice edge use selected checks for a category that a human signed. Ship it off: the AUTOPILOT list allows the
   build and does not activate it. Done when no signature means an unchanged loop, a forged or expired signature gives

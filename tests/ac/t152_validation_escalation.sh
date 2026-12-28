@@ -167,6 +167,7 @@ run(["git", "symbolic-ref", "HEAD", "refs/heads/main"], BASE)
 run(["bash", str(ROOT / "install.sh"), "--no-plugin", str(BASE)], BASE)
 
 (BASE / "src/billing").mkdir(parents=True, exist_ok=True)
+(BASE / "install.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
 (BASE / "src/app.py").write_text("APP = 1\n", encoding="utf-8")
 (BASE / "src/other.py").write_text("OTHER = 1\n", encoding="utf-8")
 (BASE / "src/billing/ledger.py").write_text("LEDGER = 1\n", encoding="utf-8")

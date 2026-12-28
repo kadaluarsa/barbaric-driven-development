@@ -270,10 +270,6 @@ def cmd_predict(argv: list[str]) -> int:
     return 0
 
 
-def _norm_cmd(cmd: str) -> str:
-    return " ".join(cmd.split())
-
-
 def cmd_compare(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="tests/shadow.sh compare")
     ap.add_argument("--root", default=".")
@@ -299,7 +295,7 @@ def cmd_compare(argv: list[str]) -> int:
     ]
     parent_loop_rows = [r for r in tel_rows if r["kind"] == "loop" and r["run_id"] == rid]
     parent_pass_dur = {
-        _norm_cmd(r["check_id"]): r["dur_ms"]
+        " ".join(r["check_id"].split()): r["dur_ms"]
         for r in parent_loop_rows
         if r["mode"] not in ("run", "setup") and r["result"] == "pass"
     }
@@ -331,7 +327,7 @@ def cmd_compare(argv: list[str]) -> int:
         k = r["kind"]
         cid = r["check_id"]
         if r["mode"] == "in-goal":
-            norm = _norm_cmd(cid)
+            norm = " ".join(cid.split())
             if norm in parent_pass_dur:
                 obs_by_kind.setdefault(k, {})[cid] = ("pass", parent_pass_dur[norm])
             else:

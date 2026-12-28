@@ -165,11 +165,8 @@ def _planned_paths(root: str, slice_base: str, deadline: float) -> set[str]:
     hop_txt = _git(root, deadline, "show", f"{slice_base}:docs/cascade/hop-state.md").stdout
     if not hop_txt:
         hop_txt = _git(root, deadline, "show", f"{slice_base}:docs/cascade/envelope.md").stdout
-    st_m = re.search(r"^CURRENT_STAGE:[ \t]*(\S+)", hop_txt, re.M)
-    sl_m = re.search(r"^CURRENT_SLICE:[ \t]*(\S+)", hop_txt, re.M)
-    if not st_m or not sl_m:
-        return set()
-    plan_txt = _git(root, deadline, "show", f"{slice_base}:docs/cascade/plans/{st_m.group(1)}-{sl_m.group(1)}.md").stdout
+    m = re.search(r"^CURRENT_STAGE:[ \t]*(\S+)\nCURRENT_SLICE:[ \t]*(\S+)", hop_txt, re.M)
+    plan_txt = _git(root, deadline, "show", f"{slice_base}:docs/cascade/plans/{m.group(1)}-{m.group(2)}.md").stdout if m else ""
     if not plan_txt:
         return set()
     m = re.search(r"^## In scope this execute\b(.*?)(?=^## |\Z)", plan_txt, re.M | re.S)
@@ -322,7 +319,7 @@ def decide(
         "commit": "-", "fp": "-", "slice_base": "", "hop_base": "", "unproven": "",
         "changed": set(), "sel_ok": False, "sel_timeout": False, "sel_mode": "full",
         "unmapped": [], "items": [], "category": "unknown", "cur_ver": "unknown",
-        "head_obs": [], "ev_digest": "", "corrupt_ev": False, "open_misses": [], "planned": set(),
+        "head_obs": [], "ev_digest": "", "corrupt_ev": False, "open_misses": [],
     }
 
     try:

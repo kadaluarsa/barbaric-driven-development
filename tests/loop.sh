@@ -250,9 +250,8 @@ if [[ "${BDD_SHADOW:-on}" != off && -z "${CASCADE_HOPSTATE:-}" && -z "${CASCADE_
     if [[ "$_sv" =~ (^|[[:space:]/])(enforcement|regress)\.sh([[:space:]]|$) ]]; then _sh_active=1; break; fi
   done
 fi
-if [[ "$_sh_active" -eq 1 ]]; then
-  python3 -B "$_sh_py" predict --root "$ROOT" --run-id "$_tel_run" --commit "$_tel_head" --fp "$_tel_fp0" --slice "$_tel_slice" >/dev/null 2>&1 || true
-fi
+_sh() { [[ "$_sh_active" -eq 1 ]] && python3 -B "$_sh_py" "$@" >/dev/null 2>&1; }
+_sh predict --root "$ROOT" --run-id "$_tel_run" --commit "$_tel_head" --fp "$_tel_fp0" --slice "$_tel_slice"
 _tel_t0="$(_tel_ms)"
 _tel start "$ROOT" "$_tel_run" loop "$_tel_head" "$_tel_fp0" "$_tel_slice" "$_tel_parent"
 
@@ -452,7 +451,7 @@ if [[ "$k" -eq "$n" && "$n" -gt 0 ]]; then
   printf '%s %s %s\n' "$hop" "$stage" "$fp" > "$ROOT/.cascade/loop-receipt" 2>/dev/null || true
   python3 -B "$ROOT/tests/lib/decisions.py" "$ROOT" loop "PASS" "LOOP $k/$n on $hop $stage — accept edge unlocked" 2>/dev/null || true
   _tel finish "$ROOT" "$_tel_run" loop "$_tel_head" "${fp:-$_tel_fp0}" "$_tel_slice" pass "$(_tel_diff "$_tel_t0" "$(_tel_ms)")" "$_tel_parent"
-  [[ "$_sh_active" -eq 1 ]] && { python3 -B "$_sh_py" compare --root "$ROOT" --run-id "$_tel_run" >/dev/null 2>&1 || true; }
+  _sh compare --root "$ROOT" --run-id "$_tel_run"
   echo "Hop edge. STITCH NEEDED: accept execute for stage $stage, or send back."
   exit 0
 fi
@@ -465,5 +464,5 @@ if [[ -z "${CASCADE_HOPSTATE:-}" && -z "${CASCADE_ENVELOPE:-}" ]] \
   [[ "$wd" == STALLED* ]] && echo "WATCHDOG: ${wd#STALLED }. End the hop: AUTOPILOT HALT with BOTTLENECK naming the failing validator (USAGE.md §B3)."
 fi
 _tel finish "$ROOT" "$_tel_run" loop "$_tel_head" "${fp:-$_tel_fp0}" "$_tel_slice" fail "$(_tel_diff "$_tel_t0" "$(_tel_ms)")" "$_tel_parent"
-[[ "$_sh_active" -eq 1 ]] && { python3 -B "$_sh_py" compare --root "$ROOT" --run-id "$_tel_run" >/dev/null 2>&1 || true; }
+_sh compare --root "$ROOT" --run-id "$_tel_run"
 exit 1

@@ -127,9 +127,7 @@ def _read_telemetry(root: str) -> list[dict]:
 def _run_select(root: str, base_arg: str) -> tuple[str, str, str, list[dict]]:
     base_label, _, changed, _, _, _, unproven = test_select._collect_diff(root, base_arg, "")
     category = classify_category(changed, unproven)
-    cmd = [sys.executable, "-B", str(Path(root) / "tests/lib/test_select.py"), "--root", root]
-    if base_arg:
-        cmd += ["--base", base_arg]
+    cmd = [sys.executable, "-B", str(Path(root) / "tests/lib/test_select.py"), "--root", root] + (["--base", base_arg] if base_arg else [])
     items: list[dict] = []
     mode = "full"
     try:
@@ -159,11 +157,11 @@ def _run_select(root: str, base_arg: str) -> tuple[str, str, str, list[dict]]:
     view = test_select._RepoView(root, None)
     _, enf_checks = test_select._parse_enforcement(view.read_text("tests/enforcement.sh"))
     reg_items = test_select._parse_regress(view.read_text("docs/cascade/regress.md"))
-    for c in enf_checks:
-        items.append({"id": c["id"], "kind": "enforcement", "status": "unknown", "reason_type": "unproven-scope", "source": f"tests/enforcement.sh:{c['line']}"})
-    for r in reg_items:
-        items.append({"id": r["id"], "kind": "regress", "status": "unknown", "reason_type": "unproven-scope", "source": f"docs/cascade/regress.md:{r['line']}"})
-    return base_label, "full", "unknown", items
+    return base_label, "full", "unknown", [
+        {"id": x["id"], "kind": k, "status": "unknown", "reason_type": "unproven-scope", "source": f"{src}:{x['line']}"}
+        for k, src, seq in (("enforcement", "tests/enforcement.sh", enf_checks), ("regress", "docs/cascade/regress.md", reg_items))
+        for x in seq
+    ]
 
 
 def _read_jsonl(path: Path) -> list[dict]:
@@ -263,9 +261,9 @@ def cmd_predict(argv: list[str]) -> int:
         "source": ns.source,
         "items": items,
     }
-    sdir.mkdir(parents=True, exist_ok=True)
+    os.makedirs(sdir, exist_ok=True)
     tmp = sdir / f".pred.{os.getpid()}.tmp"
-    tmp.write_text(json.dumps(pred, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.write_text(json.dumps(pred) + "\n", encoding="utf-8")
     os.replace(tmp, pred_path)
     exc = sum(1 for it in items if it["status"] == "excluded")
     print(f"SHADOW_PREDICT  run_id={rid}  slice={slice_}  category={category}  selector_version={ver}  items={len(items)}  excluded={exc}  source={ns.source}")
@@ -320,12 +318,10 @@ def cmd_compare(argv: list[str]) -> int:
         reasons.add("tree-changed")
 
     matched_runs = sorted({r["run_id"] for r in matched})
-    run_status = {r["run_id"]: r["result"] for r in matched if r["mode"] == "run"}
-    for mr in matched_runs:
+    all_runs = matched + parent_loop_rows
+    run_status = {r["run_id"]: r["result"] for r in all_runs if r["mode"] == "run"}
+    for mr in sorted({r["run_id"] for r in all_runs}):
         if run_status.get(mr) not in ("pass", "fail"):
-            reasons.add("incomplete-run")
-    for r in parent_loop_rows:
-        if r["mode"] == "run" and r["result"] == "incomplete":
             reasons.add("incomplete-run")
 
     obs_by_kind: dict[str, dict[str, tuple[str, int]]] = {}
@@ -446,14 +442,12 @@ def cmd_promote(argv: list[str]) -> int:
     ev_path = Path(root) / EVIDENCE_REL
     committed = _read_jsonl(ev_path)
     committed_ids = {r["observation_id"] for r in committed}
-    added = skipped_invalid = dup = 0
+    scoped = [r for r in local_rows if not ns.run_id or r.get("run_id") == ns.run_id]
+    valid_scoped = [r for r in scoped if r.get("valid")]
+    skipped_invalid = len(scoped) - len(valid_scoped)
+    added = dup = 0
     new_lines: list[str] = []
-    for r in local_rows:
-        if ns.run_id and r.get("run_id") != ns.run_id:
-            continue
-        if not r.get("valid"):
-            skipped_invalid += 1
-            continue
+    for r in valid_scoped:
         oid = r["observation_id"]
         if oid in committed_ids:
             dup += 1
@@ -483,20 +477,12 @@ def cmd_verify_committed(argv: list[str]) -> int:
     rel = EVIDENCE_REL.as_posix()
     head_p = _git(root, "show", f"HEAD:{rel}")
     head_lines = [l for l in head_p.stdout.splitlines() if l.strip()] if head_p.returncode == 0 else []
-    if ns.staged:
-        cur_p = _git(root, "show", f":{rel}")
-        if cur_p.returncode != 0:
-            print(f"FAIL shadow-evidence append-only: {rel} was deleted from the index")
-            return 1
-        cur_text = cur_p.stdout
-    else:
-        p = Path(root) / EVIDENCE_REL
-        if not p.is_file():
-            if head_lines:
-                print(f"FAIL shadow-evidence append-only: {rel} is missing")
-                return 1
-            return 0
-        cur_text = p.read_text(encoding="utf-8")
+    cur_p = _git(root, "show", f":{rel}") if ns.staged else None
+    p = Path(root) / EVIDENCE_REL
+    cur_text = (
+        cur_p.stdout if (cur_p is not None and cur_p.returncode == 0)
+        else (p.read_text(encoding="utf-8") if (cur_p is None and p.is_file()) else "")
+    )
     cur_lines = [l for l in cur_text.splitlines() if l.strip()]
     if cur_lines[: len(head_lines)] != head_lines:
         print(f"FAIL shadow-evidence append-only: committed rows in {rel} were modified or deleted")
@@ -645,13 +631,12 @@ def cmd_report(argv: list[str]) -> int:
 
     inv_reasons = sorted({rsn for r in invalid_rows for rsn in r.get("invalid_reasons", [])})
     real_rows = [r for r in valid_rows if r["source"] == "real"]
-    seeded_rows = [r for r in valid_rows if r["source"] == "seeded"]
     summary = {
         "valid": len(valid_rows),
         "invalid": len(invalid_rows),
         "real_attempts": len(real_rows),
         "real_slices": len({r["slice"] for r in real_rows}),
-        "seeded_attempts": len(seeded_rows),
+        "seeded_attempts": len(valid_rows) - len(real_rows),
         "open_misses": len(open_misses),
         "resolved_misses": len(resolved_misses),
         "unpromoted_valid": uv,
@@ -711,4 +696,4 @@ if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
         print("usage: tests/shadow.sh <predict|compare|promote|report|selector-version|verify-committed> [args...]", file=sys.stderr)
         raise SystemExit(64)
-    raise SystemExit(COMMANDS[sys.argv[1]](sys.argv[2:]))
+    raise SystemExit(int(COMMANDS[sys.argv[1]](sys.argv[2:])))

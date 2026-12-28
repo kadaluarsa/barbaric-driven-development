@@ -1,0 +1,4 @@
+# t150-dependency-aware-test-selection frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+79041150e6c3b52e8aa0583f37244286fa953ed896b03fd6de62ee8465c7ef19  tests/ac/t150_dependency_aware_test_selection.sh
+run: bash tests/ac/t150_dependency_aware_test_selection.sh
+run: bash tests/mutants.sh

@@ -1422,3 +1422,18 @@ median-sorted report that separates `alone`, `cached`, `batched` (including fail
 `enforcement`, and `setup` modes, links nested enforcement runs to their parent loop via
 `parent_run_id`, and surfaces interrupted runs as `INCOMPLETE`. Telemetry is never a gate: an
 unwritable `.cascade/` or missing helper leaves all verdicts, stdout, and exit codes unchanged.
+
+### Dependency-aware test selection (t150)
+
+`bash tests/select.sh` reads the current hop diff (reusing `tests/lib/affected.py`'s hop base and
+read-only `tests/lib/discovery.py` interaction rows, or `--base SHA` / `--diff-range A..B` for
+replays), traces each enforcement check (`T8`–`T96`) and `REGRESS:` line through the scripts,
+helpers, and copied directories recorded in `tests/lib/select_deps.json`, and prints every item as
+`selected`, `excluded`, or `unknown` with a typed reason (`changed-check`, `direct-dependency`,
+`indirect-dependency`, `text-match`, `missing-record`, `unproven-scope`, `none`) and `path:line`
+source.
+
+The selector runs no checks, writes no files, and obeys Rule #1 ("unknown means full"): missing or
+corrupt dependency records, shallow clones, unresolved dynamic targets, or unmapped non-doc changes
+(`UNMAPPED`) fall back to `unknown`, which counts as selected in `SUMMARY`. `tests/affected.sh`
+and `D1` prompt budget remain unchanged.

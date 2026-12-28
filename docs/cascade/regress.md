@@ -210,3 +210,6 @@ REGRESS: bash tests/ac/t145_discovery_execution.sh
 
 ### t149-validator-runtime-telemetry
 REGRESS: bash tests/ac/t149_validator_runtime_telemetry.sh
+
+### t148-discovery-exempt-rename
+REGRESS: bash tests/ac/t148_discovery_exempt_rename.sh

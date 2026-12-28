@@ -1,0 +1,4 @@
+# t149-validator-runtime-telemetry frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+576fa51cdd226d1a8dfb20d7eb7d07d2cc7fc088044a663d3f749c86598e4783  tests/ac/t149_validator_runtime_telemetry.sh
+run: bash tests/ac/t149_validator_runtime_telemetry.sh
+run: bash tests/mutants.sh

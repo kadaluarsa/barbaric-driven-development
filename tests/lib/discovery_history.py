@@ -35,10 +35,6 @@ def _sha12(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
-def _is_doc(path: str) -> bool:
-    return path.startswith(("docs/", ".cascade/")) or path in DOC_FILES
-
-
 def _review_files(snap: discovery.Snapshot) -> dict[str, list[tuple[str, str, dict]]]:
     by_slug: dict[str, list[tuple[str, str, dict]]] = {}
     for path in sorted(snap.files):
@@ -163,7 +159,7 @@ def _slice_survivors(snap: discovery.Snapshot, slug: str) -> list[str]:
 
 def _slice_touched_files(open_sha: str, accept_sha: str) -> list[str]:
     out = _git_text("diff", "--name-only", f"{open_sha}..{accept_sha}")
-    return sorted({p for p in out.splitlines() if p and not _is_doc(p)})
+    return sorted(p for p in set(out.splitlines()) - DOC_FILES if not p.startswith(("docs/", ".cascade/")))
 
 
 def _rev_meta(path: str) -> tuple[str, str]:

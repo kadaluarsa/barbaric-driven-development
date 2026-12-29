@@ -10,8 +10,8 @@
   "base": "3901af527f38a844b2e553b48221fcf7a0514985",
   "design_digest": "86f56997cc719ed424c1300f2fa04dda9d401a9f14c01b71f69403fc208cd1e5",
   "inputs_digest": "e4d8eadb0bef7846072b017733dac91fccc5801e2ede3a101e137978a3616e88",
-  "diff_digest": "f6c10f1cb1457140f240c439686b6da6fe8e7686012e4e6e94d60d835019a97c",
-  "impact_digest": "de72f4c2c013654db891aaa57aa6e2173c487a1f808cbe6b9ea45ba7aec9794a",
+  "diff_digest": "c575cf0892c257d07be8f71399ccb4e2af72aec4c813f5174f7562ade6576d27",
+  "impact_digest": "b4c090bb79c2c9a8eee31028534d4bd6f4e9fc78d6befd74d737acc3635413ad",
   "examined": [
     "USAGE.md:1487",
     "tests/ac/t69_gradle_tuning.sh:374",

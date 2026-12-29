@@ -1,4 +1,4 @@
 # t153-selective-acceptance frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
-4456aa8c955bf5c801b67f37182327b235e34f49659658087bf25616017ff147  tests/ac/t153_selective_acceptance.sh
+c889e64f01d30de6a6bc2cc325aed49e11ae4c274694c8b3eaed4a7cd65a7003  tests/ac/t153_selective_acceptance.sh
 run: bash tests/ac/t153_selective_acceptance.sh
 run: bash tests/mutants.sh

@@ -15,7 +15,7 @@
   "examined": [
     ".github/workflows/nightly.yml:101",
     "USAGE.md:1508",
-    "docs/cascade/product-e2e-gre-pipeline.md:562",
+    "docs/cascade/product-e2e-gre-pipeline.md:565",
     "tests/ac/t69_gradle_tuning.sh:374",
     "tests/handover.sh:15",
     "tests/lib/discovery.py:1499",
@@ -40,7 +40,7 @@
     },
     "IMP-e5ddd56b": {
       "status": "covered",
-      "evidence": ["docs/cascade/product-e2e-gre-pipeline.md:562"],
+      "evidence": ["docs/cascade/product-e2e-gre-pipeline.md:565"],
       "reason": "Added bounded local recurring-lead review guidance (bash tests/discovery.sh nightly --min 2 [--path <path>]) to Stage 05b authoring instructions without making nightly availability a hop dependency or dumping bulky raw history."
     },
     "IMP-895d9f9b": {

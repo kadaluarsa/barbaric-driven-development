@@ -20,7 +20,7 @@ GOAL_SLICE: t147-law-discovery-nightly
 VALIDATOR: bash tests/ac/t147_law_discovery_nightly.sh
 VALIDATOR: bash tests/mutants.sh
 VALIDATOR: bash tests/lint.sh # standing
-VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400 # standing
+VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400
 VALIDATOR: bash tests/enforcement.sh # standing
 
 ## Format

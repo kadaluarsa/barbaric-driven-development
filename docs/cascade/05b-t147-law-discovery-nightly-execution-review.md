@@ -10,8 +10,8 @@
   "base": "318046c8888a5408ae58a6a33790c4aa7ab48254",
   "design_digest": "69cface24b07619e955a6a0b60066e31617836c27039347e76cd2e2679bc4211",
   "inputs_digest": "e4d8eadb0bef7846072b017733dac91fccc5801e2ede3a101e137978a3616e88",
-  "diff_digest": "0298e93bbb2bafac77c02d310ab35e18a84a8ed2f65b1b8bbcf787471df46eaa",
-  "impact_digest": "e802dc5d63366a7d04b8e88a14898f2724c53bf892cfffea988f6c87c3615d79",
+  "diff_digest": "8604dd4c94c73dc0235fad9c78ea29d2b53d2e8ac4c0e8bd5c83a8a6a3297829",
+  "impact_digest": "9299f1751f9a55c86e3a70fb08d783985e5191005324b710d61cb7690bf3b362",
   "examined": [
     ".github/workflows/nightly.yml:101",
     "USAGE.md:1508",

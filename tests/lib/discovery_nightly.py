@@ -82,7 +82,9 @@ def _parse_args(args: list[str]) -> dict:
         elif tok == "--summary" and i + 1 < len(args) and args[i + 1].strip():
             cfg["summary"] = args[i + 1]
             i += 2
-        elif tok == "--as-of" and i + 1 < len(args) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", args[i + 1]):
+        elif tok == "--as-of":
+            if i + 1 >= len(args) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args[i + 1]):
+                raise ValueError(f"invalid --as-of: {tok}")
             datetime.date.fromisoformat(args[i + 1])
             cfg["as_of"] = args[i + 1]
             i += 2
@@ -111,16 +113,15 @@ def _matches_path(item: dict, prefixes: list[str]) -> bool:
 def _decision_commits() -> dict[str, str]:
     raw = _git_text("log", "--full-history", "--reverse", "--format=\x01%H", "-p", "--unified=0", "--", discovery.DECISIONS)
     out: dict[str, str] = {}
-    cur = ""
-    for ln in raw.splitlines():
-        if ln.startswith("\x01"):
-            cur = ln[1:].strip()
-            continue
-        m = DEC_ADD_RE.match(ln)
-        if m and cur:
-            did = json.loads(m.group(1)).get("id", "")
-            if did:
-                out.setdefault(did, cur)
+    for blk in raw.split("\x01")[1:]:
+        b_lines = blk.splitlines()
+        cur = b_lines[0].strip()
+        for ln in b_lines[1:]:
+            m = DEC_ADD_RE.match(ln)
+            if m:
+                did = json.loads(m.group(1)).get("id", "")
+                if did:
+                    out.setdefault(did, cur)
     return out
 
 
@@ -278,12 +279,9 @@ def _render_header(payload: dict) -> list[str]:
 
 def _render_report_md(payload: dict) -> str:
     lines = _render_header(payload)
-    if payload["actionable"]:
-        lines.extend(["", "### Actionable recurring properties", ""])
-        lines.extend(_fmt_item_line(r, 320, 8) for r in payload["actionable"])
-    if payload["leads"]:
-        lines.extend(["", "### Advisory leads", ""])
-        lines.extend(_fmt_item_line(l, 320, 8) for l in payload["leads"])
+    for title, items in (("Actionable recurring properties", payload["actionable"]), ("Advisory leads", payload["leads"])):
+        if items:
+            lines.extend(["", f"### {title}", "", *(_fmt_item_line(x, 320, 8) for x in items)])
     return "\n".join(lines) + "\n"
 
 

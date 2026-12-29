@@ -1,0 +1,4 @@
+# t147-law-discovery-nightly frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+ca23af0d24b0ce64cc83d9718d115946f1607384ffc8ec9e3c583145a076a864  tests/ac/t147_law_discovery_nightly.sh
+run: bash tests/ac/t147_law_discovery_nightly.sh
+run: bash tests/mutants.sh

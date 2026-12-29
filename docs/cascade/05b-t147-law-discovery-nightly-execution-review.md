@@ -17,7 +17,8 @@
     "USAGE.md:1508",
     "docs/cascade/product-e2e-gre-pipeline.md:565",
     "tests/ac/t69_gradle_tuning.sh:374",
-    "tests/handover.sh:15",
+    "tests/handover.sh:18",
+    "tests/handover.sh:40",
     "tests/lib/discovery.py:1499",
     "tests/lib/discovery_nightly.py:1",
     "docs/cascade/laws/context.md:6"
@@ -50,7 +51,7 @@
     },
     "IMP-e03f3c9b": {
       "status": "covered",
-      "evidence": ["tests/handover.sh:15", "tests/handover.sh:36"],
+      "evidence": ["tests/handover.sh:18", "tests/handover.sh:40"],
       "reason": "Added one read-only discovery guidance line on GENERATE 05b right after builders: and before Last decisions without executing history/nightly or altering EXECUTE/NONE or T90/T103 outputs."
     },
     "IMP-e338ee0c": {

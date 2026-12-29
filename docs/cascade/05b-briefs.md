@@ -172,6 +172,10 @@
   supported leads into t143 proposals. Measure review, promotion, decline, age and recurrence. Done when
   failure, missing history and zero findings are distinguishable, repeated runs avoid duplicates, untrusted
   text is safe, offline installs work and the existing nightly law proof and D1 budget remain intact.
+  Send-back 1 (EXECUTE -> GENERATE, 1321a09): fixed two fixture bugs in
+  `tests/ac/t147_law_discovery_nightly.sh` — `write_decisions` wrote pipe-delimited `DECISION:` lines
+  instead of T143 JSON (`discovery.py:290`), and AC2 `R_MAL` packed 81 findings into one `## Law discovery`
+  block exceeding T142's 16 KiB parser cap (`discovery.py:182`) instead of splitting across 4 slice pairs.
 - opus-5-6-alignment-and-cold-resume: [feature] requested 2026-12-28. Align the BDD plugin with Claude Opus 5.6
   (`claude-opus-5-6`, 1M context, always-on adaptive thinking, `output_config.effort` in `low|medium|high|xhigh|max`)
   and close the cold-resume gap after power/internet interruptions or returning weeks later. (1) Extend `preserve.py`

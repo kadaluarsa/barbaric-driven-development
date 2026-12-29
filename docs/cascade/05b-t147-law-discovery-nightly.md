@@ -56,7 +56,7 @@ flowchart LR
   "reason": "D1 (docs/cascade/laws/context.md:6) governs .claude/hooks/seam.py and docs/cascade/skill-binding.md, neither of which this slice touches (+369 <= +400). Naming the discovery artifact law-discovery-report avoids join's nightly-* glob (nightly.yml:82); placing discovery before pack: preserves plan/laws/join/regress/pack and install.sh --with-nightly; using bounded discovery.sh nightly --min 2 [--path <prefix>] prevents 114 KB prompt bloat; emitting the handover line only on GENERATE 05b before Last decisions preserves T90 and T103. All non-D1 guarantees (nightly isolation, metric accuracy, escaping, red twin) are enforced by T147 AC1-AC5 plus T65/T66/T69/T78/T90/T103/T107/T138.",
   "findings": [],
   "impact": {
-    "digest": "c90e4788f74638203542669d5ba9acb31ef78cf8896e412b5622bc873536cf1f",
+    "digest": "e837ba5453550888b99b4372488432565445b3f50d2b7ec43565227137e1e593",
     "dispositions": {
       "IMP-070c72cf": {
         "status": "covered",

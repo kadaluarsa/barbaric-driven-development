@@ -150,6 +150,12 @@ def compute_digest(repo, slug, idx=0):
     assert r.returncode == 0, r.stderr
     return tuple(r.stdout.strip().split())
 
+def dec_line(did, group, scope, digest, action, law, date, reason):
+    return "DECISION: " + json.dumps({
+        "version": 1, "id": did, "group": group, "digest": digest, "scope": scope,
+        "action": action, "law": law, "reason": reason, "date": date, "supersedes": "",
+    }, sort_keys=True)
+
 def write_decisions(repo, lines, dt):
     body = "# Discovery decisions\n\n<EDIT>\n" + "\n".join(lines) + "\n</EDIT>\n"
     wfile(repo, "docs/cascade/discovery-decisions.md", body)
@@ -219,14 +225,14 @@ g4_s1, d4_s1 = compute_digest(R_RICH, "s1", 3)
 g4_s2, d4_s2 = compute_digest(R_RICH, "s2", 4)
 
 dec_lines = [
-    f"DECISION: id=DEC-1 | group={g1_s1} | slice=s1 | digest={d1_s1} | action=link_law | law=D1 | scope=wallet | date=2026-01-15 | reason=covered by D1",
-    f"DECISION: id=DEC-2 | group={g1_s2} | slice=s2 | digest={d1_s2} | action=link_law | law=D1 | scope=wallet | date=2026-01-15 | reason=covered by D1",
-    f"DECISION: id=DEC-3 | group={g5_s1} | slice=s1 | digest={d5_s1} | action=link_law | law=D1 | scope=ledger | date=2026-01-15 | reason=covered by D1",
-    f"DECISION: id=DEC-4 | group={g5_s2} | slice=s2 | digest={d5_s2} | action=link_law | law=D1 | scope=ledger | date=2026-01-15 | reason=covered by D1",
-    f"DECISION: id=DEC-5 | group={g2_s1} | slice=s1 | digest={d2_s1} | action=decline | scope=cache-v1 | date=2026-01-15 | reason=bounded ttl",
-    f"DECISION: id=DEC-6 | group={g2_s2} | slice=s2 | digest={d2_s2} | action=decline | scope=cache-v1 | date=2026-01-15 | reason=bounded ttl",
-    f"DECISION: id=DEC-7 | group={g4_s1} | slice=s1 | digest={d4_s1} | action=decline | scope=format-v1 | date=2026-01-15 | reason=display only",
-    f"DECISION: id=DEC-8 | group={g4_s2} | slice=s2 | digest={d4_s2} | action=decline | scope=format-v1 | date=2026-01-15 | reason=display only",
+    dec_line("DEC-1", g1_s1, "s1", d1_s1, "link_law", "D1", "2026-01-15", "covered by D1"),
+    dec_line("DEC-2", g1_s2, "s2", d1_s2, "link_law", "D1", "2026-01-15", "covered by D1"),
+    dec_line("DEC-3", g5_s1, "s1", d5_s1, "link_law", "D1", "2026-01-15", "covered by D1"),
+    dec_line("DEC-4", g5_s2, "s2", d5_s2, "link_law", "D1", "2026-01-15", "covered by D1"),
+    dec_line("DEC-5", g2_s1, "s1", d2_s1, "decline", "", "2026-01-15", "bounded ttl"),
+    dec_line("DEC-6", g2_s2, "s2", d2_s2, "decline", "", "2026-01-15", "bounded ttl"),
+    dec_line("DEC-7", g4_s1, "s1", d4_s1, "decline", "", "2026-01-15", "display only"),
+    dec_line("DEC-8", g4_s2, "s2", d4_s2, "decline", "", "2026-01-15", "display only"),
 ]
 write_decisions(R_RICH, dec_lines, dt="2026-01-15T10:00:00Z")
 
@@ -306,8 +312,8 @@ add_slice(R_SAME, "d2", [f_p2_a], "2026-01-15T10:00:00Z", "2026-01-15T10:10:00Z"
 gs1, ds1 = compute_digest(R_SAME, "d1", 0)
 gs2, ds2 = compute_digest(R_SAME, "d2", 0)
 write_decisions(R_SAME, [
-    f"DECISION: id=DEC-1 | group={gs1} | slice=d1 | digest={ds1} | action=decline | scope=c | date=2026-01-15 | reason=ok",
-    f"DECISION: id=DEC-2 | group={gs2} | slice=d2 | digest={ds2} | action=decline | scope=c | date=2026-01-15 | reason=ok",
+    dec_line("DEC-1", gs1, "d1", ds1, "decline", "", "2026-01-15", "ok"),
+    dec_line("DEC-2", gs2, "d2", ds2, "decline", "", "2026-01-15", "ok"),
 ], dt="2026-01-15T11:00:00Z")
 add_slice(R_SAME, "d3", [f_p2_b], "2026-01-15T12:00:00Z", "2026-01-15T12:10:00Z", "2026-01-15T12:20:00Z")
 r_sd = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--json"], R_SAME)
@@ -327,8 +333,8 @@ add_slice(R_ZPROM, "z2", [f_p4], "2026-01-04T10:00:00Z", "2026-01-04T11:00:00Z",
 gz1, dz1 = compute_digest(R_ZPROM, "z1", 0)
 gz2, dz2 = compute_digest(R_ZPROM, "z2", 0)
 write_decisions(R_ZPROM, [
-    f"DECISION: id=DEC-1 | group={gz1} | slice=z1 | digest={dz1} | action=decline | scope=fmt | date=2026-01-06 | reason=ok",
-    f"DECISION: id=DEC-2 | group={gz2} | slice=z2 | digest={dz2} | action=decline | scope=fmt | date=2026-01-06 | reason=ok",
+    dec_line("DEC-1", gz1, "z1", dz1, "decline", "", "2026-01-06", "ok"),
+    dec_line("DEC-2", gz2, "z2", dz2, "decline", "", "2026-01-06", "ok"),
 ], dt="2026-01-06T10:00:00Z")
 r_zp = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--json"], R_ZPROM)
 if r_zp.returncode != 0:
@@ -369,8 +375,9 @@ mal_findings.append(
     make_finding("unsafe-ref-subj", "unsafe ref property", "seq-ref", sev="critical", ev=["../secret.txt:1", "https://evil.example/x:1", "src/app.py:1"])
 )
 
-add_slice(R_MAL, "m1", mal_findings, "2026-01-02T10:00:00Z", "2026-01-02T11:00:00Z", "2026-01-03T10:00:00Z")
-add_slice(R_MAL, "m2", mal_findings, "2026-01-04T10:00:00Z", "2026-01-04T11:00:00Z", "2026-01-05T10:00:00Z")
+for bi, chunk in enumerate((mal_findings[0:21], mal_findings[21:41], mal_findings[41:61], mal_findings[61:]), 1):
+    add_slice(R_MAL, f"m{bi}a", chunk, f"2026-01-0{bi}T08:00:00Z", f"2026-01-0{bi}T09:00:00Z", f"2026-01-0{bi}T10:00:00Z")
+    add_slice(R_MAL, f"m{bi}b", chunk, f"2026-01-0{bi}T11:00:00Z", f"2026-01-0{bi}T12:00:00Z", f"2026-01-0{bi}T13:00:00Z")
 
 out_dir = os.path.join(TMP, "ac2_out")
 sum_file = os.path.join(TMP, "ac2_summary.md")
@@ -782,9 +789,9 @@ else:
         g3_s3, d3_s3 = compute_digest(R_RICH, "s3", 2)
         g3_s4, d3_s4 = compute_digest(R_RICH, "s4", 0)
         dec_lines.extend([
-            f"DECISION: id=DEC-9 | group={g3_s2} | slice=s2 | digest={d3_s2} | action=link_law | law=D1 | scope=audit | date=2026-01-23 | reason=promoted",
-            f"DECISION: id=DEC-10 | group={g3_s3} | slice=s3 | digest={d3_s3} | action=link_law | law=D1 | scope=audit | date=2026-01-23 | reason=promoted",
-            f"DECISION: id=DEC-11 | group={g3_s4} | slice=s4 | digest={d3_s4} | action=link_law | law=D1 | scope=audit | date=2026-01-23 | reason=promoted",
+            dec_line("DEC-9", g3_s2, "s2", d3_s2, "link_law", "D1", "2026-01-23", "promoted"),
+            dec_line("DEC-10", g3_s3, "s3", d3_s3, "link_law", "D1", "2026-01-23", "promoted"),
+            dec_line("DEC-11", g3_s4, "s4", d3_s4, "link_law", "D1", "2026-01-23", "promoted"),
         ])
         write_decisions(R_RICH, dec_lines, dt="2026-01-23T10:00:00Z")
         r_s5 = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--as-of", "2026-01-25", "--json"], R_RICH)

@@ -2,15 +2,17 @@
 # Acceptance test for 05b t147-law-discovery-nightly.
 # Covers AC1-AC5:
 #   AC1: empty, incomplete (shallow & unobserved), ok statuses; metrics, denominators (zero->unavailable),
-#        oldest_pending_age_days (--as-of), and subsequent_recurrence by property.
-#   AC2: oversized output bounding (--max-summary-bytes), malicious Markdown/HTML/URL/marker escaping,
-#        repo-only evidence refs, and idempotent repeated runs against --out-dir and --summary.
+#        promoted-that-recurs (C3/C4), same-day strict-descendant recurrence (C4), oldest_pending_age_days.
+#   AC2: oversized output bounding (--max-summary-bytes), malicious Markdown/HTML/all-URI-schemes/
+#        control+bidi/marker escaping (C8), [omitted-unsafe-ref] (C8), and idempotent --out-dir / --summary.
 #   AC3: injected discovery_history failure exits 1 with status=error & sanitized artifact while split
-#        nightly law proof (plan/laws/join) stays unchanged; red twin catches swallowed error.
+#        nightly law proof (plan/laws/join) stays unchanged; real red twin fails the same checker (C5).
 #   AC4: nightly.yml YAML + separate read-only discovery job (fetch-depth: 0, contents: read, if: always()
-#        artifact, independent of plan/laws/join); --with-nightly vs offline install; handover.sh GENERATE 05b
-#        guidance (non-blocking, preserves EXECUTE/NONE/Last decisions); Stage 05b doc; D1 budget green.
-#   AC5: later review resolves/proposes recurring property and cites advisory lead without duplication;
+#        artifact NOT matching join's nightly-* glob [C6], independent of plan/laws/join); --with-nightly vs
+#        offline install; handover.sh bounded GENERATE 05b guidance (C2); live <= 16KB + --path filter (C2);
+#        Stage 05b doc; D1 budget green.
+#   AC5: completed review resolves/proposes recurring property and cites advisory lead with substantive
+#        rationale without duplication; drafts and bare key pastes do NOT inflate reviewed_leads (C9);
 #        strict CLI validation; zero writes when --out-dir/--summary omitted.
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
@@ -19,12 +21,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 fail=0
-t() {
-  if [[ "$2" -eq 1 ]]; then echo "PASS  $1  $3"
-  else echo "FAIL  $1  $3"; fail=1; fi
-}
 
-# Build one reusable installed base repo (offline install, no nightly) to clone quickly for fixtures.
 BASE="$TMP/base"
 mkdir -p "$BASE"
 ( cd "$BASE" && git init -q && git config user.name test && git config user.email test@example.com )
@@ -33,7 +30,7 @@ HOME="$TMP/nohome" bash "$ROOT/install.sh" --no-plugin "$BASE" >/dev/null 2>&1 |
 }
 
 python3 - "$ROOT" "$BASE" "$TMP" <<'PY'
-import hashlib, json, os, re, shutil, subprocess, sys
+import fnmatch, json, os, re, shutil, subprocess, sys
 
 ROOT, BASE, TMP = sys.argv[1], sys.argv[2], sys.argv[3]
 fail = 0
@@ -45,7 +42,7 @@ def report(ac, ok, msg, detail=""):
     else:
         print(f"FAIL  {ac}  {msg}")
         if detail:
-            for ln in str(detail).splitlines()[:20]:
+            for ln in str(detail).splitlines()[:25]:
                 print(f"        {ln}")
         fail = 1
 
@@ -140,8 +137,6 @@ def add_slice(repo, slug, findings, dt_open, dt_exec, dt_acc, code_edit=None, re
     return set_hop(repo, "NONE", "00", "", f"accept {slug}", dt_acc)
 
 def compute_digest(repo, slug, idx=0):
-    sys.path.insert(0, os.path.join(repo, "tests", "lib"))
-    # Compute digest using repo's own discovery module via subprocess so imports stay isolated.
     code = (
         "import sys; sys.path.insert(0, 'tests/lib'); import discovery; "
         "snap = discovery.Snapshot('HEAD'); "
@@ -161,7 +156,7 @@ def write_decisions(repo, lines, dt):
     return gcommit(repo, "human discovery decisions", dt=dt)
 
 # ==============================================================================
-# AC1: empty, incomplete (shallow & unobserved), ok + metrics + recurrence
+# AC1: empty, incomplete, ok + metrics + promoted recurrence + same-day tie
 # ==============================================================================
 ac1_ok = True
 ac1_err = []
@@ -194,38 +189,49 @@ else:
         ac1_ok = False
         ac1_err.append(f"empty status/metrics wrong: {json.dumps(ej)[:600]} | text={r_et.stdout[:300]}")
 
-# Rich repo for AC1 + AC5
+# Rich repo for AC1 + AC5:
+# P1: promoted (link_law), does NOT recur
+# P5: promoted (link_law), DOES recur in s3 (tests C3 + C4!)
+# P2: declined, DOES recur in s3 (reopened)
+# P4: declined, does NOT recur (dismissed)
+# P3: unresolved, no decision yet
 R_RICH = mkrepo("ac1_rich", dt="2026-01-01T10:00:00Z")
 f_p1 = make_finding("wallet", "at most one debit", "retry races cancel on debit", sev="critical")
+f_p5_a = make_finding("ledger", "non-negative balance", "concurrent debit bypasses check", sev="critical")
+f_p5_b = make_finding("ledger", "non-negative balance", "refund reversal underflows balance after promotion", sev="critical")
 f_p2_a = make_finding("cache", "stale ttl bound", "expired entry read after invalidation", sev="advisory")
 f_p2_b = make_finding("cache", "stale ttl bound", "reopened: second invalidation race after purge", sev="advisory")
 f_p3 = make_finding("audit", "append-only log", "concurrent rotation truncates log tail", sev="advisory")
 f_p4 = make_finding("format", "stable decimal", "locale rounding drifts by one cent", sev="advisory")
 
-add_slice(R_RICH, "s1", [f_p1, f_p2_a, f_p4], "2026-01-09T10:00:00Z", "2026-01-09T11:00:00Z", "2026-01-10T10:00:00Z",
+add_slice(R_RICH, "s1", [f_p1, f_p5_a, f_p2_a, f_p4], "2026-01-09T10:00:00Z", "2026-01-09T11:00:00Z", "2026-01-10T10:00:00Z",
           code_edit={"src/pay.py": "def debit(x):\n    return x + 1\n"})
-add_slice(R_RICH, "s2", [f_p1, f_p2_a, f_p3, f_p4], "2026-01-11T10:00:00Z", "2026-01-11T11:00:00Z", "2026-01-12T10:00:00Z",
+add_slice(R_RICH, "s2", [f_p1, f_p5_a, f_p2_a, f_p3, f_p4], "2026-01-11T10:00:00Z", "2026-01-11T11:00:00Z", "2026-01-12T10:00:00Z",
           code_edit={"src/pay.py": "def debit(x):\n    return x + 2\n"})
 
 g1_s1, d1_s1 = compute_digest(R_RICH, "s1", 0)
 g1_s2, d1_s2 = compute_digest(R_RICH, "s2", 0)
-g2_s1, d2_s1 = compute_digest(R_RICH, "s1", 1)
-g2_s2, d2_s2 = compute_digest(R_RICH, "s2", 1)
-g4_s1, d4_s1 = compute_digest(R_RICH, "s1", 2)
-g4_s2, d4_s2 = compute_digest(R_RICH, "s2", 3)
+g5_s1, d5_s1 = compute_digest(R_RICH, "s1", 1)
+g5_s2, d5_s2 = compute_digest(R_RICH, "s2", 1)
+g2_s1, d2_s1 = compute_digest(R_RICH, "s1", 2)
+g2_s2, d2_s2 = compute_digest(R_RICH, "s2", 2)
+g4_s1, d4_s1 = compute_digest(R_RICH, "s1", 3)
+g4_s2, d4_s2 = compute_digest(R_RICH, "s2", 4)
 
 dec_lines = [
     f"DECISION: id=DEC-1 | group={g1_s1} | slice=s1 | digest={d1_s1} | action=link_law | law=D1 | scope=wallet | date=2026-01-15 | reason=covered by D1",
     f"DECISION: id=DEC-2 | group={g1_s2} | slice=s2 | digest={d1_s2} | action=link_law | law=D1 | scope=wallet | date=2026-01-15 | reason=covered by D1",
-    f"DECISION: id=DEC-3 | group={g2_s1} | slice=s1 | digest={d2_s1} | action=decline | scope=cache-v1 | date=2026-01-15 | reason=bounded ttl",
-    f"DECISION: id=DEC-4 | group={g2_s2} | slice=s2 | digest={d2_s2} | action=decline | scope=cache-v1 | date=2026-01-15 | reason=bounded ttl",
-    f"DECISION: id=DEC-5 | group={g4_s1} | slice=s1 | digest={d4_s1} | action=decline | scope=format-v1 | date=2026-01-15 | reason=display only",
-    f"DECISION: id=DEC-6 | group={g4_s2} | slice=s2 | digest={d4_s2} | action=decline | scope=format-v1 | date=2026-01-15 | reason=display only",
+    f"DECISION: id=DEC-3 | group={g5_s1} | slice=s1 | digest={d5_s1} | action=link_law | law=D1 | scope=ledger | date=2026-01-15 | reason=covered by D1",
+    f"DECISION: id=DEC-4 | group={g5_s2} | slice=s2 | digest={d5_s2} | action=link_law | law=D1 | scope=ledger | date=2026-01-15 | reason=covered by D1",
+    f"DECISION: id=DEC-5 | group={g2_s1} | slice=s1 | digest={d2_s1} | action=decline | scope=cache-v1 | date=2026-01-15 | reason=bounded ttl",
+    f"DECISION: id=DEC-6 | group={g2_s2} | slice=s2 | digest={d2_s2} | action=decline | scope=cache-v1 | date=2026-01-15 | reason=bounded ttl",
+    f"DECISION: id=DEC-7 | group={g4_s1} | slice=s1 | digest={d4_s1} | action=decline | scope=format-v1 | date=2026-01-15 | reason=display only",
+    f"DECISION: id=DEC-8 | group={g4_s2} | slice=s2 | digest={d4_s2} | action=decline | scope=format-v1 | date=2026-01-15 | reason=display only",
 ]
 write_decisions(R_RICH, dec_lines, dt="2026-01-15T10:00:00Z")
 
-# s3 arrives AFTER decisions: reopens P2 (new sequence) and makes P3 recurring (s2 + s3)
-add_slice(R_RICH, "s3", [f_p2_b, f_p3], "2026-01-19T10:00:00Z", "2026-01-19T11:00:00Z", "2026-01-20T10:00:00Z",
+# s3 arrives AFTER decisions: recurs P5 (after promotion!), reopens P2 (after decline!), and makes P3 recurring (s2 + s3)
+add_slice(R_RICH, "s3", [f_p5_b, f_p2_b, f_p3], "2026-01-19T10:00:00Z", "2026-01-19T11:00:00Z", "2026-01-20T10:00:00Z",
           code_edit={"src/app.py": "def run():\n    return 2\n"})
 
 # Shallow clone check
@@ -258,7 +264,7 @@ if r_gj.returncode != 0 or json.loads(r_gj.stdout).get("status") != "incomplete"
     ac1_ok = False
     ac1_err.append(f"unobserved review not incomplete: rc={r_gj.returncode} out={r_gj.stdout[:300]}")
 
-# Full rich metrics + recurrence check
+# Full rich metrics + promoted-vs-declined recurrence check (C3 + C4)
 r_rj = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--as-of", "2026-01-25", "--json"], R_RICH)
 r_rt = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--as-of", "2026-01-25"], R_RICH)
 rich_json = None
@@ -273,24 +279,46 @@ else:
     checks = [
         ("status==ok", rich_json.get("status") == "ok"),
         ("FINDINGS PRESENT", "FINDINGS PRESENT" in r_rt.stdout),
-        ("properties==4", m["distinct_leads"]["properties"] == 4),
+        ("properties==5", m["distinct_leads"]["properties"] == 5),
         ("advisory_leads>=1", m["distinct_leads"]["advisory_leads"] >= 1),
         ("total==props+leads", m["distinct_leads"]["total"] == m["distinct_leads"]["properties"] + m["distinct_leads"]["advisory_leads"]),
-        ("reviewed==3", m["reviewed_leads"]["numerator"] == 3 and m["reviewed_leads"]["denominator"] == m["distinct_leads"]["total"]),
-        ("promotions==1/3", m["promotions"]["numerator"] == 1 and m["promotions"]["denominator"] == 3),
-        ("declines==1/3", m["declines"]["numerator"] == 1 and m["declines"]["denominator"] == 3),
-        ("reopened==1/3", m["reopened"]["numerator"] == 1 and m["reopened"]["denominator"] == 3),
-        ("oldest_pending_age_days==16", m["oldest_pending_age_days"] == 16),  # s1 spec commit date 2026-01-09 -> 2026-01-25 = 16d
-        ("promoted_recur==0/1", sr["promoted"]["recurred"] == 0 and sr["promoted"]["denominator"] == 1),
+        ("reviewed==4", m["reviewed_leads"]["numerator"] == 4 and m["reviewed_leads"]["denominator"] == m["distinct_leads"]["total"]),
+        ("promotions==2/4 (P1+P5)", m["promotions"]["numerator"] == 2 and m["promotions"]["denominator"] == 4),
+        ("declines==2/4 (P2+P4)", m["declines"]["numerator"] == 2 and m["declines"]["denominator"] == 4),
+        ("reopened==2/4 (P5+P2)", m["reopened"]["numerator"] == 2 and m["reopened"]["denominator"] == 4),
+        ("oldest_pending_age_days==16", m["oldest_pending_age_days"] == 16),
+        ("promoted_recur==1/2", sr["promoted"]["recurred"] == 1 and sr["promoted"]["denominator"] == 2),
         ("declined_recur==1/2", sr["declined"]["recurred"] == 1 and sr["declined"]["denominator"] == 2),
         ("P1 before=2 after=0", by_p.get(g1_s1, {}).get("slices_before") == 2 and by_p.get(g1_s1, {}).get("slices_after") == 0 and by_p.get(g1_s1, {}).get("recurred") is False),
-        ("P2 before=2 after=1", by_p.get(g2_s1, {}).get("slices_before") == 2 and by_p.get(g2_s1, {}).get("slices_after") == 1 and by_p.get(g2_s1, {}).get("recurred") is True),
+        ("P5 before=2 after=1 recurred", by_p.get(g5_s1, {}).get("slices_before") == 2 and by_p.get(g5_s1, {}).get("slices_after") == 1 and by_p.get(g5_s1, {}).get("recurred") is True),
+        ("P2 before=2 after=1 recurred", by_p.get(g2_s1, {}).get("slices_before") == 2 and by_p.get(g2_s1, {}).get("slices_after") == 1 and by_p.get(g2_s1, {}).get("recurred") is True),
         ("P4 before=2 after=0", by_p.get(g4_s1, {}).get("slices_before") == 2 and by_p.get(g4_s1, {}).get("slices_after") == 0 and by_p.get(g4_s1, {}).get("recurred") is False),
     ]
     bad_c = [name for name, ok in checks if not ok]
     if bad_c:
         ac1_ok = False
         ac1_err.append(f"rich checks failed: {bad_c} | metrics={json.dumps(m)}")
+
+# Same-day tie + strict descendant rule (C4)
+R_SAME = mkrepo("ac1_sameday", dt="2026-01-15T08:00:00Z")
+add_slice(R_SAME, "d1", [f_p2_a], "2026-01-15T09:00:00Z", "2026-01-15T09:10:00Z", "2026-01-15T09:20:00Z")
+add_slice(R_SAME, "d2", [f_p2_a], "2026-01-15T10:00:00Z", "2026-01-15T10:10:00Z", "2026-01-15T10:20:00Z")
+gs1, ds1 = compute_digest(R_SAME, "d1", 0)
+gs2, ds2 = compute_digest(R_SAME, "d2", 0)
+write_decisions(R_SAME, [
+    f"DECISION: id=DEC-1 | group={gs1} | slice=d1 | digest={ds1} | action=decline | scope=c | date=2026-01-15 | reason=ok",
+    f"DECISION: id=DEC-2 | group={gs2} | slice=d2 | digest={ds2} | action=decline | scope=c | date=2026-01-15 | reason=ok",
+], dt="2026-01-15T11:00:00Z")
+add_slice(R_SAME, "d3", [f_p2_b], "2026-01-15T12:00:00Z", "2026-01-15T12:10:00Z", "2026-01-15T12:20:00Z")
+r_sd = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--json"], R_SAME)
+if r_sd.returncode != 0:
+    ac1_ok = False
+    ac1_err.append(f"sameday run failed: {r_sd.stderr}")
+else:
+    sd_row = {r["key"]: r for r in json.loads(r_sd.stdout)["metrics"]["subsequent_recurrence"]["by_property"]}.get(gs1, {})
+    if not (sd_row.get("slices_before") == 2 and sd_row.get("slices_after") == 1 and sd_row.get("recurred") is True):
+        ac1_ok = False
+        ac1_err.append(f"same-day strict-descendant tie-breaker wrong: {sd_row}")
 
 # Zero-promoted denominator with non-zero declined denominator
 R_ZPROM = mkrepo("ac1_zprom", dt="2026-01-01T10:00:00Z")
@@ -312,10 +340,10 @@ else:
         ac1_ok = False
         ac1_err.append(f"zero-promoted rate wrong: {sr2}")
 
-report("AC1", ac1_ok, "empty, incomplete (shallow+unobserved), ok statuses, zero->unavailable, age & recurrence by property", "\n".join(ac1_err))
+report("AC1", ac1_ok, "empty, incomplete, ok statuses, promoted+declined recurrence, same-day tie, zero->unavailable & age", "\n".join(ac1_err))
 
 # ==============================================================================
-# AC2: oversized bounding, malicious Markdown/HTML/URL/marker escaping, idempotency
+# AC2: oversized bounding, malicious Markdown/HTML/all URIs/bidi/unsafe refs, idempotency
 # ==============================================================================
 ac2_ok = True
 ac2_err = []
@@ -323,8 +351,8 @@ ac2_err = []
 R_MAL = mkrepo("ac2_mal", dt="2026-01-01T10:00:00Z")
 mal_findings = [
     make_finding(
-        "evil<script>alert(1)</script> [click](https://evil.example/phish)",
-        "prop ![px](https://evil.example/p.png) <img src=x onerror=alert(2)> javascript:alert(3) <!-- bdd-law-discovery:end -->\n## Injected Heading\n| col | col |",
+        "evil<script>alert(1)</script> [click](https://evil.example/phish) http://evil.example/h ftp://evil.example/f \x07\u202ebidi",
+        "prop ![px](https://evil.example/p.png) <img src=x onerror=alert(2)> javascript:alert(3) data:text/html,<b>x</b> vbscript:msgbox(1) file:///etc/passwd <!-- bdd-law-discovery:end -->\n## Injected Heading\n| col | col |",
         "step 1 https://evil.example/leak",
         sev="critical",
         ev=["src/app.py:1"],
@@ -334,6 +362,12 @@ for i in range(1, 80):
     mal_findings.append(
         make_finding(f"svc-{i:03d}", f"invariant property number {i:03d} with extra descriptive text to grow output", f"seq-{i}", sev="advisory", ev=["src/app.py:1"])
     )
+
+# Also include an unsafe evidence ref in a committed finding (../secret.txt:1 and https://evil.example/x:1)
+# by testing a finding with those evidence paths in m1/m2 (gcommit skips pre-commit hook on synthetic fixture)
+mal_findings.append(
+    make_finding("unsafe-ref-subj", "unsafe ref property", "seq-ref", sev="critical", ev=["../secret.txt:1", "https://evil.example/x:1", "src/app.py:1"])
+)
 
 add_slice(R_MAL, "m1", mal_findings, "2026-01-02T10:00:00Z", "2026-01-02T11:00:00Z", "2026-01-03T10:00:00Z")
 add_slice(R_MAL, "m2", mal_findings, "2026-01-04T10:00:00Z", "2026-01-04T11:00:00Z", "2026-01-05T10:00:00Z")
@@ -363,34 +397,33 @@ else:
     rep_txt = rep_md.decode("utf-8")
     step_txt = step_s.decode("utf-8")
 
-    # Bounded summary check
     if len(sum_md) > 2048:
         ac2_ok = False
         ac2_err.append(f"summary.md exceeded 2048 bytes: {len(sum_md)}")
     m_blk = re.search(r"<!-- bdd-law-discovery:start -->.*<!-- bdd-law-discovery:end -->", step_txt, re.S)
     if not m_blk or len(m_blk.group(0).encode("utf-8")) > 2048:
         ac2_ok = False
-        ac2_err.append(f"step summary block missing or >2048 bytes")
+        ac2_err.append("step summary block missing or >2048 bytes")
     if "truncated" not in sum_txt.lower() or "report.md" not in sum_txt:
         ac2_ok = False
         ac2_err.append(f"missing truncation notice in summary.md: {sum_txt[-300:]}")
-    if len(rep_md) <= 2048 or len(json.loads(rep_js)["actionable"]) != 80:
+    if len(rep_md) <= 2048 or len(json.loads(rep_js)["actionable"]) != 81:
         ac2_ok = False
         ac2_err.append(f"full report missing items: rep_md={len(rep_md)} actionable={len(json.loads(rep_js)['actionable'])}")
 
-    # Escaping & external URL / HTML / heading injection checks across BOTH summary and full report
     forbidden = [
-        "<script>", "<img", "https://evil.example", "javascript:alert",
-        "[click](", "![px](", "\n## Injected Heading",
+        "<script>", "<img", "https://evil.example", "http://evil.example", "ftp://evil.example",
+        "javascript:alert", "data:text/html", "vbscript:msgbox", "file:///etc/passwd",
+        "[click](", "![px](", "\n## Injected Heading", "\x07", "\u202e", "../secret.txt",
     ]
     for label, txt in (("summary.md", sum_txt), ("report.md", rep_txt), ("step_summary", step_txt)):
         for bad in forbidden:
             if bad in txt:
                 ac2_ok = False
                 ac2_err.append(f"unsafe payload {bad!r} leaked into {label}")
-    if "src/app.py:1" not in rep_txt:
+    if "src/app.py:1" not in rep_txt or "[omitted-unsafe-ref]" not in rep_txt:
         ac2_ok = False
-        ac2_err.append("valid repo ref src/app.py:1 missing from report.md")
+        ac2_err.append("report.md missing valid ref src/app.py:1 or [omitted-unsafe-ref] placeholder")
 
     # Idempotency on second run
     r_m2 = run(cmd_mal, R_MAL)
@@ -414,10 +447,10 @@ else:
             ac2_ok = False
             ac2_err.append("non-idempotent --summary file or duplicated markers")
 
-report("AC2", ac2_ok, "bounded summary, escaped malicious Markdown/HTML/URLs/markers, repo-only refs & idempotent artifacts", "\n".join(ac2_err))
+report("AC2", ac2_ok, "bounded summary, all-scheme/HTML/bidi/unsafe-ref escaping & idempotent artifacts", "\n".join(ac2_err))
 
 # ==============================================================================
-# AC3: injected failure visible & isolated from split nightly law proof + red twin
+# AC3: injected failure visible & isolated from split nightly law proof + real red twin (C5)
 # ==============================================================================
 ac3_ok = True
 ac3_err = []
@@ -436,42 +469,40 @@ two_laws = (
     "path:   src/app.py\n"
     "tier:   all\n"
 )
+
+def verify_failure_visible(repo, out_d, sum_f):
+    res = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--out-dir", out_d, "--summary", sum_f], repo)
+    if res.returncode == 0:
+        return False, "exited 0 on injected failure"
+    fj_p, fs_p = os.path.join(out_d, "report.json"), os.path.join(out_d, "summary.md")
+    if not (os.path.isfile(fj_p) and os.path.isfile(fs_p) and os.path.isfile(sum_f)):
+        return False, "error artifacts not written"
+    fj = json.load(open(fj_p, encoding="utf-8"))
+    ft = open(fs_p, encoding="utf-8").read()
+    fst = open(sum_f, encoding="utf-8").read()
+    ok = (
+        fj.get("status") == "error"
+        and "ERROR" in ft
+        and "ERROR" in fst
+        and "ZERO FINDINGS" not in ft
+        and "INCOMPLETE HISTORY" not in ft
+        and "<script>" not in ft
+        and "https://evil.example" not in ft
+    )
+    return ok, "" if ok else f"status={fj.get('status')} ft={ft[:250]}"
+
 R_FAIL = mkrepo("ac3_fail", dt="2026-01-01T10:00:00Z", laws_block=two_laws)
-# Inject failure in discovery_history.py (leaving repo laws intact)
 wfile(
     R_FAIL,
     "tests/lib/discovery_history.py",
     'def history(args):\n    raise RuntimeError("injected history boom <script>x</script> https://evil.example/e")\n',
 )
-f_out = os.path.join(TMP, "ac3_out")
-f_sum = os.path.join(TMP, "ac3_sum.md")
-r_fl = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--out-dir", f_out, "--summary", f_sum], R_FAIL)
-if r_fl.returncode == 0:
+vis_ok, vis_msg = verify_failure_visible(R_FAIL, os.path.join(TMP, "ac3_out"), os.path.join(TMP, "ac3_sum.md"))
+if not vis_ok:
     ac3_ok = False
-    ac3_err.append("injected discovery_history failure exited 0")
-else:
-    fj_path = os.path.join(f_out, "report.json")
-    fs_path = os.path.join(f_out, "summary.md")
-    if not (os.path.isfile(fj_path) and os.path.isfile(fs_path) and os.path.isfile(f_sum)):
-        ac3_ok = False
-        ac3_err.append("error artifacts not written on injected failure")
-    else:
-        fj = json.load(open(fj_path, encoding="utf-8"))
-        ft = open(fs_path, encoding="utf-8").read()
-        fst = open(f_sum, encoding="utf-8").read()
-        if not (
-            fj.get("status") == "error"
-            and "ERROR" in ft
-            and "ERROR" in fst
-            and "ZERO FINDINGS" not in ft
-            and "INCOMPLETE HISTORY" not in ft
-            and "<script>" not in ft
-            and "https://evil.example" not in ft
-        ):
-            ac3_ok = False
-            ac3_err.append(f"error artifact malformed or unescaped: status={fj.get('status')} ft={ft[:300]}")
+    ac3_err.append(f"real failure visibility check failed: {vis_msg}")
 
-# Second failure mode: broken envelope registry -> status=error, exit 1
+# Second failure mode: missing envelope -> status=error, exit 1
 R_BADENV = mkrepo("ac3_badenv", dt="2026-01-01T10:00:00Z")
 os.remove(os.path.join(R_BADENV, "docs/cascade/envelope.md"))
 gcommit(R_BADENV, "delete envelope", dt="2026-01-02T10:00:00Z")
@@ -489,9 +520,8 @@ else:
         ac3_ok = False
         ac3_err.append(f"missing envelope --json unparseable: {exc} out={r_be.stdout[:200]}")
 
-# Split nightly law proof in R_FAIL still sees every declared law (D1, D2) exactly once and passes DSHARP 2/2!
-n_dir = os.path.join(R_FAIL, ".cascade/nightly")
-os.makedirs(n_dir, exist_ok=True)
+# Split nightly law proof in R_FAIL still sees every declared law (D1, D2) exactly once -> DSHARP 2/2
+os.makedirs(os.path.join(R_FAIL, ".cascade/nightly"), exist_ok=True)
 r_pl = run(["python3", "-B", "tests/lib/nightly_plan.py", R_FAIL, "docs/cascade/envelope.md", "--parts", "2", "--out", ".cascade/nightly/plan.tsv"], R_FAIL)
 if r_pl.returncode != 0:
     ac3_ok = False
@@ -506,7 +536,8 @@ else:
         ac3_ok = False
         ac3_err.append(f"nightly law proof broken after discovery failure: rc={r_jn.returncode} out={r_jn.stdout}")
 
-# Red twin: a discovery_nightly that swallows failure as empty/exit 0 is caught!
+# RED TWIN (C5): mutate discovery_nightly.py to swallow failures as empty/exit 0 and assert the SAME
+# verify_failure_visible() checker REJECTS it!
 R_TWIN = mkrepo("ac3_twin", dt="2026-01-01T10:00:00Z")
 dn_path = os.path.join(R_TWIN, "tests/lib/discovery_nightly.py")
 if os.path.isfile(dn_path):
@@ -516,18 +547,18 @@ if os.path.isfile(dn_path):
         "tests/lib/discovery_nightly.py",
         'import json\ndef nightly(args):\n    return json.dumps({"status": "empty", "metrics": {}})\n',
     )
-    r_tw = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--json"], R_TWIN)
-    if not (r_tw.returncode == 0 and json.loads(r_tw.stdout).get("status") == "empty"):
+    tw_ok, _ = verify_failure_visible(R_TWIN, os.path.join(TMP, "ac3_tw_out"), os.path.join(TMP, "ac3_tw_sum.md"))
+    if tw_ok:
         ac3_ok = False
-        ac3_err.append("red twin did not exhibit silent empty/0 behavior")
+        ac3_err.append("RED TWIN passed verify_failure_visible despite swallowing error as empty/0")
 else:
     ac3_ok = False
     ac3_err.append("tests/lib/discovery_nightly.py missing")
 
-report("AC3", ac3_ok, "injected failure exits 1 with sanitized status=error while split nightly law proof stays DSHARP 2/2 (+ red twin)", "\n".join(ac3_err))
+report("AC3", ac3_ok, "injected failure exits 1 with sanitized status=error while split nightly law proof stays DSHARP 2/2 (+ real red twin)", "\n".join(ac3_err))
 
 # ==============================================================================
-# AC4: nightly.yml structure, --with-nightly vs offline install, handover, doc, D1
+# AC4: nightly.yml structure + artifact isolation (C6), offline vs --with-nightly, handover & live bound (C2), D1
 # ==============================================================================
 ac4_ok = True
 ac4_err = []
@@ -548,6 +579,16 @@ for req_job in ("plan", "laws", "join", "regress", "discovery", "pack"):
     if not job_block(ny_txt, req_job):
         ac4_ok = False
         ac4_err.append(f"nightly.yml missing job {req_job}")
+
+# C6: check discovery artifact name does NOT match join's download-artifact pattern glob!
+m_art = re.search(r"upload-artifact@[^\n]*\n(?:[ \t]+[^\n]*\n)*?[ \t]+name:[ \t]*([^\s#]+)", dj)
+m_pat = re.search(r"download-artifact@[^\n]*\n(?:[ \t]+[^\n]*\n)*?[ \t]+pattern:[ \t]*([^\s#]+)", jn)
+art_name = m_art.group(1).strip("'\"") if m_art else ""
+join_pat = m_pat.group(1).strip("'\"") if m_pat else "nightly-*"
+if not art_name or fnmatch.fnmatch(art_name, join_pat):
+    ac4_ok = False
+    ac4_err.append(f"discovery artifact name {art_name!r} missing or collides with join download pattern {join_pat!r}")
+
 if not (
     dj
     and re.search(r"fetch-depth:\s*0\b", dj)
@@ -603,47 +644,63 @@ else:
         ac4_ok = False
         ac4_err.append(f"offline install local commands failed: h={r_oh.returncode} n={r_on.returncode} {r_on.stdout[:200]}")
 
-    # Handover guidance on GENERATE 05b vs EXECUTE 05b vs NONE + preserves Last decisions + never executes history
     os.makedirs(os.path.join(I_OFF, ".cascade"), exist_ok=True)
     wfile(I_OFF, ".cascade/decisions.log", "2026-01-01T00:00:00Z  sign_ok  SIGNED  test-line  src=real\n")
     set_hop(I_OFF, "GENERATE", "05b", "demo", "open gen", "2026-01-02T10:00:00Z")
-    # Break discovery_history in I_OFF to prove handover never runs it!
     shutil.copy(os.path.join(I_OFF, "tests/lib/discovery_history.py"), os.path.join(TMP, "dh.bak"))
     wfile(I_OFF, "tests/lib/discovery_history.py", 'raise SystemExit("handover must not import/run history")\n')
     r_hg = run(["bash", "tests/handover.sh"], I_OFF)
     shutil.copy(os.path.join(TMP, "dh.bak"), os.path.join(I_OFF, "tests/lib/discovery_history.py"))
-    pos_d = r_hg.stdout.find("discovery: bash tests/discovery.sh history --min 2")
+    pos_d = r_hg.stdout.find("discovery: bash tests/discovery.sh nightly --min 2")
     pos_l = r_hg.stdout.find("Last decisions (.cascade/decisions.log):")
     if r_hg.returncode != 0 or pos_d < 0 or pos_l < 0 or pos_d >= pos_l:
         ac4_ok = False
-        ac4_err.append(f"handover GENERATE 05b missing discovery line before Last decisions: rc={r_hg.returncode} out={r_hg.stdout}")
+        ac4_err.append(f"handover GENERATE 05b missing bounded discovery line before Last decisions: rc={r_hg.returncode} out={r_hg.stdout}")
 
     set_hop(I_OFF, "EXECUTE", "05b", "demo", "open exec", "2026-01-03T10:00:00Z")
     r_he = run(["bash", "tests/handover.sh"], I_OFF)
-    if "discovery: bash tests/discovery.sh history" in r_he.stdout:
+    if "discovery: bash tests/discovery.sh nightly" in r_he.stdout:
         ac4_ok = False
         ac4_err.append("handover printed discovery guidance on EXECUTE 05b")
 
     set_hop(I_OFF, "NONE", "00", "", "close", "2026-01-04T10:00:00Z")
     r_hn = run(["bash", "tests/handover.sh"], I_OFF)
-    if "discovery: bash tests/discovery.sh history" in r_hn.stdout:
+    if "discovery: bash tests/discovery.sh nightly" in r_hn.stdout:
         ac4_ok = False
         ac4_err.append("handover printed discovery guidance on NONE")
 
+# C2: bounded live output (<= 16384 bytes) & --path filtering
+r_live = run(["bash", "tests/discovery.sh", "nightly", "--min", "2"], ROOT)
+if r_live.returncode != 0 or len(r_live.stdout.encode("utf-8")) > 16384:
+    ac4_ok = False
+    ac4_err.append(f"live nightly summary failed or exceeded 16384 bytes: rc={r_live.returncode} bytes={len(r_live.stdout.encode('utf-8'))}")
+
+r_pf = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--path", "src/pay.py", "--json"], R_RICH)
+r_pf_none = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--path", "no/such/path", "--json"], R_RICH)
+if r_pf.returncode != 0 or r_pf_none.returncode != 0:
+    ac4_ok = False
+    ac4_err.append(f"--path filter failed: rc={r_pf.returncode}/{r_pf_none.returncode}")
+else:
+    jpf = json.loads(r_pf.stdout)
+    jpfn = json.loads(r_pf_none.stdout)
+    if not (jpf["metrics"]["distinct_leads"]["total"] > 0 and jpfn["status"] == "empty" and jpfn["metrics"]["distinct_leads"]["total"] == 0):
+        ac4_ok = False
+        ac4_err.append(f"--path filter counts wrong: matched={jpf['metrics']['distinct_leads']} unmatched={jpfn['status']}/{jpfn['metrics']['distinct_leads']}")
+
 # Stage 05b doc + D1 budget intact
 gre_txt = open(os.path.join(ROOT, "docs/cascade/product-e2e-gre-pipeline.md"), encoding="utf-8").read()
-if "tests/discovery.sh history --min 2" not in gre_txt:
+if "tests/discovery.sh nightly --min 2" not in gre_txt:
     ac4_ok = False
-    ac4_err.append("product-e2e-gre-pipeline.md missing local history review guidance")
+    ac4_err.append("product-e2e-gre-pipeline.md missing bounded local nightly review guidance")
 r_d1 = run(["bash", "tests/inv/D1_context_budget.sh", "--grow", "400"], ROOT)
 if r_d1.returncode != 0:
     ac4_ok = False
     ac4_err.append(f"D1 context budget failed: {r_d1.stdout} {r_d1.stderr}")
 
-report("AC4", ac4_ok, "nightly.yml valid & read-only, --with-nightly vs offline install, handover GENERATE 05b & Stage 05b guidance, D1 intact", "\n".join(ac4_err))
+report("AC4", ac4_ok, "nightly.yml valid & artifact-isolated, --with-nightly vs offline, bounded handover/live/--path, Stage 05b doc & D1", "\n".join(ac4_err))
 
 # ==============================================================================
-# AC5: closing the loop without duplication, strict CLI & zero writes
+# AC5: closing the loop without duplication, negative lead-citation cases (C9), strict CLI & zero writes
 # ==============================================================================
 ac5_ok = True
 ac5_err = []
@@ -662,7 +719,37 @@ else:
         prev_leads = rich_json["metrics"]["distinct_leads"]["advisory_leads"]
         prev_rev = rich_json["metrics"]["reviewed_leads"]["numerator"]
 
-        # s4 records a T143 proposal matching existing P3 (audit/append-only log) AND explicitly cites lead_key
+        # C9 negative 1: an uncompleted draft (open GENERATE, never accepted) citing lead_key MUST NOT count!
+        set_hop(R_RICH, "GENERATE", "05b", "draft-abandoned", "open abandoned draft", "2026-01-20T12:00:00Z")
+        write_review(
+            R_RICH,
+            "draft-abandoned",
+            [],
+            reason=f"Inspected {lead_key} in an abandoned draft that was never completed or accepted.",
+        )
+        gcommit(R_RICH, "commit abandoned draft", dt="2026-01-20T12:05:00Z")
+        set_hop(R_RICH, "NONE", "00", "", "cancel draft", "2026-01-20T12:10:00Z")
+        r_neg1 = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--as-of", "2026-01-25", "--json"], R_RICH)
+        if r_neg1.returncode != 0 or json.loads(r_neg1.stdout)["metrics"]["reviewed_leads"]["numerator"] != prev_rev:
+            ac5_ok = False
+            ac5_err.append(f"uncompleted draft inflated reviewed_leads: got={r_neg1.stdout[:250]}")
+
+        # C9 negative 2: a completed slice with ONLY a bare key paste in reason MUST NOT count!
+        add_slice(
+            R_RICH,
+            "s-bare",
+            [],
+            "2026-01-20T14:00:00Z",
+            "2026-01-20T14:10:00Z",
+            "2026-01-20T14:20:00Z",
+            reason=f"{lead_key}",
+        )
+        r_neg2 = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--as-of", "2026-01-25", "--json"], R_RICH)
+        if r_neg2.returncode != 0 or json.loads(r_neg2.stdout)["metrics"]["reviewed_leads"]["numerator"] != prev_rev:
+            ac5_ok = False
+            ac5_err.append(f"bare key paste inflated reviewed_leads: got={r_neg2.stdout[:250]}")
+
+        # Positive: completed slice s4 records T143 proposal matching P3 AND cites lead_key with substantive rationale
         add_slice(
             R_RICH,
             "s4",
@@ -670,7 +757,7 @@ else:
             "2026-01-21T10:00:00Z",
             "2026-01-21T11:00:00Z",
             "2026-01-22T10:00:00Z",
-            reason=f"Inspected {lead_key}: src/pay.py protected by D1; recording T143 proposal for audit log without duplicating.",
+            reason=f"Inspected {lead_key}: src/pay.py is already protected by D1; recording T143 proposal for audit log without duplicating.",
         )
         r_s4 = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--as-of", "2026-01-25", "--json"], R_RICH)
         if r_s4.returncode != 0:
@@ -681,23 +768,23 @@ else:
             m4 = j4["metrics"]
             p3_groups = [x for x in j4["actionable"] if x["subject"] == "audit" and x["property"] == "append-only log"]
             if not (
-                m4["distinct_leads"]["properties"] == prev_props  # NO duplicate property group!
+                m4["distinct_leads"]["properties"] == prev_props
                 and len(p3_groups) == 1
                 and p3_groups[0]["slice_count"] == 3
-                and m4["distinct_leads"]["advisory_leads"] == prev_leads  # NO duplicate advisory lead!
-                and m4["reviewed_leads"]["numerator"] == prev_rev + 1  # lead_key now counted reviewed!
+                and m4["distinct_leads"]["advisory_leads"] == prev_leads
+                and m4["reviewed_leads"]["numerator"] == prev_rev + 1
             ):
                 ac5_ok = False
                 ac5_err.append(f"s4 review duplicated or failed to count lead review: m4={json.dumps(m4)} p3={p3_groups}")
 
-        # Now human links D1 to all 3 occurrences of P3 -> moves to covered with zero duplication
-        g3_s2, d3_s2 = compute_digest(R_RICH, "s2", 2)
-        g3_s3, d3_s3 = compute_digest(R_RICH, "s3", 1)
+        # Human links D1 to all 3 occurrences of P3 -> moves to covered with zero duplication
+        g3_s2, d3_s2 = compute_digest(R_RICH, "s2", 3)
+        g3_s3, d3_s3 = compute_digest(R_RICH, "s3", 2)
         g3_s4, d3_s4 = compute_digest(R_RICH, "s4", 0)
         dec_lines.extend([
-            f"DECISION: id=DEC-7 | group={g3_s2} | slice=s2 | digest={d3_s2} | action=link_law | law=D1 | scope=audit | date=2026-01-23 | reason=promoted",
-            f"DECISION: id=DEC-8 | group={g3_s3} | slice=s3 | digest={d3_s3} | action=link_law | law=D1 | scope=audit | date=2026-01-23 | reason=promoted",
-            f"DECISION: id=DEC-9 | group={g3_s4} | slice=s4 | digest={d3_s4} | action=link_law | law=D1 | scope=audit | date=2026-01-23 | reason=promoted",
+            f"DECISION: id=DEC-9 | group={g3_s2} | slice=s2 | digest={d3_s2} | action=link_law | law=D1 | scope=audit | date=2026-01-23 | reason=promoted",
+            f"DECISION: id=DEC-10 | group={g3_s3} | slice=s3 | digest={d3_s3} | action=link_law | law=D1 | scope=audit | date=2026-01-23 | reason=promoted",
+            f"DECISION: id=DEC-11 | group={g3_s4} | slice=s4 | digest={d3_s4} | action=link_law | law=D1 | scope=audit | date=2026-01-23 | reason=promoted",
         ])
         write_decisions(R_RICH, dec_lines, dt="2026-01-23T10:00:00Z")
         r_s5 = run(["bash", "tests/discovery.sh", "nightly", "--min", "2", "--as-of", "2026-01-25", "--json"], R_RICH)
@@ -709,11 +796,11 @@ else:
             m5 = j5["metrics"]
             if not (
                 m5["distinct_leads"]["properties"] == prev_props
-                and m5["promotions"]["numerator"] == 2
-                and m5["promotions"]["denominator"] == 4
+                and m5["promotions"]["numerator"] == 3
+                and m5["promotions"]["denominator"] == 5
                 and m5["reviewed_leads"]["numerator"] == prev_rev + 2
-                and m5["subsequent_recurrence"]["promoted"]["denominator"] == 2
-                and m5["subsequent_recurrence"]["promoted"]["recurred"] == 0
+                and m5["subsequent_recurrence"]["promoted"]["denominator"] == 3
+                and m5["subsequent_recurrence"]["promoted"]["recurred"] == 1
             ):
                 ac5_ok = False
                 ac5_err.append(f"post-promotion metrics wrong: {json.dumps(m5)}")
@@ -725,6 +812,7 @@ for bad_args in (
     ["--bogus"],
     ["--min", "0"],
     ["--as-of", "not-a-date"],
+    ["--path", ""],
     ["--max-summary-bytes", "100", "--out-dir", bad_out, "--summary", bad_sum],
 ):
     rb = run(["bash", "tests/discovery.sh", "nightly", *bad_args], R_RICH)
@@ -743,7 +831,7 @@ if r_ro.returncode != 0 or head_before != head_after or st_after:
     ac5_ok = False
     ac5_err.append(f"default nightly dirtied repo: rc={r_ro.returncode} status={st_after!r}")
 
-report("AC5", ac5_ok, "non-duplicating proposal/lead/promotion closure, strict CLI rejection & zero-write default", "\n".join(ac5_err))
+report("AC5", ac5_ok, "non-duplicating closure, draft/bare-key negatives, strict CLI rejection & zero-write default", "\n".join(ac5_err))
 sys.exit(1 if fail else 0)
 PY
 exit $?

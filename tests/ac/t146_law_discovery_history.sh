@@ -128,10 +128,16 @@ TRAP_FILE = TMP / "trap_should_never_exist"
 (REPO / "src/ledger.py").write_text("# state:pending event:debit\nDEBIT = 1\n", encoding="utf-8")
 (REPO / "src/busy.py").write_text("RATE = 1\nAUTH = 1\n", encoding="utf-8")
 (REPO / "src/wallet.py").write_text("BAL = 0\n", encoding="utf-8")
-(REPO / "src/cache.py").write_text("TTL = 60\n", encoding="utf-8")
+(REPO / "src/cache.py").write_text("TTL = 60\nOTHER = 0\n", encoding="utf-8")
 (REPO / "src/lock.py").write_text("# transition: acquire without explicit labels\nLOCK = 0\n", encoding="utf-8")
+(REPO / "src/cart.py").write_text("# state:cart event:reserve\n# state:cart event:release\nCART = 0\n", encoding="utf-8")
+(REPO / "src/tri.py").write_text("TRI = 0\n", encoding="utf-8")
 (REPO / "tests/test_shared.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
 (REPO / "tests/test_shared.sh").chmod(0o755)
+
+# Non-review 05b-* docs (C4: must NOT trigger false unobserved-slice-history!)
+(REPO / "docs/cascade/05b-briefs.md").write_text("# Briefs\n", encoding="utf-8")
+(REPO / "docs/cascade/05b-t99-demo-critique.md").write_text("# Critique\n", encoding="utf-8")
 
 # Envelope with in-force D1 whose commands touch TRAP_FILE if ever executed (AC4 offline no-exec proof!)
 (REPO / "docs/cascade/envelope.md").write_text(
@@ -182,12 +188,13 @@ def complete_slice(slug: str, edits: dict[str, str], findings: list[dict], *, se
     set_hop(REPO, "NONE", "", "", f"accept {slug}")
 
 
-# 1. Three attempts (2 send-backs) in ONE slice -> must count as 1 distinct slice!
+# 1. Three attempts (2 send-backs) in ONE slice -> counts as 1 distinct slice
 f_retry = finding("billing:refund", "refund must not exceed debit", "critical", ["src/ledger.py:1"])
 complete_slice("s-retry-only", {"src/ledger.py": "# state:pending event:debit\nDEBIT = 2\n"}, [f_retry], sendbacks=2)
 
-# 2. Two completed slices sharing critical property + unrelated properties in busy.py + survivor ref + state:pending event:debit
-f_dup = finding("ledger:debit", "debit must be idempotent", "critical", ["src/ledger.py:1"], seq="state:pending event:debit -> retry")
+# 2. Critical property whose key ("zzz:debit") sorts AFTER advisory ("aaa:lock", "bbb:tie", "mmm:tri") (C8 ranking proof!)
+#    s-dup-2 is developed on a feature branch and merged with --no-ff (C5 merge traversal proof!)
+f_dup = finding("zzz:debit", "debit must be idempotent", "critical", ["src/ledger.py:1"], seq="state:pending event:debit -> retry")
 f_busy1 = finding("busy:rate", "rate limit must cap burst", "advisory", ["src/busy.py:1"])
 f_busy2 = finding("busy:auth", "token must be signed", "advisory", ["src/busy.py:2"])
 complete_slice(
@@ -196,49 +203,69 @@ complete_slice(
     [f_dup, f_busy1],
     mutants="# Mutants\n\n| deadbeef | equivalent harmless log order |\n",
 )
+# C5: develop s-dup-2 on a branch and merge with --no-ff
+run(["git", "checkout", "-qb", "feat/s-dup-2"], REPO)
 complete_slice(
     "s-dup-2",
     {"src/ledger.py": "# state:pending event:debit\nDEBIT = 4\n", "src/busy.py": "RATE = 2\nAUTH = 2\n"},
     [f_dup, f_busy2],
 )
+run(["git", "checkout", "-q", "main"], REPO)
+run(["git", "merge", "--no-ff", "--no-verify", "-qm", "merge feat/s-dup-2", "feat/s-dup-2"], REPO, env={"CASCADE_HUMAN": "1"})
 
-# 3. Covered group (2 slices, linked to active D1) -> OUT of ACTION
-f_cov = finding("wallet:balance", "balance must stay non-negative", "critical", ["src/wallet.py:1"])
-complete_slice("s-cov-1", {"src/wallet.py": "BAL = 1\n"}, [f_cov])
-complete_slice("s-cov-2", {"src/wallet.py": "BAL = 2\n"}, [f_cov])
+# 3. Covered group (2 slices, linked to active D1) + C9 PAIRED state:cart event:reserve + event:release (must emit NO lead!)
+f_cov = finding("wallet:balance", "balance must stay non-negative", "critical", ["src/wallet.py:1"], seq="state:cart event:reserve -> state:cart event:release")
+complete_slice("s-cov-1", {"src/wallet.py": "BAL = 1\n", "src/cart.py": "# state:cart event:reserve\n# state:cart event:release\nCART = 1\n"}, [f_cov])
+complete_slice("s-cov-2", {"src/wallet.py": "BAL = 2\n", "src/cart.py": "# state:cart event:reserve\n# state:cart event:release\nCART = 2\n"}, [f_cov])
+g_cov, d_cov1 = compute_group_and_digest(REPO, "s-cov-1", f_cov)
+_, d_cov2 = compute_group_and_digest(REPO, "s-cov-2", f_cov)
 
-# 4. Unchanged dismissed group (2 slices, both declined) -> OUT of ACTION
+# 4. Dismissed group (2 slices, declined) -> THEN an unrelated later edit to src/cache.py MUST keep it dismissed (C2)!
 f_dec = finding("cache:ttl", "cache entry expires cleanly", "advisory", ["src/cache.py:1"])
-complete_slice("s-dec-1", {"src/cache.py": "TTL = 30\n"}, [f_dec])
-complete_slice("s-dec-2", {"src/cache.py": "TTL = 45\n"}, [f_dec])
+complete_slice("s-dec-1", {"src/cache.py": "TTL = 30\nOTHER = 0\n"}, [f_dec])
+g_dec, d_dec1 = compute_group_and_digest(REPO, "s-dec-1", f_dec)
+complete_slice("s-dec-2", {"src/cache.py": "TTL = 45\nOTHER = 0\n"}, [f_dec])
+_, d_dec2 = compute_group_and_digest(REPO, "s-dec-2", f_dec)
+# Unrelated edit to src/cache.py line 2 in a later slice (changes file_sha256 at HEAD!)
+(REPO / "src/cache.py").write_text("TTL = 45\nOTHER = 999\n", encoding="utf-8")
+run(["git", "add", "src/cache.py"], REPO)
+run(["git", "commit", "--no-verify", "-qm", "unrelated edit to cache.py"], REPO)
 
-# 5. Reopened group (s-reop-1 declined, s-reop-2 adds new unresolved evidence!) + unlabeled transition in src/lock.py
-f_reop1 = finding("retry:lock", "lock must release on error", "advisory", ["src/lock.py:1"], seq="transition: acquire without labels")
-f_reop2 = finding("retry:lock", "lock must release on error", "advisory", ["src/lock.py:2"], seq="transition: retry path leaks lock")
+# 5. Reopened group ("aaa:lock") + unlabeled transition: -> unknown state/event lead (C9)
+f_reop1 = finding("aaa:lock", "lock must release on error", "advisory", ["src/lock.py:1"], seq="transition: acquire without labels")
+f_reop2 = finding("aaa:lock", "lock must release on error", "advisory", ["src/lock.py:2"], seq="transition: retry path leaks lock")
 complete_slice("s-reop-1", {"src/lock.py": "# transition: acquire\nLOCK = 1\n"}, [f_reop1])
+g_reop, d_reop1 = compute_group_and_digest(REPO, "s-reop-1", f_reop1)
 complete_slice("s-reop-2", {"src/lock.py": "# transition: retry\nLOCK = 2\n"}, [f_reop2])
 
-# 6. Incompatible historical decisions group (s-inc-1 declined, s-inc-2 link_law D1)
+# 6. C8 ranking groups: 3-slice advisory ("mmm:tri") vs 2-slice advisory tie ("aaa:lock" vs "bbb:tie")
+f_tri = finding("mmm:tri", "triple slice advisory risk", "advisory", ["src/tri.py:1"])
+f_tie = finding("bbb:tie", "equal impact tie breaker", "advisory", ["src/tri.py:1"])
+complete_slice("s-tri-1", {"src/tri.py": "TRI = 1\n"}, [f_tri, f_tie])
+complete_slice("s-tri-2", {"src/tri.py": "TRI = 2\n"}, [f_tri, f_tie])
+complete_slice("s-tri-3", {"src/tri.py": "TRI = 3\n"}, [f_tri])
+
+# 7. C3 mixed conflicting decisions group ("audit:mode": DEC-6 decline + DEC-7 link_law) -> reopened + incompatible-decisions lead
 f_inc1 = finding("audit:mode", "audit log must stay immutable", "advisory", ["src/wallet.py:1"])
 f_inc2 = finding("audit:mode", "audit log must stay immutable", "advisory", ["src/wallet.py:1"], imp="audit tamper")
 complete_slice("s-inc-1", {"src/wallet.py": "BAL = 3\n"}, [f_inc1])
+g_inc, d_inc1 = compute_group_and_digest(REPO, "s-inc-1", f_inc1)
 complete_slice("s-inc-2", {"src/wallet.py": "BAL = 4\n"}, [f_inc2])
+_, d_inc2 = compute_group_and_digest(REPO, "s-inc-2", f_inc2)
 
-# 7. Open in-progress slice (NEVER accepted -> must NOT count as completed slice!)
+# 8. C10 supersession group ("sup:quota": DEC-8 decline superseded by DEC-9 link_law D1) -> covered, NO conflict lead!
+f_sup = finding("sup:quota", "quota must not go negative", "advisory", ["src/wallet.py:1"])
+complete_slice("s-sup-1", {"src/wallet.py": "BAL = 5\n"}, [f_sup])
+g_sup, d_sup1 = compute_group_and_digest(REPO, "s-sup-1", f_sup)
+complete_slice("s-sup-2", {"src/wallet.py": "BAL = 6\n"}, [f_sup])
+_, d_sup2 = compute_group_and_digest(REPO, "s-sup-2", f_sup)
+
+# 9. Open in-progress slice (NEVER accepted -> excluded from completed slices!)
 set_hop(REPO, "GENERATE", "05b", "s-in-progress", "open s-in-progress")
 write_review(REPO, "s-in-progress", [f_retry], examined=["src/ledger.py:1"])
 run(["git", "add", "docs/cascade/05b-s-in-progress.md"], REPO)
 run(["git", "commit", "--no-verify", "-qm", "gen s-in-progress"], REPO)
 set_hop(REPO, "EXECUTE", "05b", "s-in-progress", "exec s-in-progress")
-
-# Write committed human decisions for covered, dismissed, reopened (only s-reop-1!), and incompatible-decisions
-g_cov, d_cov1 = compute_group_and_digest(REPO, "s-cov-1", f_cov)
-_, d_cov2 = compute_group_and_digest(REPO, "s-cov-2", f_cov)
-g_dec, d_dec1 = compute_group_and_digest(REPO, "s-dec-1", f_dec)
-_, d_dec2 = compute_group_and_digest(REPO, "s-dec-2", f_dec)
-g_reop, d_reop1 = compute_group_and_digest(REPO, "s-reop-1", f_reop1)
-g_inc, d_inc1 = compute_group_and_digest(REPO, "s-inc-1", f_inc1)
-_, d_inc2 = compute_group_and_digest(REPO, "s-inc-2", f_inc2)
 
 decs = [
     {"version": 1, "id": "DEC-1", "group": g_cov, "digest": d_cov1, "scope": "s-cov-1", "action": "link_law", "law": "D1", "reason": "Covered by D1.", "date": "2026-12-28", "supersedes": ""},
@@ -248,76 +275,92 @@ decs = [
     {"version": 1, "id": "DEC-5", "group": g_reop, "digest": d_reop1, "scope": "s-reop-1", "action": "decline", "law": "", "reason": "Initially deferred.", "date": "2026-12-28", "supersedes": ""},
     {"version": 1, "id": "DEC-6", "group": g_inc, "digest": d_inc1, "scope": "s-inc-1", "action": "decline", "law": "", "reason": "Declined in s-inc-1.", "date": "2026-12-28", "supersedes": ""},
     {"version": 1, "id": "DEC-7", "group": g_inc, "digest": d_inc2, "scope": "s-inc-2", "action": "link_law", "law": "D1", "reason": "Linked in s-inc-2.", "date": "2026-12-28", "supersedes": ""},
+    {"version": 1, "id": "DEC-8", "group": g_sup, "digest": d_sup1, "scope": "s-sup-1", "action": "decline", "law": "", "reason": "Initially declined.", "date": "2026-12-27", "supersedes": ""},
+    {"version": 1, "id": "DEC-9", "group": g_sup, "digest": d_sup1, "scope": "s-sup-1", "action": "link_law", "law": "D1", "reason": "Superseded by D1.", "date": "2026-12-28", "supersedes": "DEC-8"},
+    {"version": 1, "id": "DEC-10", "group": g_sup, "digest": d_sup2, "scope": "s-sup-2", "action": "link_law", "law": "D1", "reason": "Covered by D1.", "date": "2026-12-28", "supersedes": ""},
 ]
 dec_lines = "\n".join("DECISION: " + json.dumps(d, sort_keys=True) for d in decs)
 (REPO / "docs/cascade/discovery-decisions.md").write_text(f"# Decisions\n\n<EDIT>\n{dec_lines}\n</EDIT>\n", encoding="utf-8")
 run(["git", "add", "docs/cascade/discovery-decisions.md"], REPO)
 run(["git", "commit", "--no-verify", "-qm", "human commit decisions"], REPO, env={"CASCADE_HUMAN": "1"})
 
+# C7: Capture full tree + index digest BEFORE the very first history run!
+H_BEFORE_FIRST = tree_and_index_digest(REPO)
+
 # =============================================================================
-# AC1: Retries count once, 2 slices qualify, busy-file properties stay separate,
-#      open slice excluded, process lessons separated
+# AC1: Retries count once, --no-ff merged slice counted, 2 slices qualify,
+#      busy-file properties separate, open slice & lessons excluded
 # =============================================================================
 _, txt2, _ = run(["bash", "tests/discovery.sh", "history", "--min", "2"], REPO)
 _, js2_raw, _ = run(["bash", "tests/discovery.sh", "history", "--min", "2", "--json"], REPO)
 j2 = json.loads(js2_raw)
 
-# s-retry-only (3 attempts in 1 slice + open s-in-progress) MUST NOT qualify at --min 2!
+if tree_and_index_digest(REPO) != H_BEFORE_FIRST:
+    sys.exit("FAIL AC1/C7 first history run wrote to index or working tree!")
+
 all_prop_subjects = [g["subject"] for g in j2["actionable"] + j2["covered"] + j2["dismissed"]]
 if "billing:refund" in all_prop_subjects:
-    sys.exit(f"FAIL AC1 3 attempts in 1 slice (or open slice) falsely qualified at --min 2: {j2}")
+    sys.exit(f"FAIL AC1 3 attempts in 1 slice (or open slice) falsely qualified at --min 2: {all_prop_subjects}")
 
-# At --min 1, billing:refund appears with slice_count==1 (ONLY s-retry-only, NOT s-in-progress) and links send-backs!
 j1 = json.loads(run(["bash", "tests/discovery.sh", "history", "--min", "1", "--json"], REPO)[1])
 br = next((g for g in j1["actionable"] if g["subject"] == "billing:refund"), None)
 if not br or br["slice_count"] != 1 or br["distinct_slices"] != ["s-retry-only"] or len(br["sendback_refs"]) < 2:
     sys.exit(f"FAIL AC1 billing:refund at --min 1 wrong slices/sendbacks: {br}")
 
-# Unrelated properties in src/busy.py stay strictly separate (each slice_count==1, neither in --min 2 properties!)
 if "busy:rate" in all_prop_subjects or "busy:auth" in all_prop_subjects:
     sys.exit(f"FAIL AC1 unrelated properties in busy.py were wrongly merged: {all_prop_subjects}")
 busy_props = [g for g in j1["actionable"] if g["subject"] in ("busy:rate", "busy:auth")]
 if len(busy_props) != 2 or any(g["slice_count"] != 1 for g in busy_props):
     sys.exit(f"FAIL AC1 busy.py properties not separate at --min 1: {busy_props}")
 
-# ledger:debit qualifies at --min 2 with 2 distinct slices, regress refs, survivor ref, revisions, locations
-ld = next((g for g in j2["actionable"] if g["subject"] == "ledger:debit"), None)
+# zzz:debit includes --no-ff merged s-dup-2 (C5) + regress refs + survivor ref deadbeef
+ld = next((g for g in j2["actionable"] if g["subject"] == "zzz:debit"), None)
 if not ld or ld["slice_count"] != 2 or ld["distinct_slices"] != ["s-dup-1", "s-dup-2"] or ld["status"] != "unresolved":
-    sys.exit(f"FAIL AC1 ledger:debit missing or wrong: {ld}")
+    sys.exit(f"FAIL AC1/C5 zzz:debit missing or missed --no-ff merged s-dup-2: {ld}")
 if not ld["revisions"] or not ld["locations"] or not ld["regression_refs"] or "deadbeef" not in " ".join(ld["survivor_refs"]):
-    sys.exit(f"FAIL AC1 ledger:debit missing joined evidence (revisions/locations/regress/survivors): {ld}")
+    sys.exit(f"FAIL AC1 zzz:debit missing joined evidence: {ld}")
 if j2["summary"]["process_lessons_excluded"] < 1:
     sys.exit(f"FAIL AC1 process lessons not tracked separately: {j2['summary']}")
-print("PASS  AC1  3 attempts count once, 2 slices qualify with joined evidence, busy.py properties separate, open slice & lessons excluded")
+print("PASS  AC1  retries count once, --no-ff branch slice counted, busy.py separate, open slice & lessons excluded")
 
 # =============================================================================
-# AC2: Covered & dismissed out of ACTION, reopened in ACTION, ranking & concrete question
+# AC2: 4-bucket separation, C2 revision-stable decline, C3 mixed reopened,
+#      C10 supersession covered (no conflict), C8 rigorous ranking
 # =============================================================================
 act_subjs = [g["subject"] for g in j2["actionable"]]
 cov_subjs = [g["subject"] for g in j2["covered"]]
 dis_subjs = [g["subject"] for g in j2["dismissed"]]
 if "wallet:balance" in act_subjs or "wallet:balance" not in cov_subjs:
     sys.exit(f"FAIL AC2 covered wallet:balance wrong bucket: act={act_subjs} cov={cov_subjs}")
+if "sup:quota" in act_subjs or "sup:quota" not in cov_subjs:
+    sys.exit(f"FAIL AC2 C10 superseded decline->link_law sup:quota not in covered: act={act_subjs} cov={cov_subjs}")
 if "cache:ttl" in act_subjs or "cache:ttl" not in dis_subjs:
-    sys.exit(f"FAIL AC2 dismissed cache:ttl wrong bucket: act={act_subjs} dis={dis_subjs}")
-reop = next((g for g in j2["actionable"] if g["subject"] == "retry:lock"), None)
+    sys.exit(f"FAIL AC2 C2 declined cache:ttl did not stay dismissed after unrelated cache.py edit: act={act_subjs} dis={dis_subjs}")
+reop = next((g for g in j2["actionable"] if g["subject"] == "aaa:lock"), None)
 if not reop or reop["status"] != "reopened":
-    sys.exit(f"FAIL AC2 retry:lock with new evidence did not reopen into ACTION: {j2['actionable']}")
+    sys.exit(f"FAIL AC2 aaa:lock with new evidence did not reopen into ACTION: {j2['actionable']}")
+inc_g = next((g for g in j2["actionable"] if g["subject"] == "audit:mode"), None)
+if not inc_g or inc_g["status"] != "reopened":
+    sys.exit(f"FAIL AC2 C3 mixed decline+link_law audit:mode must be in ACTION as reopened: {j2['actionable']}")
 
-# Critical (ledger:debit) must rank before advisory (retry:lock)
-if act_subjs.index("ledger:debit") > act_subjs.index("retry:lock"):
-    sys.exit(f"FAIL AC2 ranking wrong (expected critical before advisory): {act_subjs}")
+# C8: Rigorous ranking proof:
+#   1. critical 2-slice ("zzz:debit") MUST beat advisory 3-slice ("mmm:tri") even though "zzz" > "mmm"
+#   2. advisory 3-slice ("mmm:tri") MUST beat advisory 2-slice ("aaa:lock")
+#   3. advisory 2-slice tie ("aaa:lock" vs "bbb:tie") MUST sort by ascending stable key ("aaa:lock" before "bbb:tie")
+if not (act_subjs.index("zzz:debit") < act_subjs.index("mmm:tri") < act_subjs.index("aaa:lock") < act_subjs.index("bbb:tie")):
+    sys.exit(f"FAIL AC2 C8 ranking failed (want zzz:debit < mmm:tri < aaa:lock < bbb:tie): {act_subjs}")
 
-# Every printed actionable group has revisions, locations, features, coverage, and concrete question
 for g in j2["actionable"]:
-    if not g.get("question") or not g.get("revisions") or not g.get("locations") or not g.get("affected_features") or "coverage" not in g:
-        sys.exit(f"FAIL AC2 group missing required metadata: {g}")
+    for rk in ("question", "revisions", "locations", "affected_features", "coverage", "first_seen_date", "last_seen_date", "decision_ids", "decision_dates"):
+        if rk not in g:
+            sys.exit(f"FAIL AC2 C6 group missing required field {rk}: {g}")
 if "ACTION  " not in txt2 or "COVERED  " not in txt2 or "DISMISSED  " not in txt2 or "question:" not in txt2:
     sys.exit(f"FAIL AC2 text output missing required sections:\n{txt2}")
-print("PASS  AC2  covered/dismissed separated from ACTION, new evidence reopens, deterministic ranking & metadata verified")
+print("PASS  AC2  4-bucket separation, C2 revision-stable decline, C3 mixed reopened, C10 supersession & C8 ranking")
 
 # =============================================================================
-# AC3: Advisory leads (shared-file, repeated-test-target, state-pair explicit vs unknown, incompatible-decisions)
+# AC3: Advisory leads, C9 explicit vs unknown state/event & paired suppression,
+#      C10 supersession must NOT emit incompatible-decisions
 # =============================================================================
 leads = j2["leads"]
 lead_types = {l["lead_type"] for l in leads}
@@ -329,35 +372,60 @@ if not any(l["lead_type"] == "shared-file" and "src/busy.py" in l["target"] for 
 state_leads = [l for l in leads if l["lead_type"] == "unpaired-state-transition"]
 if not any(l.get("state_label") == "pending" and l.get("event_label") == "debit" for l in state_leads):
     sys.exit(f"FAIL AC3 explicit state/event labels not preserved: {state_leads}")
-if not any(l.get("state_label") == "unknown" or l.get("event_label") == "unknown" for l in state_leads):
+if not any(l.get("state_label") == "unknown" and l.get("event_label") == "unknown" for l in state_leads):
     sys.exit(f"FAIL AC3 absent state/event labels not reported as unknown: {state_leads}")
+if any(l.get("state_label") == "cart" for l in state_leads):
+    sys.exit(f"FAIL AC3 C9 paired state:cart reserve+release falsely emitted an unpaired lead: {state_leads}")
+inc_leads = [l for l in leads if l["lead_type"] == "incompatible-decisions"]
+if any("sup:quota" in l["target"] for l in inc_leads):
+    sys.exit(f"FAIL AC3 C10 superseded decline->link_law falsely emitted incompatible-decisions lead: {inc_leads}")
+if not any("audit:mode" in l["target"] for l in inc_leads):
+    sys.exit(f"FAIL AC3 incompatible-decisions lead missing audit:mode: {inc_leads}")
 if "LEAD  " not in txt2 or "lead only (not proof)" not in txt2:
     sys.exit(f"FAIL AC3 text output missing LEAD section or lead-only disclaimer:\n{txt2}")
-print("PASS  AC3  shared-file, repeated-test-target, explicit vs unknown state/event leads & incompatible decisions verified")
+print("PASS  AC3  shared-file, repeated-test-target, C9 explicit/unknown/paired state leads & C10 conflict vs supersession")
 
 # =============================================================================
-# AC4: Shallow history visibly incomplete, byte-identical with/without local logs,
-#      zero index/worktree writes, offline (trap command never executed!)
+# AC4: C4 complete=true vs unobserved-slice-history vs shallow clone;
+#      C7 HEAD-only under dirty/staged edits & with/without local logs; offline no-exec
 # =============================================================================
 if TRAP_FILE.exists():
     sys.exit("FAIL AC4 offline invariant violated: law/regress command was executed!")
 
-# With vs without .cascade/decisions.log -> byte-identical output!
+# C4: Full-history repo (even with 05b-briefs.md & 05b-t99-demo-critique.md!) MUST report complete=true!
+if j2["history_status"]["complete"] is not True or j2["history_status"]["reasons"] != []:
+    sys.exit(f"FAIL AC4 C4 full-history fixture falsely marked incomplete: {j2['history_status']}")
+
+# With vs without .cascade/decisions.log -> byte-identical!
 (REPO / ".cascade").mkdir(exist_ok=True)
 (REPO / ".cascade/decisions.log").write_text("2026-12-28T00:00:00Z  stop_guard  NOEDGE  noisy local log  src=agent\n", encoding="utf-8")
 _, out_with_log, _ = run(["bash", "tests/discovery.sh", "history", "--min", "2"], REPO)
 (REPO / ".cascade/decisions.log").unlink()
 _, out_no_log, _ = run(["bash", "tests/discovery.sh", "history", "--min", "2"], REPO)
-if out_with_log != out_no_log:
+if out_with_log != out_no_log or out_no_log != txt2:
     sys.exit("FAIL AC4 output differed with vs without local .cascade/decisions.log!")
 
-# Zero writes to index or working tree
-h_before = tree_and_index_digest(REPO)
-run(["bash", "tests/discovery.sh", "history", "--min", "2"], REPO)
-if tree_and_index_digest(REPO) != h_before:
-    sys.exit("FAIL AC4 history modified index or working tree!")
+# C7: Dirty AND staged working-tree edits to reviews/decisions/regress.md MUST NOT change output!
+dirty_repo = TMP / "dirty"
+shutil.copytree(REPO, dirty_repo)
+(dirty_repo / "docs/cascade/regress.md").write_text("# Dirty regress\n", encoding="utf-8")
+(dirty_repo / "docs/cascade/discovery-decisions.md").write_text("# Dirty decisions\n", encoding="utf-8")
+run(["git", "add", "docs/cascade/regress.md"], dirty_repo)
+_, out_dirty, _ = run(["bash", "tests/discovery.sh", "history", "--min", "2"], dirty_repo)
+if out_dirty != txt2:
+    sys.exit("FAIL AC4 C7 dirty/staged working-tree edits changed HEAD-only history output!")
 
-# Shallow clone -> visibly incomplete
+# C4: Real unobserved committed review (05b-s-ghost.md with ## Law discovery, no hop-state completion) -> complete=false!
+ghost_repo = TMP / "ghost"
+shutil.copytree(REPO, ghost_repo)
+write_review(ghost_repo, "s-ghost", [f_dup], examined=["src/ledger.py:1"])
+run(["git", "add", "docs/cascade/05b-s-ghost.md"], ghost_repo)
+run(["git", "commit", "--no-verify", "-qm", "commit ghost review without hop history"], ghost_repo)
+gj = json.loads(run(["bash", "tests/discovery.sh", "history", "--min", "2", "--json"], ghost_repo)[1])
+if gj["history_status"]["complete"] is not False or "unobserved-slice-history:s-ghost" not in gj["history_status"]["reasons"]:
+    sys.exit(f"FAIL AC4 C4 unobserved committed review did not mark history incomplete: {gj['history_status']}")
+
+# Shallow clone -> complete=false with shallow-repository
 SHALLOW = TMP / "shallow"
 run(["git", "clone", "--depth", "1", f"file://{REPO}", str(SHALLOW)], TMP)
 _, sh_txt, _ = run(["bash", "tests/discovery.sh", "history", "--min", "2"], SHALLOW)
@@ -366,20 +434,25 @@ if "complete=false" not in sh_txt or sh_j["history_status"]["complete"] is not F
     sys.exit(f"FAIL AC4 shallow clone not visibly marked incomplete:\n{sh_txt}\n{sh_j}")
 if TRAP_FILE.exists():
     sys.exit("FAIL AC4 trap command executed during shallow run!")
-print("PASS  AC4  shallow history visibly incomplete, byte-identical with/without local logs, zero writes, strictly offline")
+print("PASS  AC4  C4 complete/ghost/shallow detection, C7 HEAD-only under dirty/staged/local logs, zero writes & offline")
 
 # =============================================================================
-# AC5: --json schema, --min validation, live pack repo determinism
+# AC5: C6 T147 --json schema, --min validation, live pack determinism & clean tree
 # =============================================================================
 for k in ("version", "history_status", "actionable", "covered", "dismissed", "leads", "summary"):
     if k not in j2:
         sys.exit(f"FAIL AC5 --json missing key {k}")
+for sk in ("actionable", "unresolved", "reopened", "covered", "dismissed", "leads", "completed_slices", "min", "complete", "process_lessons_excluded", "promotions", "declines", "oldest_pending_date"):
+    if sk not in j2["summary"]:
+        sys.exit(f"FAIL AC5 C6 summary missing T147 field {sk}: {j2['summary']}")
 run(["bash", "tests/discovery.sh", "history", "--min", "0"], REPO, ok=False)
 run(["bash", "tests/discovery.sh", "history", "--bogus"], REPO, ok=False)
 
+live_st_before = run(["git", "status", "--porcelain"], ROOT)[1]
 _, live1, _ = run(["bash", "tests/discovery.sh", "history", "--min", "2"], ROOT)
 _, live2, _ = run(["bash", "tests/discovery.sh", "history", "--min", "2"], ROOT)
-if live1 != live2 or "HISTORY_SUMMARY" not in live1:
-    sys.exit("FAIL AC5 live pack repo history output unstable or missing HISTORY_SUMMARY")
-print("PASS  AC5  --json schema, invalid flag rejection, and live pack repo determinism verified")
+live_st_after = run(["git", "status", "--porcelain"], ROOT)[1]
+if live1 != live2 or "HISTORY_SUMMARY" not in live1 or live_st_before != live_st_after:
+    sys.exit("FAIL AC5 live pack repo history output unstable or modified working tree")
+print("PASS  AC5  C6 T147 --json schema, invalid flag rejection, and live pack determinism & clean tree verified")
 PY

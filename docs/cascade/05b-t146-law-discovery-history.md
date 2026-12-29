@@ -5,9 +5,10 @@ Story T146 ([brief](05b-briefs.md#L165), [series](law-discovery-spec.md#t146)). 
 offline, read-only report over committed git history that detects recurring product risks across
 distinct completed slices (never counting retries/attempts), joins committed design/execution
 reviews, regression evidence, send-backs, and committed survivor/incident references, groups by
-explicit `(subject, property)` first while emitting structural leads separately, separates
-`unresolved`, `reopened`, `covered`, and `dismissed` groups, marks shallow/incomplete history
-visibly, and never reads local `.cascade/decisions.log` or modifies the index or working tree.
+explicit `(subject, property)` first while emitting structural leads separately (each with a
+stable `key`), separates `unresolved`, `reopened`, `covered`, and `dismissed` groups, marks
+shallow/incomplete history visibly, and never reads local `.cascade/decisions.log` or modifies
+the index or working tree.
 [Plan](plans/05b-t146-law-discovery-history.md).
 
 ## Before vs after
@@ -24,11 +25,14 @@ flowchart LR
 ```
 
 After T146, `bash tests/discovery.sh history --min 2 [--json]` (`tests/lib/discovery_history.py`)
-reads committed git history strictly (ignoring local `.cascade/` logs), collapses retries and
-send-backs into one distinct completed slice each, groups explicit `(subject, property)` findings
-before emitting structural leads separately, distinguishes `unresolved`, `reopened`, `covered`, and
-`dismissed` buckets, and surfaces incomplete/shallow history explicitly — with zero writes, zero
-network/model calls, zero executed commands, and zero gate changes.
+reads committed git history strictly (ignoring local `.cascade/` logs and dirty/staged working
+tree edits), collapses retries and send-backs into one distinct completed slice each (preserving
+`--no-ff` merged branch history), evaluates each slice's finding digest at its committed review
+revision so unrelated later edits never spuriously reopen declined findings, groups explicit
+`(subject, property)` findings before emitting structural leads separately, distinguishes
+`unresolved`, `reopened`, `covered`, and `dismissed` buckets, and surfaces incomplete/shallow
+history explicitly — with zero writes, zero network/model calls, zero executed commands, and zero
+gate changes.
 
 ```mermaid
 flowchart LR
@@ -42,9 +46,9 @@ flowchart LR
 
 | Benefit | Cost or limitation |
 |---|---|
-| Surfaces recurring product risks across completed slices deterministically and offline from git history alone, independent of any developer's local `.cascade/decisions.log`. | Only analyzes committed reviews, decisions, regressions, send-backs, and survivor files; uncommitted local work is intentionally excluded for reproducibility. |
-| Separates explicit `(subject, property)` groups from structural leads (`shared-file`, `repeated-test-target`, `unpaired-state-transition`, `incompatible-decisions`) and keeps process lessons (`lessons.md`) separate from product risks. | State-pair detection requires explicit `state:` and `event:` labels in source/review evidence (reporting `unknown` when absent) rather than guessing from free prose. |
-| Strictly read-only with zero command execution, zero index/worktree writes, no new gate, and a structured `--json` payload ready for T147 nightly delivery. | Requires non-shallow git history for complete slice reconstruction; shallow clones are explicitly flagged as `complete=false`. |
+| Surfaces recurring product risks across completed slices deterministically and offline from git history alone, independent of local `.cascade/decisions.log` or dirty/staged edits. | Only analyzes committed reviews, decisions, regressions, send-backs, and survivor files; uncommitted local work is intentionally excluded for reproducibility. |
+| Separates explicit `(subject, property)` groups from structural leads (`shared-file`, `repeated-test-target`, `unpaired-state-transition`, `incompatible-decisions`) and keeps process lessons (`lessons.md`) separate from product risks. | State-pair detection requires explicit `state:<label> event:<label>` markers in source/review evidence (reporting `unknown` when a `transition:` marker lacks explicit labels) rather than guessing from free prose. |
+| Evaluates each occurrence against its committed review revision (so unrelated later edits to a busy file do not falsely reopen a declined finding) and exports T147-ready dates, decision IDs, and counts via `--json`. | Requires non-shallow git history for complete slice reconstruction; shallow clones or reviews lacking completion transitions are explicitly flagged as `complete=false`. |
 
 ## Law discovery
 
@@ -127,133 +131,183 @@ bash tests/discovery.sh history [--min N] [--json]
 
 1. Default `--min` is `2`; `N` must be a positive integer (`>= 1`). Unknown flags or invalid `--min`
    exit non-zero via `discovery.py`'s error handler.
-2. **Offline, deterministic, read-only**:
-   - Reads strictly from committed git state (`HEAD` tree and `git log`).
+2. **Offline, deterministic, `HEAD`-only, read-only**:
+   - Reads strictly from committed git state (`HEAD` tree and `git log`). Uncommitted or staged
+     edits in the working tree or index MUST NOT change output.
    - **Never** reads `.cascade/decisions.log` or any untracked/gitignored `.cascade/` file, so
      identical git snapshots produce **byte-identical** stdout with or without local logs.
    - **Never** executes any law validator, red twin, or regression command (offline coverage lookup
-     reads `Snapshot("HEAD").active_laws()` and `docs/cascade/regress.md` text only).
+     reads `Snapshot("HEAD").active_laws()` and `HEAD:docs/cascade/regress.md` text only).
    - **Never** modifies the git index, working tree, or `.cascade/`, makes zero network/model
      calls, writes zero signatures, and adds no blocking gate.
 
 ### 2. Distinct completed slices & incomplete history detection
 
-1. Reconstructs slice lifecycle strictly from first-parent committed git history of
-   `docs/cascade/hop-state.md` (falling back to `docs/cascade/envelope.md`), following the
-   transition convention of `tests/patterns.sh` and `tests/lib/autopilot.py`:
+1. Reconstructs slice lifecycle strictly from committed git history of `docs/cascade/hop-state.md`
+   (falling back to `docs/cascade/envelope.md`) using `git log --reverse --topo-order -p --unified=0`
+   (without `--first-parent`, matching `tests/patterns.sh` and `tests/lib/autopilot.py`, so slices
+   developed on a branch and merged via `--no-ff` preserve every `EXECUTE 05b <slug>` transition
+   and send-back):
    - A slice `S` is **completed** iff a committed state `EXECUTE 05b S` transitions to a later
      committed state whose `(stage, slice)` is not `(05b, S)` (or whose hop is `NONE`).
    - Send-backs (`EXECUTE 05b S -> GENERATE 05b S -> EXECUTE 05b S`) and multiple commits inside
      one slice are retries of `S` and count `S` **once** (never as multiple slices), while their
      send-back commit SHAs are retained as linked evidence for `S`.
-   - Currently open / unaccepted slices are NOT counted as completed slices.
+   - Currently open / unaccepted slices (matching `HEAD`'s open `CURRENT_HOP` + `CURRENT_SLICE`)
+     are NOT counted as completed slices.
 2. **Incomplete / shallow history**:
-   - `complete = False` whenever `git rev-parse --is-shallow-repository` is `true`, OR any
-     committed `docs/cascade/05b-<slug>.md` / `docs/cascade/05b-<slug>-execution-review.md` slice
-     (other than a currently open slice) lacks a visible completion transition in git history
-     (`unobserved-slice-history:<slug>`).
+   - `complete = False` whenever:
+     - `git rev-parse --is-shallow-repository` is `true` (`shallow-repository`), OR
+     - any committed `docs/cascade/05b-<slug>.md` or `docs/cascade/05b-<slug>-execution-review.md`
+       file at `HEAD` that actually contains a `## Law discovery` or `## Execution law discovery`
+       JSON section (ignoring non-review docs such as `05b-briefs.md`, `*-critique.md`,
+       `*-mutants.md`, `*-switch-review.md`, `*-acceptance.md`) and is not the currently open
+       slice lacks a visible completion transition in git history (`unobserved-slice-history:<slug>`).
    - Always emits:
      `HISTORY_STATUS  complete=true|false  completed_slices=<n>  reasons=<r1,r2|none>`.
 
-### 3. Committed evidence joining & process-lesson separation
+### 3. Committed evidence joining, revision-stable digests & supersession
 
 For each completed slice `S`, joins committed evidence from `Snapshot("HEAD")` and `git log`:
 1. **Committed reviews**: `docs/cascade/05b-<S>.md` (`## Law discovery`) and
    `docs/cascade/05b-<S>-execution-review.md` (`## Execution law discovery`), capturing each
    finding (`subject`, `property`, `severity`, `sequence`, `impact`, `evidence`, `check`, `twin`),
-   review `laws`, `examined`, `verdict`, and the last commit SHA modifying that review file.
-2. **Regression evidence**: `docs/cascade/regress.md` commands grouped under `### <S>`.
-3. **Send-backs**: committed `EXECUTE 05b S -> GENERATE 05b S` transitions and commits in `S`'s
-   range whose subject matches `tests/patterns.sh`'s `SEND_BACK` / `SEND_BACK_AUTO` patterns.
-4. **Survivor / incident references**: committed `docs/cascade/05b-<S>-mutants.md` survivor rows
-   (`| <8-hex> | ... |`), committed `docs/cascade/shadow-evidence.jsonl` misses for `S`, and
-   committed `docs/cascade/05b-<S>-switch-review.md` finding IDs.
-5. **Process lessons separate**: `docs/cascade/lessons.md` (`LESSON L<n>`) is never merged into
-   product property groups (`process_lessons_excluded` count reported in summary/JSON).
+   review `laws`, `examined`, `verdict`, the last commit SHA `rev_sha` modifying that review file,
+   and that commit's UTC date (`YYYY-MM-DD`).
+2. **Revision-stable digest matching (C2)**:
+   - Because `discovery.finding_payload` includes `file_sha256` of each cited evidence file, an
+     unrelated later edit to a busy file in a subsequent slice must not invalidate an earlier
+     slice's signed decision.
+   - Each occurrence computes its digest against `Snapshot(rev_sha)` (the commit where its review
+     was committed) AND `Snapshot("HEAD")`; a committed decision matches the occurrence if its
+     `digest` equals EITHER digest (and `scope == S`, `group == finding_group(item)`). Thus
+     unrelated later edits to a shared file keep `dismissed` / `covered` stable, while modifying
+     the finding itself or adding a new slice's finding creates an unmatched digest and reopens!
+3. **Full decision history including supersession (C10)**:
+   - Parses ALL `DECISION:` records inside `HEAD:docs/cascade/discovery-decisions.md` `EDIT` blocks,
+     retaining both `active` decisions (non-superseded) and `superseded` history.
+   - A `decline` superseded by `link_law` on the same `(scope, group)` is a valid resolution (NOT
+     an `incompatible-decisions` conflict!). Active non-superseded decisions with conflicting
+     actions (`decline` vs `link_law`/`redesign`) across occurrences of the same group DO trigger
+     `incompatible-decisions`.
+4. **Regression evidence, send-backs, survivor/incident refs, process lessons**:
+   - `regression_refs`: `HEAD:docs/cascade/regress.md` commands grouped under `### <S>`.
+   - `sendback_refs`: committed `EXECUTE 05b S -> GENERATE 05b S` transitions and commits in `S`'s
+     range matching `patterns.sh`'s `SEND_BACK` / `SEND_BACK_AUTO` patterns.
+   - `survivor_refs`: committed `HEAD:docs/cascade/05b-<S>-mutants.md` survivor IDs (`| <8-hex> |`),
+     committed `HEAD:docs/cascade/shadow-evidence.jsonl` misses for `S`, and committed
+     `HEAD:docs/cascade/05b-<S>-switch-review.md` finding IDs.
+   - `process_lessons_excluded`: count of `LESSON L<n>:` lines in `HEAD:docs/cascade/lessons.md`,
+     kept strictly separate from product property groups.
 
 ### 4. Explicit property groups first vs separate advisory leads
 
 1. **Explicit product property groups (`kind="property"`)**:
-   - Grouped strictly by T143's canonical `(subject, property)` key (`finding_group`: normalized
-     `subject` + normalized `property`). Two unrelated properties touching the exact same busy file
-     ALWAYS remain separate groups.
+   - Grouped strictly by T143's canonical `(subject, property)` key (`discovery.finding_group(item)`).
+     Two unrelated properties touching the exact same busy file ALWAYS remain separate groups.
    - Deduplicates retries/reviews within one slice by distinct completed slice slug (`distinct_slices`);
      a group qualifies when `len(distinct_slices) >= min`.
-   - Offline status resolution against committed `docs/cascade/discovery-decisions.md` and
-     `active_laws`:
-     - **`covered`**: every occurrence is linked to an active in-force `D#` law (`link_law` where
-       `law in active_laws`), with no unresolved finding. Excluded from the action list.
-     - **`dismissed`**: every occurrence matches an unchanged committed `decline` decision (exact
-       `digest` match) and no new unresolved occurrence exists in the group. Excluded from the
-       action list.
-     - **`reopened`**: had at least one prior committed `decline` or `redesign` decision on the
-       group AND now has at least one unresolved occurrence (a new slice's finding or a changed
-       digest). Included in the action list.
-     - **`unresolved`**: has unresolved occurrences and no prior `decline`/`redesign` decision.
-       Included in the action list.
+   - Note on terminology (C1): in T146/T147, dismissible/reopenable candidates are explicit
+     property groups backed by T143 decisions (`docs/cascade/discovery-decisions.md`); structural
+     leads below carry a stable `key` (`lead:<lead_type>:<sha12>`) so T147 can track whether a
+     subsequent GENERATE review promoted or addressed a lead without duplicating it, while
+     structural leads themselves are never proof and never block a hop.
+   - **Exhaustive 4-bucket classification (C3)**:
+     Let each occurrence's active status be `linked` (`action == "link_law"` and `law in active_laws`),
+     `declined` (`action == "decline"` matching occurrence digest), or `open` (no matching active
+     decision, or `redesign`, or `link_law` pointing to an inactive law):
+     - **`covered`**: zero `open` occurrences AND every occurrence is `linked` (no active `decline`).
+       Excluded from `ACTION`.
+     - **`dismissed`**: zero `open` occurrences AND every occurrence is `declined` (no active
+       `link_law`). Excluded from `ACTION`.
+     - **`reopened`**: (a) zero `open` occurrences with MIXED active `linked` + `declined` actions
+       (contradictory decisions requiring reconciliation!), OR (b) >=1 `open` occurrence AND the
+       group has at least one active or historical `decline`/`redesign` decision. Included in `ACTION`.
+     - **`unresolved`**: >=1 `open` occurrence and no active or historical `decline`/`redesign`
+       decision. Included in `ACTION`.
 2. **Structural / heuristic leads (`kind="lead"`, NEVER proof, separate section)**:
+   All leads carry a stable `key` (`lead:<lead_type>:<sha12>`) and require `len(distinct_slices) >= min`:
    - `shared-file`: non-doc source file modified across `>= min` distinct completed slices or cited
      in review evidence across `>= min` distinct completed slices (never merges unrelated explicit
      property groups in that file).
-   - `repeated-test-target`: regression command or test path referenced across `>= min` distinct
-     completed slices.
-   - `unpaired-state-transition`: scans committed review/evidence text for explicit state/event
-     markers (`state:<S>` and `event:<E>`). When a completed slice's evidence cites a state/event
-     transition (`state:<S> event:<E>`) whose inverse event (`debit`/`refund`, `lock`/`unlock`,
-     `open`/`close`, `reserve`/`release`, `create`/`delete`, `start`/`stop`) is not observed across
-     the evidence, emits a lead with the explicit `state_label` and `event_label`; when a
-     transition marker omits explicit `state:` or `event:` labels, reports `state_label=unknown` /
-     `event_label=unknown` instead of guessing.
-   - `incompatible-decisions`: same canonical property group has conflicting active/historical
-     decision actions (e.g., `decline` alongside `link_law` or `redesign`).
+   - `repeated-test-target`: regression command in `HEAD:docs/cascade/regress.md` appearing under
+     `>= min` distinct completed slice sections.
+   - `unpaired-state-transition` (C9 grammar & pairing scope):
+     - Scans committed review findings (`sequence`, `interaction`) and cited evidence lines for
+       explicit markers `state:<label>` + `event:<label>` (regex
+       `\bstate:([A-Za-z0-9_.-]+)\s+event:([A-Za-z0-9_.-]+)\b`) and transition markers
+       `\btransition:\s*([^\n]+)`.
+     - Inverse event pairs: `debit`/`refund`, `lock`/`unlock`, `open`/`close`, `reserve`/`release`,
+       `create`/`delete`, `start`/`stop`.
+     - **Pairing scope**: paired strictly within the same `(file, state_label)` across completed
+       slices. If both an event and its inverse appear for `(file, state_label)`, NO lead is emitted.
+       If an explicit `(file, state_label, event_label)` appears across `>= min` distinct completed
+       slices without its inverse for `(file, state_label)`, emits a lead with explicit
+       `state_label=<S>`, `event_label=<E>`.
+     - **Unknown labels**: if a `transition:` marker appears across `>= min` distinct completed
+       slices on a file without explicit `state:<S> event:<E>` labels, emits a lead with
+       `state_label="unknown"` and `event_label="unknown"` (never guessing labels!).
+   - `incompatible-decisions`: any explicit property group (`>= min` distinct slices) that has
+     conflicting non-superseded active decision actions across slices (e.g., `decline` on one slice
+     and `link_law` or `redesign` on another; superseding `decline` with `link_law` on the same
+     `(scope, group)` is NOT a conflict!).
 
-### 5. Deterministic ranking & output format
+### 5. Deterministic ranking, text layout & field-level `--json` schema (C6)
 
 1. Groups within each section are ranked deterministically by:
-   `(-impact_weight, -slice_count, stable_key)` where `impact_weight` is `critical=3`,
-   `advisory=2`, `incompatible-decisions=2`, `unpaired-state-transition=1`, `shared-file=0`,
+   `(-impact_weight, -slice_count, key)` where `impact_weight` is `critical=3`, `advisory=2`,
+   `incompatible-decisions=2`, `unpaired-state-transition=1`, `shared-file=0`,
    `repeated-test-target=0`.
-2. Every printed group/lead includes: `key`, `kind`, `status`, `impact`, `slices` (`slice_count`
-   and sorted distinct slice names), `revisions`, `locations`, `affected_features`, `coverage`
-   (in-force laws + regression refs, or `none`), linked `sendbacks`/`survivors` (when present), and
-   a concrete `question`.
-3. Text layout separates buckets cleanly:
-   - `HISTORY_STATUS  complete=...  completed_slices=...  reasons=...`
-   - Actionable property groups: `ACTION  <key>  status=unresolved|reopened  impact=...  slices=<n> (<list>)`
+2. **Text output**:
+   - `HISTORY_STATUS  complete=true|false  completed_slices=<n>  reasons=<r1,r2|none>`
+   - `ACTION  <key>  status=unresolved|reopened  impact=<critical|advisory>  slices=<n> (<csv>)`
      followed by indented `subject:`, `property:`, `revisions:`, `locations:`, `features:`,
      `coverage:`, `question:` (plus `sendbacks:`/`survivors:` when non-empty).
-   - Non-actionable buckets: `COVERED  <key> ...` and `DISMISSED  <key> ...` (never under `ACTION`).
-   - Advisory leads: `LEAD  <key>  type=<lead_type>  impact=...  slices=<n> (<list>)` with explicit
-     `state_label=`/`event_label=` on state-transition leads and `note: lead only (not proof)`.
+   - `COVERED  <key> ...` and `DISMISSED  <key> ...` (separate from `ACTION`).
+   - `LEAD  <key>  type=<lead_type>  impact=<...>  slices=<n> (<csv>)` with `target:`, `revisions:`,
+     `locations:`, `features:`, `coverage:`, `question:`, optional `state_label:`/`event_label:`,
+     and `note: lead only (not proof)`.
    - `HISTORY_SUMMARY  actionable=<a>  unresolved=<u>  reopened=<r>  covered=<c>  dismissed=<d>  leads=<l>  completed_slices=<s>  min=<m>  complete=<true|false>  process_lessons_excluded=<p>`
-4. `--json` prints a deterministic JSON object (`version: 1`, `history_status`, `actionable`,
-   `covered`, `dismissed`, `leads`, `summary`) for T147.
+3. **Field-level `--json` schema (`version: 1`, T147-ready)**:
+   - `version`: `1`
+   - `history_status`: `{"complete": bool, "completed_slices": int, "reasons": [str]}`
+   - Each item in `actionable`, `covered`, `dismissed`:
+     `{"key", "kind": "property", "status", "impact", "subject", "property", "distinct_slices", "slice_count", "revisions", "locations", "affected_features", "regression_refs", "sendback_refs", "survivor_refs", "coverage", "decision_ids", "decision_dates", "first_seen_date", "last_seen_date", "question"}`
+   - Each item in `leads`:
+     `{"key", "kind": "lead", "lead_type", "impact", "target", "distinct_slices", "slice_count", "revisions", "locations", "affected_features", "coverage", "state_label", "event_label", "question", "note": "lead only (not proof)"}`
+   - `summary`:
+     `{"actionable", "unresolved", "reopened", "covered", "dismissed", "leads", "completed_slices", "min", "complete", "process_lessons_excluded", "promotions", "declines", "oldest_pending_date"}`
 
 ## Acceptance criteria
 
-- **AC1 (Distinct completed slices vs retries, 2-slice qualification, busy-file property isolation, process lessons excluded):**
+- **AC1 (Distinct completed slices vs retries, `--no-ff` merged branch slices, 2-slice qualification, busy-file property isolation, process lessons excluded):**
   On an installed copy (`install.sh --no-plugin`), 3 attempts (2 send-backs) in 1 completed slice
-  count as **1** slice (excluded at `--min 2`, `slices=1` with send-back refs at `--min 1`); 2
-  completed slices sharing a `(subject, property)` qualify at `--min 2` with linked revisions,
-  locations, regression commands, and survivor refs; 2 unrelated properties on the same busy file
-  `src/busy.py` stay separate groups while `src/busy.py` appears only as a separate `shared-file`
-  lead; an open in-progress slice is not counted; and `docs/cascade/lessons.md` stays excluded.
-- **AC2 (Bucket separation, reopening on new evidence, deterministic ranking, concrete question):**
-  Covered (`link_law` to active D1) and unchanged declined (`dismissed`) 2-slice groups stay OUT of
-  `ACTION` and appear only in `COVERED` / `DISMISSED`; a previously declined group with new
-  unresolved evidence in a second slice becomes `reopened` and appears in `ACTION`; groups rank by
-  impact (`critical` before `advisory`), then distinct slices, then stable key; every group prints
-  revisions, locations, affected features, coverage, and a concrete question.
-- **AC3 (Advisory leads & explicit state/event labels vs `unknown`):**
-  Shared files, repeated test targets, incompatible historical decisions, and unpaired state
-  transitions appear under `LEAD` (labeled as leads, never proof); explicit `state:`/`event:`
-  labels are reported verbatim, while absent state/event labels report `state_label=unknown` /
-  `event_label=unknown`.
-- **AC4 (Shallow history, byte-identical with/without local logs, zero writes, offline no-exec):**
-  A `git clone --depth 1` repo reports `complete=false` with `shallow-repository`; identical
-  snapshots with vs without `.cascade/decisions.log` yield byte-identical output; full-tree + index
-  hashing confirms zero writes; and trap commands in `envelope.md`/`regress.md` are never executed.
-- **AC5 (`--json` schema for T147, `--min` validation, live pack determinism):**
-  `--json` emits valid JSON with all required keys; invalid `--min 0` and unknown flags fail
-  non-zero; running `bash tests/discovery.sh history --min 2` twice on the live pack repo produces
-  byte-identical output and zero worktree changes.
+  count as **1** slice; a slice developed on a feature branch and merged with `--no-ff` is counted
+  as completed; 2 completed slices sharing a `(subject, property)` qualify at `--min 2` with linked
+  revisions, locations, regression commands, and survivor refs; 2 unrelated properties on `src/busy.py`
+  stay separate groups; an open slice is excluded; and `docs/cascade/lessons.md` stays excluded.
+- **AC2 (4-bucket separation, revision-stable decline under unrelated edits, supersession vs conflict, reopening, rigorous ranking):**
+  Covered (`link_law` to active D1) and unchanged declined (`dismissed`, even after an unrelated
+  later edit to the same evidence file!) stay OUT of `ACTION`; a superseded `decline -> link_law`
+  group lands in `covered` with zero `incompatible-decisions` lead; a mixed conflicting group
+  (`audit:mode`) lands in `ACTION` as `reopened`; new evidence in a second slice reopens a declined
+  group into `ACTION`; ranking proves critical (`zzz:debit`) beats advisory (`mmm:tri`), 3-slice
+  advisory (`mmm:tri`) beats 2-slice advisory (`aaa:retry`), and equal-impact equal-count tie-breaks
+  by ascending key.
+- **AC3 (Advisory leads, explicit vs `unknown` state/event labels, paired state transitions suppressed):**
+  `shared-file` (`src/busy.py`), `repeated-test-target`, `incompatible-decisions`, and
+  `unpaired-state-transition` (explicit `state=pending event=debit` AND unlabeled `transition:` ->
+  `state_label=unknown`, `event_label=unknown`) appear under `LEAD`, while a paired transition
+  (`state:cart event:reserve` + `state:cart event:release` in the same file) emits NO lead.
+- **AC4 (Complete vs shallow vs unobserved-slice history, byte-identical with/without local logs & dirty/staged working tree, zero writes from first run, offline no-exec):**
+  Full-history fixture reports `complete=true` (`reasons=[]`); unobserved committed review
+  (`05b-s-ghost.md` with `## Law discovery` and no completion transition) reports `complete=false`
+  (`unobserved-slice-history:s-ghost`); `git clone --depth 1` reports `complete=false`
+  (`shallow-repository`); output is byte-identical with vs without `.cascade/decisions.log` AND with
+  dirty/staged working-tree edits; full-tree+index hash taken BEFORE the first run proves zero
+  writes; and trap commands in `envelope.md`/`regress.md` are never executed.
+- **AC5 (`--json` T147 schema, `--min` validation, live pack determinism & clean tree):**
+  `--json` emits all required top-level, group, lead, and T147 summary fields (`first_seen_date`,
+  `decision_ids`, `promotions`, `declines`, `oldest_pending_date`); invalid `--min 0` and unknown
+  flags exit non-zero; live pack repo runs produce byte-identical output and leave `git status`
+  unchanged.

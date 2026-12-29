@@ -1,0 +1,4 @@
+# t146-law-discovery-history frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+82cd052de4e31405ccadaaf9c9a289cfce4ad95f919c5547d6bf33fc89e65d59  tests/ac/t146_law_discovery_history.sh
+run: bash tests/ac/t146_law_discovery_history.sh
+run: bash tests/mutants.sh

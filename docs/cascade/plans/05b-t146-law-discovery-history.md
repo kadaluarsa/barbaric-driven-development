@@ -5,24 +5,28 @@
 Implement T146 offline recurring-risk discovery ([spec](../05b-t146-law-discovery-history.md),
 [brief](../05b-briefs.md#L165), [series](../law-discovery-spec.md#t146)): add
 `bash tests/discovery.sh history [--min N] [--json]` (default `--min 2`) as a deterministic,
-offline, read-only report over committed git history that counts distinct completed slices (never
-attempts), joins committed design/execution reviews, regression evidence, send-backs, and committed
-survivor/incident references, groups by explicit subject+property first while reporting structural
-leads separately, separates `unresolved`, `reopened`, `covered`, and `dismissed` buckets, marks
-shallow/incomplete history visibly, and never depends on local `.cascade/decisions.log` or writes
-any file.
+offline, `HEAD`-only, read-only report over committed git history that counts distinct completed
+slices (preserving `--no-ff` merge branches, never counting retries/attempts), joins committed
+design/execution reviews, regression evidence, send-backs, and committed survivor/incident
+references, evaluates finding digests at each review's committed revision, groups by explicit
+`(subject, property)` first while emitting structural leads separately, separates `unresolved`,
+`reopened`, `covered`, and `dismissed` buckets exhaustively, marks shallow/unobserved history
+visibly, and exports T147-ready dates, decision IDs, and counts via `--json`.
 
 ## In scope this execute
 
 - `tests/lib/discovery_history.py` — new Python module implementing `history(args)` for
-  `tests/discovery.sh history [--min N] [--json]`: completed-slice detection from committed
-  hop-state history, shallow/incomplete history detection, joining committed design/execution
-  reviews + `docs/cascade/regress.md` + committed send-backs + committed survivor/incident refs
-  (`05b-*-mutants.md`, `shadow-evidence.jsonl`), explicit `(subject, property)` grouping reusing
-  T143 canonical IDs/decisions without running commands, separate advisory leads (`shared-file`,
-  `repeated-test-target`, `unpaired-state-transition` with explicit state/event labels or `unknown`,
-  `incompatible-decisions`), deterministic impact/slice/key ranking, separate `unresolved`/`reopened`
-  action list vs `covered`/`dismissed` buckets, and `--json` output for T147.
+  `tests/discovery.sh history [--min N] [--json]`: `--reverse --topo-order` completed-slice
+  detection from committed hop-state history, shallow and `unobserved-slice-history` detection
+  (scanning only committed files containing `## Law discovery` / `## Execution law discovery`),
+  joining committed reviews + `docs/cascade/regress.md` + committed send-backs + committed
+  survivor/incident refs (`05b-*-mutants.md`, `shadow-evidence.jsonl`, `*-switch-review.md`),
+  revision-stable digest matching (`Snapshot(rev_sha)` + `Snapshot("HEAD")`), full decision history
+  parsing including supersession, exhaustive 4-bucket classification (`unresolved`, `reopened`,
+  `covered`, `dismissed`), separate advisory leads (`shared-file`, `repeated-test-target`,
+  `unpaired-state-transition` with explicit `state:`/`event:` pairing by `(file, state_label)` or
+  `unknown` on unlabeled `transition:`, `incompatible-decisions`), deterministic ranking, and
+  T147-ready `--json` schema.
 - `tests/lib/discovery.py` — add `history` subcommand dispatch delegating to
   `discovery_history.history(args)` and update usage string.
 - `tests/ac/t69_gradle_tuning.sh` — add `./tests/lib/discovery_history.py` to `expected_install`.
@@ -42,26 +46,11 @@ any file.
 
 1. **History analyzer (`tests/lib/discovery_history.py`)**:
    - Parse `--min N` (integer >= 1, default 2) and `--json`; exit non-zero on invalid flags.
-   - Discover completed slices strictly from committed git history (`hop-state.md` / `envelope.md`
-     transitions where `EXECUTE 05b <slug>` transitions away from `EXECUTE/GENERATE 05b <slug>`);
-     track send-backs and retries under the same slice slug so 3 attempts count as 1 slice.
-   - Detect shallow clones (`git rev-parse --is-shallow-repository`) and committed slices missing
-     opening/completion history; expose `complete=true|false` and `incomplete_reasons`.
-   - Join per-slice evidence strictly from committed git objects (`HEAD` + `git log`, ignoring
-     `.cascade/decisions.log` and all local untracked files): committed `05b-<slug>.md` /
-     `05b-<slug>-execution-review.md` reviews, `docs/cascade/regress.md` sections, send-back
-     commits, and committed survivor/incident files (`05b-<slug>-mutants.md`,
-     `docs/cascade/shadow-evidence.jsonl`). Keep process lessons (`docs/cascade/lessons.md`)
-     strictly separate from product properties.
-   - Group explicit findings by canonical `(subject, property)` first (keeping unrelated properties
-     in the same busy file strictly separate), resolve offline status (`unresolved`, `reopened`,
-     `covered`, `dismissed`) against committed `docs/cascade/discovery-decisions.md` and in-force
-     laws, reopening whenever new/changed evidence appears after a decline.
-   - Emit separate advisory leads (`shared-file`, `repeated-test-target`,
-     `unpaired-state-transition` requiring explicit `state:`/`event:` labels and reporting `unknown`
-     when absent, `incompatible-decisions`) labeled clearly as leads (never proof).
-   - Rank deterministically by `(impact_rank, -distinct_slice_count, stable_key)` and emit
-     revisions, locations, affected features, coverage, and a concrete question.
+   - Discover completed slices strictly from committed git history (`git log --reverse --topo-order -p --unified=0 -- docs/cascade/hop-state.md docs/cascade/envelope.md`) so `--no-ff` merged branch slices and send-backs are preserved while 3 attempts in 1 slice count once.
+   - Detect shallow clones (`shallow-repository`) and committed review files (`## Law discovery` / `## Execution law discovery`) lacking completion transitions (`unobserved-slice-history:<slug>`), excluding the currently open slice; emit `history_status.complete` and `history_status.reasons`.
+   - Join committed per-slice evidence (`HEAD` + `git log`, never `.cascade/decisions.log` or dirty/staged files): reviews, `regress.md`, send-backs, survivor/incident refs, keeping `lessons.md` process lessons separate (`process_lessons_excluded`).
+   - Match each occurrence against committed `discovery-decisions.md` (preserving superseded records) at both `Snapshot(rev_sha)` and `Snapshot("HEAD")` so unrelated later edits never falsely reopen dismissed groups, while superseding `decline -> link_law` resolves cleanly and mixed non-superseded actions reopen + emit `incompatible-decisions`.
+   - Emit explicit `(subject, property)` groups (`finding_group`) separated into `actionable` (`unresolved`/`reopened`), `covered`, and `dismissed`, plus separate advisory `leads` (`shared-file`, `repeated-test-target`, `unpaired-state-transition`, `incompatible-decisions`) ranked by `(-impact_weight, -slice_count, key)`, with T147 dates/decision IDs/counts in `--json`.
 2. **CLI dispatch, install parity & docs**:
    - Wire `history` subcommand in `tests/lib/discovery.py`.
    - Add `./tests/lib/discovery_history.py` to `expected_install` in `tests/ac/t69_gradle_tuning.sh`.

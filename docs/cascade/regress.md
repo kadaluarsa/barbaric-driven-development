@@ -219,3 +219,6 @@ REGRESS: bash tests/ac/t150_dependency_aware_test_selection.sh
 
 ### t151-shadow-validation
 REGRESS: bash tests/ac/t151_shadow_validation.sh
+
+### t152-validation-escalation
+REGRESS: bash tests/ac/t152_validation_escalation.sh

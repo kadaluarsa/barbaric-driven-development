@@ -1493,7 +1493,10 @@ def main(args):
         return pending(args)
     if cmd == "verify":
         return verify(args)
-    raise ValueError("usage: review|review-exec [--head|--edge] | impact --plan|--diff [--head|--edge] | pending | verify [--staged|--base <rev>]")
+    if cmd == "history":
+        import discovery_history
+        return discovery_history.history(args)
+    raise ValueError("usage: review|review-exec [--head|--edge] | impact --plan|--diff [--head|--edge] | pending | verify [--staged|--base <rev>] | history [--min N] [--json]")
 
 
 if __name__ == "__main__":

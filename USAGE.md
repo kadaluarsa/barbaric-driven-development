@@ -1484,3 +1484,23 @@ variable, `--base`, `CASCADE_HOPSTATE`, or uncommitted local file can narrow `fu
 and any crash, `SystemExit`, timeout, or corrupt evidence returns `full`. `--json` emits T153-ready
 `selected_ids`, `excluded_ids`, `unknown_ids`, `selection_digest`, `evidence_digest`, `commit`, and
 `worktree_fp` from the same evaluation.
+
+### Offline recurring-risk discovery (t146)
+
+`bash tests/discovery.sh history [--min N] [--json]` (default `--min 2`, backed by
+`tests/lib/discovery_history.py`) produces a deterministic, offline, `HEAD`-only, read-only report
+of recurring product risks across distinct completed slices:
+
+- Counts distinct completed slices (preserving `--no-ff` branch history; retries and send-backs
+  inside one slice count once and link as `sendback_refs`), ignoring open slices, local
+  `.cascade/decisions.log`, and dirty/staged working-tree edits.
+- Joins committed design/execution reviews, `docs/cascade/regress.md`, send-backs, and committed
+  survivor/incident references (`05b-*-mutants.md`, `05b-*-switch-review.md`,
+  `docs/cascade/shadow-evidence.jsonl`), keeping `docs/cascade/lessons.md` process lessons separate.
+- Evaluates finding digests against both the committed review revision and `HEAD` (preventing
+  unrelated later edits from falsely reopening declined findings), separates `ACTION`
+  (`unresolved`/`reopened`) from `COVERED` and `DISMISSED`, and emits separate advisory `LEAD` rows
+  (`shared-file`, `repeated-test-target`, `unpaired-state-transition` with explicit `state:`/`event:`
+  labels or `unknown`, and `incompatible-decisions`).
+- Flags shallow clones and committed reviews lacking completion history as `complete=false`. Executes
+  no commands, writes no files, and adds no blocking gate.

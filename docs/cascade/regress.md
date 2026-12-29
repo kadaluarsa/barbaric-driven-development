@@ -222,3 +222,6 @@ REGRESS: bash tests/ac/t151_shadow_validation.sh
 
 ### t152-validation-escalation
 REGRESS: bash tests/ac/t152_validation_escalation.sh
+
+### t146-law-discovery-history
+REGRESS: bash tests/ac/t146_law_discovery_history.sh

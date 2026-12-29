@@ -1504,3 +1504,30 @@ of recurring product risks across distinct completed slices:
   labels or `unknown`, and `incompatible-decisions`).
 - Flags shallow clones and committed reviews lacking completion history as `complete=false`. Executes
   no commands, writes no files, and adds no blocking gate.
+
+### Nightly recurring-risk delivery and local review (t147)
+
+`bash tests/discovery.sh nightly [--min N] [--out-dir DIR] [--summary FILE] [--as-of YYYY-MM-DD] [--max-summary-bytes N] [--path PREFIX] [--json]`
+(backed by `tests/lib/discovery_nightly.py`) wraps T146's offline recurring-risk history into a
+bounded, sanitized Markdown summary, full report artifacts (`report.json`, `report.md`, `summary.md`),
+and structured usefulness metrics:
+
+- **Four distinct statuses:** `ok` (`FINDINGS PRESENT`, exit 0), `empty` (`ZERO FINDINGS`, exit 0),
+  `incomplete` (`INCOMPLETE HISTORY`, exit 0 — shallow clone or unobserved reviews), and `error`
+  (`ERROR`, exit 1 — underlying history/registry failure, written as a sanitized error artifact without
+  affecting the nightly law proof).
+- **Metrics and recurrence:** reports `distinct_leads` (`total`, `properties`, `advisory_leads`),
+  `reviewed_leads` (counting completed slices that cite a `lead:...` key in `reason` with substantive
+  rationale, never drafts or bare key lists), `promotions` (preserving promoted properties even if they
+  later recur), `declines`, `reopened` (including recurring promoted properties), `oldest_pending_age_days`,
+  and `subsequent_recurrence` (`promoted` vs `declined` and `by_property`, preserving zero denominators
+  as `unavailable`).
+- **Safety and idempotency:** strips control/bidi characters, defangs external URIs, validates repo-relative
+  references (`[omitted-unsafe-ref]` otherwise), escapes HTML/Markdown metacharacters, bounds summaries to
+  `--max-summary-bytes` (default 16384), and updates `--summary` idempotently via
+  `<!-- bdd-law-discovery:start -->` ... `<!-- bdd-law-discovery:end -->` markers.
+- **Optional nightly job and offline installs:** `.github/workflows/nightly.yml` adds a separate read-only
+  `discovery` job (`permissions: contents: read`, `fetch-depth: 0`, artifact `law-discovery-report`
+  outside `join`'s `nightly-*` glob, shipped by `install.sh --with-nightly` while stripping `pack`).
+  Installs without `--with-nightly` retain the full offline CLI and `tests/handover.sh` `GENERATE 05b`
+  guidance without growing `.claude/hooks/seam.py` (D1 budget intact).

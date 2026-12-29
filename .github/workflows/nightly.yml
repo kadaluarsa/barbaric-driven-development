@@ -96,6 +96,26 @@ jobs:
           fetch-depth: 0   # D1's budget (t107) and the t65/t67 ACs read named baseline commits
       - name: Regression suite (t78)
         run: bash tests/regress.sh
+
+  # t147: separate read-only recurring-risk discovery job (never coupled to plan/laws/join; artifact outside nightly-*).
+  discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # t146/t147 need full git history to count distinct completed slices
+      - name: Recurring law discovery report (t147)
+        run: bash tests/discovery.sh nightly --min 2 --out-dir .cascade/nightly/discovery --summary "${GITHUB_STEP_SUMMARY:-.cascade/nightly/discovery/summary.md}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: law-discovery-report
+          path: .cascade/nightly/discovery
+          include-hidden-files: true
+
   pack:
     runs-on: ubuntu-latest
     timeout-minutes: 60

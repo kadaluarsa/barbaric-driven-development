@@ -562,6 +562,10 @@ Slice generate must name:
 For new 05b designs, write one `## Law discovery` section in the spec (USAGE.md, “Law discovery”).
 Trace an interaction with another feature, including retries or state changes. Compare it with the
 envelope and shards, then cite evidence for protection or a counterexample. Zero proposals is valid.
+Optionally inspect recurring cross-slice leads offline with `bash tests/discovery.sh nightly --min 2 [--path <path>]`
+(bounded summary; never dump bulky raw history or depend on nightly availability), and for relevant
+leads either link an existing protection, record a T143 proposal (using the same subject and property
+so it does not duplicate), or explain insufficient evidence citing the lead key with substantive rationale.
 Run `bash tests/discovery.sh review` before asking for review. Stop on a conflict or critical finding.
 The critic repeats the reasoning independently. Commit the design before automatic advancement.
 

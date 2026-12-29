@@ -1496,7 +1496,10 @@ def main(args):
     if cmd == "history":
         import discovery_history
         return discovery_history.history(args)
-    raise ValueError("usage: review|review-exec [--head|--edge] | impact --plan|--diff [--head|--edge] | pending | verify [--staged|--base <rev>] | history [--min N] [--json]")
+    if cmd == "nightly":
+        import discovery_nightly
+        return discovery_nightly.nightly(args)
+    raise ValueError("usage: review|review-exec [--head|--edge] | impact --plan|--diff [--head|--edge] | pending | verify [--staged|--base <rev>] | history [--min N] [--json] | nightly [--min N] [--out-dir DIR] [--summary FILE] [--as-of YYYY-MM-DD] [--max-summary-bytes N] [--path PREFIX] [--json]")
 
 
 if __name__ == "__main__":

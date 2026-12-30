@@ -239,3 +239,7 @@
   Let a slice edge use selected checks for a category that a human signed. Ship it off: the AUTOPILOT list allows the
   build and does not activate it. Done when no signature means an unchanged loop, a forged or expired signature gives
   a full run, a missed failure suspends the category and merge, CI and nightly runs stay full.
+  Send-back 1 (EXECUTE -> GENERATE, 5d79642): fixed 2 fixture lines in AC2 step 2b of
+  `tests/ac/t153_selective_acceptance.sh` — unlinked `docs/cascade/selective-acceptance.md` after step 2a's
+  `git reset` so `hop_guard.py` sees the new write, and passed `"permission_mode": "default"` so interactive
+  `ask` + `HUMAN SIGNATURE NEEDED` is exercised.

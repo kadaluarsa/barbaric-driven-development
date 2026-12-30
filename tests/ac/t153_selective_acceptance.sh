@@ -304,9 +304,10 @@ if r_ag.returncode == 0:
     ac2_ok = False
     ac2_err.append("Layer 1 pre-commit allowed agent to commit docs/cascade/selective-acceptance.md")
 run(["git", "reset", "-q", "HEAD", "--", "docs/cascade/selective-acceptance.md"], R2)
+(R2 / "docs/cascade/selective-acceptance.md").unlink(missing_ok=True)
 
 # 2b. Layer 2 hop_guard.py asks HUMAN SIGNATURE NEEDED on Write to docs/cascade/selective-acceptance.md
-hg_in_w = json.dumps({"cwd": str(R2), "tool_name": "Write", "tool_input": {"file_path": str(R2 / "docs/cascade/selective-acceptance.md"), "content": f"<EDIT>\n{sig_line_valid}\n</EDIT>\n"}})
+hg_in_w = json.dumps({"cwd": str(R2), "permission_mode": "default", "tool_name": "Write", "tool_input": {"file_path": str(R2 / "docs/cascade/selective-acceptance.md"), "content": f"<EDIT>\n{sig_line_valid}\n</EDIT>\n"}})
 r_hg_w = run(["python3", "-B", ".claude/hooks/hop_guard.py"], R2, stdin=hg_in_w)
 if "ask" not in r_hg_w.stdout or "HUMAN SIGNATURE NEEDED" not in r_hg_w.stdout:
     ac2_ok = False

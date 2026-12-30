@@ -58,7 +58,7 @@ flowchart LR
   "reason": "D1 (docs/cascade/laws/context.md:6) covers .claude/hooks/seam.py and docs/cascade/skill-binding.md, both untouched (+369 <= +400). Shipping with docs/cascade/selective-acceptance.md absent keeps loop.sh byte-identical (0ms overhead, exact 3-token receipt) for T62, T69, T78, T101, and T149-T152. Skipping T151 shadow predict/compare on targeted passes avoids spurious missing-result invalid observations while preserving shadow validation on full runs and merge-time miss recording. Updating stop_guard.py:507 to unpack parts[:3] supports targeted receipts at slice edges. Enforcing activation provenance in pre-commit, CI, and local evaluate prevents agent --no-verify narrowing.",
   "findings": [],
   "impact": {
-    "digest": "6779edabb3d2731be8f65dc9177d50d13aa3de3a914d2eefac118113dce963c7",
+    "digest": "f8ac3660f24475f57cb4eb7343fdee7e93118e6c58f7c5c51d57d2051662e983",
     "dispositions": {
       "IMP-10c13947": {
         "status": "covered",

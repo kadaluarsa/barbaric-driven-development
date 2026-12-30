@@ -685,10 +685,8 @@ def judge() -> int:
                          "to GENERATE to list them in `## In scope this execute`, or ask the human to add them to "
                          "DRIFT_ALLOW (USAGE.md §B34).")
         if "STITCH NEEDED: accept execute" in said and not halting(last_msg):
-            h0 = hopstate_field(root0, "CURRENT_HOP").upper()
-            st0, sl0 = hopstate_field(root0, "CURRENT_STAGE"), hopstate_field(root0, "CURRENT_SLICE")
-            ev_ok = hop_evidence_ok(root0, h0, st0, sl0)[0] if h0 == "EXECUTE" else True
-            ed = exec_discovery_red(root0) if ev_ok else ""   # t145 C10: after I10 loop receipt (t105/t108 NOEVID), before autopilot continue
+            has_receipt = os.path.isfile(os.path.join(root0, ".cascade", "loop-receipt"))
+            ed = exec_discovery_red(root0) if (has_receipt or autopilot_status(root0).startswith("next")) else ""   # t145 C10: keep NOEVID first when no loop ran (t105/t108), still block stale-receipt/autopilot stops
             if ed:
                 log(root0, ACTOR, "NOEXECDISC", ed.splitlines()[0][:160])
                 if ev.get("stop_hook_active"):

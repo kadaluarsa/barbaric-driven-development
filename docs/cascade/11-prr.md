@@ -5,6 +5,7 @@
 > 🧑 **HUMAN-OWNED DECISION.** Replace the placeholder inside the EDIT block below with `Verdict: READY` or `Verdict: READY WITH WAIVERS` (or `Verdict: NOT READY`) and sign to unlock `bash tests/barbar.sh merge`.
 
 <EDIT>
+Verdict: READY WITH WAIVERS
 </EDIT>
 
 *Reviewer recommendation (advisory only):* **`READY WITH WAIVERS`** for merging `docs/law-discovery-series` into `main` with `T153` shipped **switched OFF**, subject to Waiver W1 (pre-activation hardening branch Option B before any human signs `docs/cascade/selective-acceptance.md`) and W2 (T144 historical oracle hash delta).

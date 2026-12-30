@@ -391,8 +391,8 @@ for v in "${validators[@]:-}"; do
   # t131: the hop itself stays the pre-edge one for this repo's readers (oracle.hop, affected.hop_base), bound to $ROOT.
   _sel_edge=0
   if [[ "$_sel_mode" == targeted && "$v" =~ (^|[[:space:]/])(enforcement|regress)\.sh([[:space:]]|$) ]]; then _sel_edge=1; fi
-  if ( cd "$ROOT" && gate_hop="${CASCADE_HOPSTATE:-${CASCADE_ENVELOPE:-}}" && unset CASCADE_ENVELOPE CASCADE_HOPSTATE BDD_SELECTIVE_EDGE && export BDD_LOG_SRC=test \
-       && unset CASCADE_GATE_HOP CASCADE_GATE_ROOT \
+  if ( cd "$ROOT" && gate_hop="${CASCADE_HOPSTATE:-${CASCADE_ENVELOPE:-}}" && unset CASCADE_ENVELOPE CASCADE_HOPSTATE && export BDD_LOG_SRC=test \
+       && unset CASCADE_GATE_HOP CASCADE_GATE_ROOT BDD_SELECTIVE_EDGE \
        && export BDD_LOOP_PASSED="$passed" BDD_LOOP_ROOT="$ROOT" BDD_TELEMETRY_PARENT="$_tel_run" \
        && { [[ "$_sel_edge" -eq 1 ]] && export BDD_SELECTIVE_EDGE=1 || true; } \
        && { [[ -z "$gate_hop" ]] || export CASCADE_GATE_HOP="$gate_hop" CASCADE_GATE_ROOT="$ROOT"; } && eval "$v" ) >"$log" 2>&1; then   # t103: a goal line is a test

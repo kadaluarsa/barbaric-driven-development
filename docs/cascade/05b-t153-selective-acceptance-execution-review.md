@@ -10,8 +10,8 @@
   "base": "1166e2c30d976f6870d06b2beb28cf9188cc77b9",
   "design_digest": "b9e13aafa86c4155e4d8c4c59c1e8e50b4a6ebbaf7724e132cfb7377539664ea",
   "inputs_digest": "e4d8eadb0bef7846072b017733dac91fccc5801e2ede3a101e137978a3616e88",
-  "diff_digest": "42c5cc8b4283b15c4eb53205e23e7b81374e1a5b3eef8bab452c32cc7164a2b2",
-  "impact_digest": "973776bdd671e85c3bebc343a16f4d2b35929d7b64371aef079662220e0ff64c",
+  "diff_digest": "f7e385fa7ed56e1154bd13447b036560fd642d2183e12508dd4ec7bb6106b1a7",
+  "impact_digest": "a99d9d2162e32b111ca36f5ef30e146454d0bc1d14ff4e1c11cff23bd9f2e60a",
   "examined": [
     ".claude/hooks/stop_guard.py:507",
     ".githooks/pre-commit:124",

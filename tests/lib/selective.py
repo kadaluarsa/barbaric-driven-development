@@ -338,9 +338,7 @@ def cmd_check_merge_miss(root: str, enf_log: str, reg_log: str) -> int:
     if not hp.is_file():
         return 0
     exc_union: dict[tuple[str, str], dict[str, set[str]]] = {}
-    for ln in hp.read_text(encoding="utf-8", errors="replace").splitlines():
-        if not ln.strip():
-            continue
+    for ln in (l for l in hp.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()):
         obj = json.loads(ln)
         sid = str(obj.get("signature_id", ""))
         cat = str(obj.get("category", ""))

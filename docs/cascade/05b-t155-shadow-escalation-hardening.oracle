@@ -2,3 +2,4 @@
 # fails-before-fix: yes
 baa2aaabc9b4a77883ab5984725d9e33d19b914d186fa6970c6d5773d7f94ea8  tests/ac/t155_shadow_escalation_hardening.sh
 run: bash tests/ac/t155_shadow_escalation_hardening.sh
+run: bash tests/mutants.sh

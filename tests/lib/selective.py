@@ -287,9 +287,8 @@ def cmd_build_enforcement(root: str, out_path: str) -> int:
                 out_lines.append(f'echo "NOT_RUN  {tid}  excluded (selective acceptance)"\n')
         else:
             out_lines.append(blk)
-    out_lines.extend(lines[foot_idx:])
     p = Path(out_path)
-    p.write_text("".join(out_lines), encoding="utf-8")
+    p.write_text("".join(out_lines + lines[foot_idx:]), encoding="utf-8")
     p.chmod(0o755)
     return 0
 
@@ -342,12 +341,11 @@ def cmd_check_merge_miss(root: str, enf_log: str, reg_log: str) -> int:
         obj = json.loads(ln)
         sid = str(obj.get("signature_id", ""))
         cat = str(obj.get("category", ""))
-        if sid not in active_by_id:
-            continue
-        u = exc_union.setdefault((cat, sid), {"enforcement": set(), "regress": set()})
-        ex = obj.get("excluded_ids", {})
-        u["enforcement"].update(ex.get("enforcement", []))
-        u["regress"].update(ex.get("regress", []))
+        if sid in active_by_id:
+            u = exc_union.setdefault((cat, sid), {"enforcement": set(), "regress": set()})
+            ex = obj.get("excluded_ids", {})
+            u["enforcement"].update(ex.get("enforcement", []))
+            u["regress"].update(ex.get("regress", []))
 
     failed_enf: set[str] = set()
     if os.path.isfile(enf_log):
@@ -370,43 +368,42 @@ def cmd_check_merge_miss(root: str, enf_log: str, reg_log: str) -> int:
             hits.append(("enforcement", cid))
         for cmd in sorted(failed_reg & ex["regress"]):
             hits.append(("regress", cmd))
-        if not hits:
-            continue
-        misses = [
-            {"miss_id": f"M-{_sha12(f'{cat}:{kind}:{cid}')}", "check": cid, "kind": kind, "category": cat}
-            for kind, cid in hits
-        ]
-        obs = {
-            "observation_id": f"obs-merge-{_sha12(f'{head_sha}:{sid}:{hits[0][1]}')}",
-            "run_id": f"merge-{_sha12(head_sha + now)}",
-            "slice": "merge-gate",
-            "commit": head_sha,
-            "worktree_fp": "0" * 64,
-            "selector_version": sv,
-            "category": cat,
-            "source": "real",
-            "valid": True,
-            "green_run": False,
-            "hits": 0,
-            "misses": misses,
-            "excluded_ms": 0,
-            "all_selected": False,
-            "recorded_at": now,
-        }
-        obs_p = Path(root) / OBS_REL
-        obs_p.parent.mkdir(parents=True, exist_ok=True)
-        with obs_p.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(obs, sort_keys=True) + "\n")
-        susp_p = Path(root) / SUSP_REL
-        susp_p.parent.mkdir(parents=True, exist_ok=True)
-        with susp_p.open("a", encoding="utf-8") as fh:
-            for kind, cid in hits:
-                srec = {"id": f"SUSP-{_sha12(f'{cat}:{sid}:{cid}')}", "category": cat, "signature_id": sid, "check": cid, "kind": kind, "commit": head_sha, "recorded_at": now}
-                fh.write(json.dumps(srec, sort_keys=True) + "\n")
-                print(
-                    f"SELECTIVE SUSPENDED  category={cat}  check={cid}  signature={sid}  "
-                    "(excluded check failed at merge — full runs restored; run 'bash tests/shadow.sh promote && git commit' to persist durably across clones)"
-                )
+        if hits:
+            misses = [
+                {"miss_id": f"M-{_sha12(f'{cat}:{kind}:{cid}')}", "id": cid, "check": cid, "kind": kind, "category": cat}
+                for kind, cid in hits
+            ]
+            obs = {
+                "observation_id": f"obs-merge-{_sha12(f'{head_sha}:{sid}:{hits[0][1]}')}",
+                "run_id": f"merge-{_sha12(head_sha + now)}",
+                "slice": "merge-gate",
+                "commit": head_sha,
+                "worktree_fp": "0" * 64,
+                "selector_version": sv,
+                "category": cat,
+                "source": "real",
+                "valid": True,
+                "green_run": False,
+                "hits": 0,
+                "misses": misses,
+                "excluded_ms": 0,
+                "all_selected": False,
+                "recorded_at": now,
+            }
+            obs_p = Path(root) / OBS_REL
+            obs_p.parent.mkdir(parents=True, exist_ok=True)
+            with obs_p.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(obs, sort_keys=True) + "\n")
+            susp_p = Path(root) / SUSP_REL
+            susp_p.parent.mkdir(parents=True, exist_ok=True)
+            with susp_p.open("a", encoding="utf-8") as fh:
+                for kind, cid in hits:
+                    srec = {"id": f"SUSP-{_sha12(f'{cat}:{sid}:{cid}')}", "category": cat, "signature_id": sid, "check": cid, "kind": kind, "commit": head_sha, "recorded_at": now}
+                    fh.write(json.dumps(srec, sort_keys=True) + "\n")
+                    print(
+                        f"SELECTIVE SUSPENDED  category={cat}  check={cid}  signature={sid}  "
+                        "(excluded check failed at merge — full runs restored; run 'bash tests/shadow.sh promote && git commit' to persist durably across clones)"
+                    )
     return 0
 
 

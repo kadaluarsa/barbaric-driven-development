@@ -56,7 +56,7 @@ def report(ac, ok, msg, detail=""):
 
 def run(cmd, cwd, env=None, stdin=None):
     e = os.environ.copy()
-    for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "BDD_SELECTIVE_EDGE", "BDD_FORCE_FULL", "CASCADE_HUMAN"):
+    for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "BDD_SELECTIVE_EDGE", "BDD_FORCE_FULL", "CASCADE_HUMAN", "BDD_MUTANT_RUN"):
         e.pop(k, None)
     if env:
         e.update(env)

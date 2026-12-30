@@ -243,3 +243,6 @@
   `tests/ac/t153_selective_acceptance.sh` — unlinked `docs/cascade/selective-acceptance.md` after step 2a's
   `git reset` so `hop_guard.py` sees the new write, and passed `"permission_mode": "default"` so interactive
   `ask` + `HUMAN SIGNATURE NEEDED` is exercised.
+  Send-back 2 (EXECUTE -> GENERATE, c1fcff7): popped inherited `BDD_MUTANT_RUN` in `run()` of
+  `tests/ac/t153_selective_acceptance.sh` so AC3's inner `bash tests/mutants.sh --list` fixture check runs
+  instead of exiting `MUTANTS n/a — inside a mutant run` when `tests/mutants.sh` invokes the oracle.

@@ -227,6 +227,35 @@ def record_builder(root: str, ev: dict) -> None:
         pass
 
 
+def exec_discovery_red(root: str) -> str:
+    """t145: '' unless EXECUTE 05b execution law discovery is red (or missing reader on a due hop)."""
+    if hopstate_field(root, "CURRENT_HOP").upper() != "EXECUTE":
+        return ""
+    if hopstate_field(root, "CURRENT_STAGE") != "05b":
+        return ""
+    slice_ = hopstate_field(root, "CURRENT_SLICE")
+    if not slice_:
+        return ""
+    reader = os.path.join(root, "tests", "lib", "discovery.py")
+    if not os.path.isfile(reader):
+        ap = os.path.join(root, "tests", "lib", "autopilot.py")
+        due = os.path.isfile(ap) and subprocess.run(
+            [sys.executable, "-B", ap, "--exec-due", root, slice_], capture_output=True, timeout=30
+        ).returncode == 0
+        return "FAIL discovery missing reader — fix: restore the installed pack" if due else ""
+    script = os.path.join(root, "tests", "discovery.sh")
+    t = check_timeout("CASCADE_STOP_GATE_TIMEOUT", 120)
+    args = ["bash", os.path.abspath(script), "review-exec"] if os.path.isfile(script) else [sys.executable, "-B", reader, "review-exec"]
+    try:
+        r = subprocess.run(args, cwd=root, capture_output=True, text=True, timeout=t)
+    except Exception as exc:  # noqa: BLE001
+        return f"FAIL discovery review-exec did not finish ({cause(exc, t)}) — fix: check the script and retry"
+    if r.returncode == 0:
+        return ""
+    return ("\n".join(l for l in r.stdout.splitlines() if l.startswith("FAIL"))
+            or r.stdout[-800:] or f"FAIL discovery review-exec exited {r.returncode} — fix: restore the installed pack")
+
+
 def switch_gate_red(root: str) -> str:
     """t90: '' unless the builder changed during this EXECUTE hop and its switch review is not in order."""
     script = os.path.join(root, "tests", "switch.sh")
@@ -375,18 +404,29 @@ def spec_gate_red(root: str, last: str) -> str:
         return ""
     red = []
     t = check_timeout("CASCADE_STOP_GATE_TIMEOUT", 120)
-    for name in ("critique.sh", "diverge.sh", "oracle.sh"):   # t89: the oracle is reviewed and signed with the spec
+    for name in ("critique.sh", "diverge.sh", "oracle.sh", "discovery.sh"):   # t89: the oracle is reviewed and signed with the spec
         script = os.path.join(root, "tests", name)
-        if not os.path.exists(script):
+        if name == "discovery.sh":
+            if not os.path.isfile(os.path.join(root, "tests/lib/discovery.py")):
+                red.append("FAIL discovery missing reader — fix: restore the installed pack")
+                continue
+        elif not os.path.exists(script):
             continue
         try:
-            r = subprocess.run(["bash", script], cwd=root, capture_output=True, text=True, timeout=t)
+            args = ["bash", os.path.abspath(script)]
+            if name == "discovery.sh":
+                # An older opening may predate the wrapper. Let the same reader
+                # establish applicability and reject its loss on a current hop.
+                if not os.path.isfile(script):
+                    args = [sys.executable, "-B", "tests/lib/discovery.py"]
+                args.append("review")
+            r = subprocess.run(args, cwd=root, capture_output=True, text=True, timeout=t)
         except Exception as exc:  # noqa: BLE001
-            red.append(f"FAIL    tests/{name} did not finish ({cause(exc, t)}) — run `bash tests/{name}` by hand")
+            red.append(f"FAIL    tests/{name} did not finish ({cause(exc, t)}) — fix: check the script and retry")
             continue
         if r.returncode != 0:
             red.append("\n".join(l for l in r.stdout.splitlines() if l.startswith(("FAIL", "CRITIQUE", "DIVERGE", "ORACLE")))
-                       or r.stdout[-800:])
+                       or r.stdout[-800:] or f"FAIL {name} exited {r.returncode} — fix: restore the installed pack")
     return "\n".join(red)
 
 
@@ -464,7 +504,10 @@ def hop_evidence_ok(root: str, hop: str, stage: str, slice_: str = "") -> tuple[
 
     path = os.path.join(root, ".cascade", "loop-receipt")
     try:
-        rhop, rstage, rsha = open(path, encoding="utf-8").read().split()
+        parts = open(path, encoding="utf-8").read().split()
+        if len(parts) < 3:
+            raise ValueError("short receipt")
+        rhop, rstage, rsha = parts[0], parts[1], parts[2]
     except (OSError, ValueError):
         return False, "tests/loop.sh has not reported LOOP n/n for this hop", ""
     if (rhop.upper(), rstage) != (hop.upper(), stage):
@@ -547,6 +590,10 @@ def unfinished_step(root: str, hop: str, stage: str, slice_: str) -> str:
         if red:
             return ("the builder changed during this hop and the switch review is not in order — run the Switch review "
                     "(docs/cascade/product-e2e-gre-pipeline.md):\n" + red)
+        ed = exec_discovery_red(root)
+        if ed:
+            return ("execution law discovery is red — run `bash tests/discovery.sh impact --diff`, update "
+                    "docs/cascade/05b-<slice>-execution-review.md, and run `bash tests/discovery.sh review-exec`:\n" + ed)
         return ""
     return ""
 
@@ -637,6 +684,17 @@ def judge() -> int:
             return nudge(root0, msg + "\nDo not ask for the accept edge. Revert those paths, or send the slice back "
                          "to GENERATE to list them in `## In scope this execute`, or ask the human to add them to "
                          "DRIFT_ALLOW (USAGE.md §B34).")
+        if "STITCH NEEDED: accept execute" in said and not halting(last_msg):
+            has_receipt = os.path.isfile(os.path.join(root0, ".cascade", "loop-receipt"))
+            ed = exec_discovery_red(root0) if (has_receipt or autopilot_status(root0).startswith("next")) else ""   # t145 C10: keep NOEVID first when no loop ran (t105/t108), still block stale-receipt/autopilot stops
+            if ed:
+                log(root0, ACTOR, "NOEXECDISC", ed.splitlines()[0][:160])
+                if ev.get("stop_hook_active"):
+                    human.append(ed)
+                    return emit(to_human=told())
+                return nudge(root0, "Asking for accept while execution law discovery is red (t145):\n" + ed + "\n"
+                             "Run `bash tests/discovery.sh impact --diff`, update the separate execution review file "
+                             "(`docs/cascade/05b-<slice>-execution-review.md`), and rerun `bash tests/discovery.sh review-exec`.")
         status = autopilot_status(root0)
         strict, err = strict_check(root0, said) if status.startswith("next") else ([], "")
         if strict or err:   # t136: a signed strict path: autopilot does not take this accept edge

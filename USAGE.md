@@ -1263,3 +1263,299 @@ A hop edge names a rule by a short code. The code index tells you what each code
   `tests/lint.sh` fails when a hook or `tests/loop.sh` prints a pipeline code (`I#`, `T#`, `§B#`, `S-…`) that the
   index cannot resolve.
 - **Never a verdict.** If the index cannot load, the message prints with no explanation; no gate changes.
+
+### Law discovery (t142)
+
+For each new GENERATE 05b design, pick an interaction that could break another feature.
+Follow a retry, cancellation, permission change or similar event through the code. Compare
+the result with the signed laws, including shards. Cite a real file and line in this repository.
+On a new project cite the brief. A clear review can have zero proposals.
+
+Add one level-two heading `## Law discovery` with one fenced JSON object to the slice spec.
+Adapt this example to the actual files and slice.
+
+````markdown
+## Law discovery
+
+```json
+{
+  "version": 1,
+  "slice": "format-receipt",
+  "phase": "design",
+  "examined": ["src/receipt.py:12", "tests/test_receipt.py:8"],
+  "laws": [],
+  "interaction": "Printing after a retry reads the stored receipt twice.",
+  "verdict": "clear",
+  "reason": "Both reads use the same immutable record. The formatter performs no write.",
+  "findings": []
+}
+```
+````
+
+Keep JSON within 16 KiB. Use unique keys, concrete values, and positive line numbers
+in tracked regular UTF-8 files. Avoid absolute paths, parent segments and symlinks.
+
+| Verdict | Evidence and action |
+|---|---|
+| clear | Explain why no uncovered risk remains. Leave findings empty. |
+| covered | List the in-force IDs in laws, cite protection in examined and explain it in reason. Leave findings empty. |
+| conflict | Cite the law and identify the conflicting step in interaction. Stop and consult the human. |
+| proposed | Supply one or more findings. Advisory findings allow progress. Any critical finding blocks. |
+
+Each finding has a unique subject. Example of an item in the findings array
+
+```json
+{
+  "subject": "retry-debit",
+  "severity": "critical",
+  "property": "Each logical job incurs at most one debit.",
+  "sequence": "A retry repeats a debit after a lost response.",
+  "impact": "The user pays twice.",
+  "evidence": ["ledger.py:23"],
+  "check": "Race two requests and count ledger entries.",
+  "twin": "Disable deduplication in an isolated fixture and expect two debits."
+}
+```
+
+Use critical for reachable financial, access, irreversible data or comparable harm.
+Use advisory for bounded recoverable impact. Check and twin are inert descriptions.
+Resolve a critical risk by redesigning or by obtaining a signed covering law and
+revising the review. Proposals never change laws or authorize exceptions.
+
+Run `bash tests/discovery.sh review` for working-copy feedback. The Stop hook checks
+that copy. Automatic advancement checks `review --head` against the committed design.
+Git checks `review --edge` against the index before processing signatures. Stage referenced
+files with the design and commit before advancing. Follow the field in the failure message.
+Restore missing pack files through the installer and fetch complete history if the opening
+cannot be established. A hop already open before installation keeps its previous rules.
+A fresh opening including a send-back gets the new check. Cancellation remains available.
+
+The author and independent critic must judge the actual behavior even on a pre-signed run.
+Escalate disagreements to the human. A reader can check evidence locations and declared
+conflicts but cannot prove a claim true or discover every omitted conflict.
+
+### Law discovery decisions (t143)
+
+Run `bash tests/discovery.sh pending` to project unresolved findings from committed `05b-*.md`
+reviews and `docs/cascade/discovery-decisions.md`. Findings are grouped by normalized subject and
+property, keeping every originating slice without auto-assigning a `D#` number. Advisory findings
+allow `review` to pass while staying visible in `pending` until answered.
+
+Record human decisions as append-only `DECISION: <json>` lines inside `<EDIT>...</EDIT>` blocks in
+`docs/cascade/discovery-decisions.md` (separate from `docs/cascade/proposals.md`, which `/barbar init`
+overwrites). Each record binds `version`, `id`, `group`, `digest` (64-hex SHA-256 of scope,
+finding fields, evidence line+file hash, and applicable active laws), `scope`, `action`
+(`link_law`, `redesign`, or `decline`), `law`, `reason`, `date`, and `supersedes` (`""` or an
+earlier decision `id` to append a signed correction).
+
+- `link_law` resolves a matching finding only when the linked law is active in the reviewed snapshot
+  and passes its validator and red twins (GREEN, run against the reviewed snapshot for `--head`,
+  `--edge`, and `pending`).
+- `redesign` keeps the edge blocked and the finding pending until a revised review removes it or a
+  later signed decision supersedes it.
+- `decline` resolves only the exact matched candidate and cannot waive a `conflict` verdict, a
+  signed law, or a failed test. Any material change (failure sequence, evidence content, severity,
+  or applicable laws) changes the digest, reopens the finding with a `delta`, and blocks again.
+
+Human ownership and append-only order-preserving subsequence checks are enforced across
+`.claude/hooks/hop_guard.py`, `tests/sign.sh`, `.githooks/pre-commit` (`verify --staged`), and
+`.github/workflows/control-line.yml` (`verify --base`).
+
+### Planned impact mapping (t144)
+
+Run `bash tests/discovery.sh impact --plan` (or `--head` / `--edge`) during `GENERATE 05b` to map
+planned paths from `## In scope this execute` (`docs/cascade/plans/05b-<slug>.md` or
+`docs/cascade/05b-<slug>.md`) against active laws and shards, Gradle module dependencies (via
+`tests/lib/affected.py`, without modifying `affected.sh`), accepted vs draft prior specs, locked
+decisions, signed discovery decisions, `docs/cascade/regress.md` commands, pending proposals, and
+advisory text hints. No command extracted from a document or linked law is ever executed.
+
+When a slice has a plan, its `## Law discovery` JSON must include `"impact": {"digest": "<64-hex>", "dispositions": {...}}`:
+
+- Every `direct` and `dependency` row ID (`IMP-…`) requires `status` in `covered`, `finding`
+  (naming a finding `subject`), or `unrelated` (disallowed for critical pending proposals), plus a
+  concrete `reason`; law rows marked `covered` must cite that law ID in `laws`.
+- Every `unknown` row ID (`UNK-…` — non-Gradle or failed/diverged module maps, unmapped non-doc
+  paths, shallow history, or >100-row truncation) requires `status: "scope_reviewed"` and a concrete
+  `reason`.
+- Advisory `hint` rows (`HNT-…`) are optional and never block.
+
+### Execution law discovery (t145)
+
+Run `bash tests/discovery.sh impact --diff` (or `--head` / `--edge`) during `EXECUTE 05b` to
+reconcile the actual implementation diff (from `affected.slice_base`) against the frozen plan and
+design review at `affected.hop_open` (`plan_base`). `impact --diff` excludes only the separate
+execution review file (`docs/cascade/05b-<slug>-execution-review.md`), generated edge receipts
+(`goal.md`, `regress.md`, `hop-state.md`, `05b-briefs*.md`, `.cascade/`), pre-split hop-field-only
+edits in `envelope.md`, and send-back `GENERATE` artifacts unchanged since `plan_base`. It prints
+four cycle-free 64-hex digests (`design_digest`, `inputs_digest`, `diff_digest` hashing modes and
+content, and `impact_digest`) plus rows for `planned-behavior`, `unexpected-write`, `path-deleted`,
+`path-renamed` (tracing both old and new paths), newly reached `new-*` interactions (with
+content-hashed regression and locked-decision keys so line shifts never churn digests), and
+explicit `unknown` rows.
+
+Author the separate `docs/cascade/05b-<slug>-execution-review.md` (explicitly listed in the slice
+plan's `## In scope this execute` so `DRIFT_GATE` stays independent) with a single
+`## Execution law discovery` JSON fence (`version: 1`, `phase: "execution"`) binding `base` and all
+four digests, citing `examined` and `laws`, and answering every required row in `dispositions`:
+
+- `planned-behavior` rows require `status` in `unchanged`, `covered`, `finding`, or `send_back`,
+  plus a non-empty `evidence` list citing at least one changed hunk line in that planned file.
+- `unknown` rows require `status: "scope_reviewed"`; other `direct`/`dependency` rows require
+  `covered`, `finding`, `unrelated` (disallowed for critical `new-pending-*` rows), or `send_back`.
+- Execution findings reuse `docs/cascade/discovery-decisions.md` (t143) and appear in
+  `bash tests/discovery.sh pending`. `verdict: "conflict"`, `verdict: "send_back"`, any
+  `status: "send_back"` disposition, unresolved `critical` findings, stale digests, or post-`plan_base`
+  frozen spec/oracle edits block `bash tests/discovery.sh review-exec` across `.claude/hooks/stop_guard.py`,
+  `tests/lib/autopilot.py`, and `.githooks/pre-commit` (`review-exec --edge`, before `CASCADE_HUMAN=1`).
+- `EXECUTE 05b <slug> -> NONE` is always manual acceptance. Send-back (`EXECUTE 05b <slug> -> GENERATE 05b <slug>`)
+  and cancellation (`GENERATE -> NONE`) stay unblocked; to abandon a blocked `EXECUTE` hop, send
+  back (preserving execution review evidence), revert the build, and cancel `GENERATE -> NONE`.
+
+### Validator runtime telemetry (t149)
+
+`tests/loop.sh` and `tests/enforcement.sh` record best-effort, lock-protected per-check wall times
+and outcomes to the bounded local gitignored file `.cascade/telemetry.tsv` (5,000-line whole-run
+cap, never capturing command output or environment values). Run `bash tests/telemetry.sh`
+(optionally `--root <dir>`, `--kind loop|enforcement|all`, or `--mode <mode>`) for a read-only
+median-sorted report that separates `alone`, `cached`, `batched` (including failed batch fallbacks),
+`enforcement`, and `setup` modes, links nested enforcement runs to their parent loop via
+`parent_run_id`, and surfaces interrupted runs as `INCOMPLETE`. Telemetry is never a gate: an
+unwritable `.cascade/` or missing helper leaves all verdicts, stdout, and exit codes unchanged.
+
+### Dependency-aware test selection (t150)
+
+`bash tests/select.sh` reads the current hop diff (reusing `tests/lib/affected.py`'s hop base and
+read-only `tests/lib/discovery.py` interaction rows, or `--base SHA` / `--diff-range A..B` for
+replays), traces each enforcement check (`T8`–`T96`) and `REGRESS:` line through the scripts,
+helpers, and copied directories recorded in `tests/lib/select_deps.json`, and prints every item as
+`selected`, `excluded`, or `unknown` with a typed reason (`changed-check`, `direct-dependency`,
+`indirect-dependency`, `text-match`, `missing-record`, `unproven-scope`, `none`) and `path:line`
+source.
+
+The selector runs no checks, writes no files, and obeys Rule #1 ("unknown means full"): missing or
+corrupt dependency records, shallow clones, unresolved dynamic targets, or unmapped non-doc changes
+(`UNMAPPED`) fall back to `unknown`, which counts as selected in `SUMMARY`. `tests/affected.sh`
+and `D1` prompt budget remain unchanged.
+
+### Shadow validation and missed-failure detection (t151)
+
+`bash tests/shadow.sh` measures T150 selection accuracy against full runs without altering any loop
+or regression verdict:
+
+- `bash tests/shadow.sh predict [--root DIR] [--run-id ID] [--source real|seeded]` saves T150's
+  prediction before a run (commit, worktree fingerprint, full-closure `selector_version`, and
+  change category) under gitignored `.cascade/shadow/` and refuses late or duplicate predictions.
+- `bash tests/shadow.sh compare [--root DIR] --run-id ID [--results-run RID]` validates the
+  pre-run prediction against T149 `.cascade/telemetry.tsv` rows (rejecting tree drift, backdated
+  predictions, incomplete runs, skipped checks, missing results, or repeat comparisons while
+  reconciling `regress.sh` `SKIP in goal` lines with the parent loop), recording hits, misses,
+  T149 excluded wall time, and full-selection fraction in `.cascade/shadow/observations.jsonl`
+  (miss-preserving 5000-line cap).
+- `bash tests/shadow.sh promote [--root DIR]` copies valid observations idempotently into
+  append-only committed `docs/cascade/shadow-evidence.jsonl` (enforced on commit by
+  `.githooks/pre-commit` via `verify-committed --staged`) and reports any remaining unpromoted
+  observations/misses.
+- `bash tests/shadow.sh report [--root DIR] [--committed-only] [--source all|real|seeded] [--json]`
+  aggregates per-category accuracy (`no evidence` on zero failures, never `100%`), distinct slices
+  vs attempts, seeded vs real separation, median excluded time, `full_frac`, and open misses.
+- A miss stays open until a human commits a signed `MISS_RESOLVED: miss=<id> cause=<cause> test=<path>`
+  entry inside `docs/cascade/shadow-resolutions.md` (protected as a `SIGNATURE` file by
+  `tests/lib/edit_tags.py` and read strictly from `HEAD`), and reopens automatically if the miss
+  recurs at or after that commit. `tests/loop.sh` wires shadow hooks silently and fail-open only
+  when `BDD_SHADOW != off` and the goal invokes `enforcement.sh` or `regress.sh`.
+
+### Automatic escalation to full validation (t152)
+
+`bash tests/val_escalate.sh` (`tests/lib/val_escalate.py:decide()`) is a single read-only,
+advisory decision function returning `targeted` or `full` with every active reason across all
+seven escalation conditions evaluated from `affected.slice_base`:
+
+1. `shared-enforcement-changed` (`.githooks/`, `.claude/hooks/`, `tests/lib/`, core gate scripts)
+2. `selector-changed` (T150/T151/T152 selector, dependency map, or escalation code)
+3. `unproven-scope` (`unknown` item, `UNMAPPED` file, no hop base, shallow clone, selector timeout/error)
+4. `law-ci-install-changed` (`docs/cascade/laws/`, `tests/inv/`, `envelope.md`, `regress.md`, `AGENTS.md`, `install.sh`, `.github/`)
+5. `category-open-miss` (any unresolved miss in committed evidence or unpromoted local `.cascade/shadow/` for the diff's category)
+6. `evidence-stale-or-absent` (missing, corrupt, stale `selector_version`, seeded-only, or green-only committed `HEAD` evidence)
+7. `out-of-scope-failure` (a selected check failed outside the hop-open plan + diff scope or with unattributable failure paths)
+
+Pass `--full` or set `BDD_FORCE_FULL=1` to force `full` (`forced-full`). No flag, environment
+variable, `--base`, `CASCADE_HOPSTATE`, or uncommitted local file can narrow `full` to `targeted`,
+and any crash, `SystemExit`, timeout, or corrupt evidence returns `full`. `--json` emits T153-ready
+`selected_ids`, `excluded_ids`, `unknown_ids`, `selection_digest`, `evidence_digest`, `commit`, and
+`worktree_fp` from the same evaluation.
+
+### Offline recurring-risk discovery (t146)
+
+`bash tests/discovery.sh history [--min N] [--json]` (default `--min 2`, backed by
+`tests/lib/discovery_history.py`) produces a deterministic, offline, `HEAD`-only, read-only report
+of recurring product risks across distinct completed slices:
+
+- Counts distinct completed slices (preserving `--no-ff` branch history; retries and send-backs
+  inside one slice count once and link as `sendback_refs`), ignoring open slices, local
+  `.cascade/decisions.log`, and dirty/staged working-tree edits.
+- Joins committed design/execution reviews, `docs/cascade/regress.md`, send-backs, and committed
+  survivor/incident references (`05b-*-mutants.md`, `05b-*-switch-review.md`,
+  `docs/cascade/shadow-evidence.jsonl`), keeping `docs/cascade/lessons.md` process lessons separate.
+- Evaluates finding digests against both the committed review revision and `HEAD` (preventing
+  unrelated later edits from falsely reopening declined findings), separates `ACTION`
+  (`unresolved`/`reopened`) from `COVERED` and `DISMISSED`, and emits separate advisory `LEAD` rows
+  (`shared-file`, `repeated-test-target`, `unpaired-state-transition` with explicit `state:`/`event:`
+  labels or `unknown`, and `incompatible-decisions`).
+- Flags shallow clones and committed reviews lacking completion history as `complete=false`. Executes
+  no commands, writes no files, and adds no blocking gate.
+
+### Nightly recurring-risk delivery and local review (t147)
+
+`bash tests/discovery.sh nightly [--min N] [--out-dir DIR] [--summary FILE] [--as-of YYYY-MM-DD] [--max-summary-bytes N] [--path PREFIX] [--json]`
+(backed by `tests/lib/discovery_nightly.py`) wraps T146's offline recurring-risk history into a
+bounded, sanitized Markdown summary, full report artifacts (`report.json`, `report.md`, `summary.md`),
+and structured usefulness metrics:
+
+- **Four distinct statuses:** `ok` (`FINDINGS PRESENT`, exit 0), `empty` (`ZERO FINDINGS`, exit 0),
+  `incomplete` (`INCOMPLETE HISTORY`, exit 0 — shallow clone or unobserved reviews), and `error`
+  (`ERROR`, exit 1 — underlying history/registry failure, written as a sanitized error artifact without
+  affecting the nightly law proof).
+- **Metrics and recurrence:** reports `distinct_leads` (`total`, `properties`, `advisory_leads`),
+  `reviewed_leads` (counting completed slices that cite a `lead:...` key in `reason` with substantive
+  rationale, never drafts or bare key lists), `promotions` (preserving promoted properties even if they
+  later recur), `declines`, `reopened` (including recurring promoted properties), `oldest_pending_age_days`,
+  and `subsequent_recurrence` (`promoted` vs `declined` and `by_property`, preserving zero denominators
+  as `unavailable`).
+- **Safety and idempotency:** strips control/bidi characters, defangs external URIs, validates repo-relative
+  references (`[omitted-unsafe-ref]` otherwise), escapes HTML/Markdown metacharacters, bounds summaries to
+  `--max-summary-bytes` (default 16384), and updates `--summary` idempotently via
+  `<!-- bdd-law-discovery:start -->` ... `<!-- bdd-law-discovery:end -->` markers.
+- **Optional nightly job and offline installs:** `.github/workflows/nightly.yml` adds a separate read-only
+  `discovery` job (`permissions: contents: read`, `fetch-depth: 0`, artifact `law-discovery-report`
+  outside `join`'s `nightly-*` glob, shipped by `install.sh --with-nightly` while stripping `pack`).
+  Installs without `--with-nightly` retain the full offline CLI and `tests/handover.sh` `GENERATE 05b`
+  guidance without growing `.claude/hooks/seam.py` (D1 budget intact).
+
+### Selective acceptance at slice edges (t153)
+
+`bash tests/selective.sh` (`tests/lib/selective.py`) enables targeted slice-edge execution of
+`tests/enforcement.sh` and `tests/regress.sh` inside `tests/loop.sh` **only when separately activated
+by a human**. It **ships switched OFF** (`docs/cascade/selective-acceptance.md` is absent by default):
+with no committed human signature, `tests/loop.sh` skips `selective.py` completely and stays
+byte-identical to pre-T153 (3-token `.cascade/loop-receipt`, zero extra output).
+
+- **Human activation:** commit a dedicated human-signed entry inside an `<EDIT>` block of
+  `docs/cascade/selective-acceptance.md` while `CURRENT_HOP: NONE`:
+  `SELECTIVE_ACCEPT: id=<ID> category=<cat> evidence_digest=<64-hex> expires=<YYYY-MM-DD>`
+  (`docs/cascade/selective-acceptance.md` is a `SIGNATURE` file in `tests/lib/edit_tags.py`, blocked
+  for agents by `.githooks/pre-commit`, `.claude/hooks/hop_guard.py`, Layer 0 CI
+  `tests/selective.sh verify --base`, and local provenance verification in `selective.py evaluate`).
+  Removing the signed line immediately restores full runs.
+- **Targeted slice edge:** active only when the committed signature is valid, non-expired, matches
+  committed `HEAD:docs/cascade/shadow-evidence.jsonl`'s `evidence_digest`, is not suspended, and T152's
+  `val_escalate.decide()` returns `targeted`. Excluded checks print `NOT_RUN` (never `PASS`);
+  slice acceptance tests, affected D# laws, frozen oracle, `mutants.sh`, and T145 `review-exec`
+  always run in full; `.cascade/loop-receipt` records `mode=targeted`, `category`, `selection_digest`,
+  and `signature`; `.cascade/selective-history.jsonl` tracks multi-slice exclusions before merge.
+- **Merge, CI, and nightly stay full:** `tests/barbar.sh`, `.github/workflows/control-line.yml`, and
+  `.github/workflows/nightly.yml` always run full and never accept a targeted receipt as full evidence.
+  If an excluded enforcement or regression check fails at merge, `barbar.sh` refuses the merge,
+  records a real T151 miss and `.cascade/selective-suspensions.jsonl` suspension, and restores full
+  runs (run `bash tests/shadow.sh promote && git commit` for cross-clone durability) until a human
+  resolves the miss (`docs/cascade/shadow-resolutions.md`) and signs a new activation.

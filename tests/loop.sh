@@ -233,6 +233,46 @@ LOGDIR="$ROOT/.cascade/loop"
 rm -rf "$LOGDIR" 2>/dev/null || true
 mkdir -p "$LOGDIR" 2>/dev/null || LOGDIR=""
 
+# t149: best-effort runtime telemetry (never a gate, zero stdout/stderr, fail-open).
+_tel_py="$ROOT/tests/lib/telemetry.py"
+_tel_ms() { local v=""; [[ -f "$_tel_py" ]] && v="$(python3 -B "$_tel_py" now 2>/dev/null || true)"; echo "${v:-0}"; }
+_tel_diff() { echo $(( ${2:-0} > ${1:-0} ? ${2:-0} - ${1:-0} : 0 )); }
+_tel() { [[ -f "$_tel_py" ]] && python3 -B "$_tel_py" "$@" >/dev/null 2>&1; }
+_tel_run="loop-$(date +%s)-$$-$RANDOM"
+_tel_head="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo -)"
+_tel_fp0="$(cascade_worktree_sha "$ROOT" 2>/dev/null || echo -)"; [[ -n "$_tel_fp0" ]] || _tel_fp0="-"
+_tel_slice="${cur_slice:--}"
+_tel_parent="${BDD_TELEMETRY_PARENT:--}"
+# t153: selective acceptance (ships OFF). Fast-path skips selective.py completely unless HEAD has docs/cascade/selective-acceptance.md.
+_sel_mode="off"; _sel_cat=""; _sel_sig=""; _sel_dig=""; _sel_cnt=0; _sel_exc=0; _sel_saved="unknown"; _sel_reasons=""
+if [[ -f "$ROOT/tests/lib/selective.py" ]] && git -C "$ROOT" cat-file -e HEAD:docs/cascade/selective-acceptance.md 2>/dev/null; then
+  _sel_mode="full"
+  while IFS=$'\t' read -r _sk _sv; do
+    case "${_sk:-}" in
+      MODE) _sel_mode="${_sv:-full}" ;;
+      CAT) _sel_cat="${_sv:-}" ;;
+      SIG) _sel_sig="${_sv:-}" ;;
+      DIG) _sel_dig="${_sv:-}" ;;
+      SEL) _sel_cnt="${_sv:-0}" ;;
+      EXC) _sel_exc="${_sv:-0}" ;;
+      SAVED) _sel_saved="${_sv:-unknown}" ;;
+      REASONS) _sel_reasons="${_sv:-}" ;;
+    esac
+  done < <(python3 -B "$ROOT/tests/lib/selective.py" evaluate --root "$ROOT" --tsv 2>/dev/null || echo "MODE	full")
+fi
+# t151: goal-gated best-effort shadow prediction before the full run (never a gate, zero stdout/stderr, fail-open).
+# t153 C9: skip shadow predict/compare on targeted runs so excluded checks never write invalid missing-result observations.
+_sh_py="$ROOT/tests/lib/shadow_val.py"; _sh_active=0
+if [[ "$_sel_mode" != targeted && "${BDD_SHADOW:-on}" != off && -z "${CASCADE_HOPSTATE:-}" && -z "${CASCADE_ENVELOPE:-}" && -f "$_sh_py" ]]; then
+  for _sv in "${validators[@]:-}"; do
+    if [[ "$_sv" =~ (^|[[:space:]/])(enforcement|regress)\.sh([[:space:]]|$) ]]; then _sh_active=1; break; fi
+  done
+fi
+_sh() { [[ "$_sh_active" -eq 1 ]] && python3 -B "$_sh_py" "$@" >/dev/null 2>&1; }
+_sh predict --root "$ROOT" --run-id "$_tel_run" --commit "$_tel_head" --fp "$_tel_fp0" --slice "$_tel_slice"
+_tel_t0="$(_tel_ms)"
+_tel start "$ROOT" "$_tel_run" loop "$_tel_head" "$_tel_fp0" "$_tel_slice" "$_tel_parent"
+
 # loop_detail <log> — what a FAIL needs to be fixed without re-running it: Gradle's failed-test lines, then
 # the log's tail. At most 25 lines of 200 characters, so a huge log cannot flood the agent's context.
 loop_detail() {
@@ -273,9 +313,12 @@ if [[ "${BDD_LOOP_RUNNER:-auto}" != shell && -n "$LOGDIR" && ${#validators[@]} -
   laws_in="$(cascade_dsharp_in_force | while IFS='|' read -r _id _law val _rest; do [[ -n "$val" ]] && printf 'D\t%s\n' "$val"; done)"
 fi
 canon='^(0|[1-9][0-9]*)$'   # an index as the runner must print it: "010" is not 10, and bash would read it as 8
+declare -a _batched_ms=()
 run_segment() {  # run_segment <index> — prove what can be proven in the batchable segment that starts there
-  local from="$1" got="" i verdict summary
+  local from="$1" got="" i verdict summary _st0 _st1 _sms _m _q _rem _j
+  local -a _sidxs=()
   seg_end="$from"
+  _st0="$(_tel_ms)"
   while IFS=$'\t' read -r i verdict summary; do
     case "$i" in
       S) [[ "$verdict" =~ $canon ]] && runner_builds=$((runner_builds + verdict))
@@ -292,9 +335,22 @@ run_segment() {  # run_segment <index> — prove what can be proven in the batch
               done
               printf '%s\n' "$laws_in"
             } | env -u CASCADE_ENVELOPE -u CASCADE_HOPSTATE python3 -B "$ROOT/tests/lib/gradle_runner.py" "$ROOT" "$(cascade_envelope)" "$LOGDIR" "$from" 2>>"$LOGDIR/runner.err" )
+  _st1="$(_tel_ms)"; _sms="$(_tel_diff "$_st0" "$_st1")"
   while IFS=$'\t' read -r i summary; do   # only indexes inside the segment the runner declared
-    [[ -n "$i" && "$i" -ge "$from" && "$i" -le "$seg_end" ]] && proven[$i]="$summary"
+    if [[ -n "$i" && "$i" -ge "$from" && "$i" -le "$seg_end" ]]; then
+      proven[$i]="$summary"
+      _sidxs+=("$i")
+    fi
   done <<< "$got"
+  _m=${#_sidxs[@]}
+  if [[ "$_m" -gt 0 ]]; then
+    _q=$((_sms / _m)); _rem=$((_sms % _m))
+    for _j in "${!_sidxs[@]}"; do
+      _batched_ms[${_sidxs[$_j]}]=$(( _j == 0 ? _q + _rem : _q ))
+    done
+  else
+    _tel record "$ROOT" "$_tel_run" loop "$_tel_head" "$_tel_fp0" "$_tel_slice" "gradle:batch-fallback#$from" fail "$_sms" batched "$_tel_parent"
+  fi
 }
 
 # t79: a recognised test runner (Gradle, xcodebuild test) that exits 0 having executed no test is a FAIL; a line the
@@ -310,7 +366,9 @@ for v in "${validators[@]:-}"; do
   [[ -z "$v" ]] && continue
   n=$((n + 1))
   if [[ -n "${cache_hit[$idx]:-}" ]]; then
+    _c0="$(_tel_ms)"
     k=$((k + 1)); n_cached=$((n_cached + 1)); echo "PASS  $v  (cached)"
+    _tel record "$ROOT" "$_tel_run" loop "$_tel_head" "$_tel_fp0" "$_tel_slice" "$v" pass "$(_tel_diff "$_c0" "$(_tel_ms)")" cached "$_tel_parent"
     continue
   fi
   if [[ "$use_runner" -eq 1 && "$idx" -gt "$seg_end" && "$v" =~ $gradle_re ]]; then
@@ -318,25 +376,31 @@ for v in "${validators[@]:-}"; do
   fi
   if [[ -n "${proven[$idx]:-}" ]]; then
     k=$((k + 1)); n_proven=$((n_proven + 1)); echo "PASS  $v"
+    _tel record "$ROOT" "$_tel_run" loop "$_tel_head" "$_tel_fp0" "$_tel_slice" "$v" pass "${_batched_ms[$idx]:-0}" batched "$_tel_parent"
     [[ -n "${cache_key[$idx]:-}" ]] && cache_store="${cache_store}S	$v	${cache_key[$idx]}
 "
     continue
   fi
   log=/dev/null; [[ -n "$LOGDIR" ]] && log="$LOGDIR/$idx.log"
   started=$SECONDS
+  _a0="$(_tel_ms)"
   t0="$(python3 -c 'import time; print(time.time())')"
+  _vres="fail"
   # t81: a validator tests the tree. The pre-edge hop state an autopilot check hands the loop is for the loop's own
   # reads; a validator that inherits it reads that file instead of its own (an enforcement fixture's envelope).
   # t131: the hop itself stays the pre-edge one for this repo's readers (oracle.hop, affected.hop_base), bound to $ROOT.
+  _sel_edge=0
+  if [[ "$_sel_mode" == targeted && "$v" =~ (^|[[:space:]/])(enforcement|regress)\.sh([[:space:]]|$) ]]; then _sel_edge=1; fi
   if ( cd "$ROOT" && gate_hop="${CASCADE_HOPSTATE:-${CASCADE_ENVELOPE:-}}" && unset CASCADE_ENVELOPE CASCADE_HOPSTATE && export BDD_LOG_SRC=test \
-       && unset CASCADE_GATE_HOP CASCADE_GATE_ROOT \
-       && export BDD_LOOP_PASSED="$passed" BDD_LOOP_ROOT="$ROOT" \
+       && unset CASCADE_GATE_HOP CASCADE_GATE_ROOT BDD_SELECTIVE_EDGE \
+       && export BDD_LOOP_PASSED="$passed" BDD_LOOP_ROOT="$ROOT" BDD_TELEMETRY_PARENT="$_tel_run" \
+       && { [[ "$_sel_edge" -eq 1 ]] && export BDD_SELECTIVE_EDGE=1 || true; } \
        && { [[ -z "$gate_hop" ]] || export CASCADE_GATE_HOP="$gate_hop" CASCADE_GATE_ROOT="$ROOT"; } && eval "$v" ) >"$log" 2>&1; then   # t103: a goal line is a test
     zt="uninspected"
     [[ "$v" =~ $test_re ]] && zt="$(python3 -B "$ROOT/tests/lib/test_count.py" "$ROOT" "$t0" "$log" "$v" 2>/dev/null || echo 'uninspected the reader failed')"
     case "$zt" in
       none*) echo "FAIL  $v"; fails+=("FAIL  $v"); echo "      | ran no tests (${zt#none })"; loop_detail "$log" ;;
-      *) [[ "$zt" == uninspected* ]] && n_uninsp=$((n_uninsp + 1)); k=$((k + 1)); echo "PASS  $v"
+      *) [[ "$zt" == uninspected* ]] && n_uninsp=$((n_uninsp + 1)); k=$((k + 1)); _vres="pass"; echo "PASS  $v"
          passed+="$v"$'\n'
          [[ -n "${cache_key[$idx]:-}" ]] && cache_store="${cache_store}S	$v	${cache_key[$idx]}
 " ;;
@@ -345,6 +409,7 @@ for v in "${validators[@]:-}"; do
     echo "FAIL  $v"; fails+=("FAIL  $v")
     loop_detail "$log"
   fi
+  _tel record "$ROOT" "$_tel_run" loop "$_tel_head" "$_tel_fp0" "$_tel_slice" "$v" "$_vres" "$(_tel_diff "$_a0" "$(_tel_ms)")" alone "$_tel_parent"
   n_alone=$((n_alone + 1)); alone_secs=$((alone_secs + SECONDS - started))
 done
 uninsp_note=""; [[ "$has_test_lines" -eq 1 && "$n_uninsp" -gt 0 ]] && uninsp_note="; $n_uninsp not inspected"
@@ -382,6 +447,11 @@ done
 
 [[ -n "$goal_note" ]] && echo "$goal_note"
 [[ -n "$dropped_note" ]] && echo "$dropped_note"
+if [[ "$_sel_mode" == targeted ]]; then
+  echo "selective: targeted  category=$_sel_cat  signature=$_sel_sig  selected=$_sel_cnt  excluded=$_sel_exc  est_saved=$_sel_saved  selection_digest=${_sel_dig:0:12}"
+elif [[ "$_sel_mode" == full ]]; then
+  echo "selective: full (${_sel_reasons:-unverified})"
+fi
 echo
 echo "LOOP $k/$n"
 # The fingerprint names this tree: the receipt needs it on n/n, the watchdog on every pass (t84).
@@ -404,8 +474,15 @@ if [[ "$k" -eq "$n" && "$n" -gt 0 ]]; then
     exit 1
   fi
   mkdir -p "$ROOT/.cascade" 2>/dev/null || true
-  printf '%s %s %s\n' "$hop" "$stage" "$fp" > "$ROOT/.cascade/loop-receipt" 2>/dev/null || true
+  if [[ "$_sel_mode" == targeted ]]; then
+    printf '%s %s %s mode=targeted category=%s selection_digest=%s signature=%s\n' "$hop" "$stage" "$fp" "$_sel_cat" "$_sel_dig" "$_sel_sig" > "$ROOT/.cascade/loop-receipt" 2>/dev/null || true
+    python3 -B "$ROOT/tests/lib/selective.py" record-selection --root "$ROOT" --slice "${cur_slice:--}" >/dev/null 2>&1 || true
+  else
+    printf '%s %s %s\n' "$hop" "$stage" "$fp" > "$ROOT/.cascade/loop-receipt" 2>/dev/null || true
+  fi
   python3 -B "$ROOT/tests/lib/decisions.py" "$ROOT" loop "PASS" "LOOP $k/$n on $hop $stage — accept edge unlocked" 2>/dev/null || true
+  _tel finish "$ROOT" "$_tel_run" loop "$_tel_head" "${fp:-$_tel_fp0}" "$_tel_slice" pass "$(_tel_diff "$_tel_t0" "$(_tel_ms)")" "$_tel_parent"
+  _sh compare --root "$ROOT" --run-id "$_tel_run"
   echo "Hop edge. STITCH NEEDED: accept execute for stage $stage, or send back."
   exit 0
 fi
@@ -417,4 +494,6 @@ if [[ -z "${CASCADE_HOPSTATE:-}" && -z "${CASCADE_ENVELOPE:-}" ]] \
   wd="$(python3 -B "$ROOT/tests/lib/watchdog.py" "$ROOT" --check 2>/dev/null || true)"
   [[ "$wd" == STALLED* ]] && echo "WATCHDOG: ${wd#STALLED }. End the hop: AUTOPILOT HALT with BOTTLENECK naming the failing validator (USAGE.md §B3)."
 fi
+_tel finish "$ROOT" "$_tel_run" loop "$_tel_head" "${fp:-$_tel_fp0}" "$_tel_slice" fail "$(_tel_diff "$_tel_t0" "$(_tel_ms)")" "$_tel_parent"
+_sh compare --root "$ROOT" --run-id "$_tel_run"
 exit 1

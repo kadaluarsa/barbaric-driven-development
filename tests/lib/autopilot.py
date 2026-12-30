@@ -286,19 +286,27 @@ def decide(before: str, after: str, root: str) -> str | None:
             red.append(f"no spec doc for slice {plan[idx][1]!r}: {spec_rel} does not exist — GENERATE first")
         # t57/t58: a 05b spec is not ready for the build until its critique is committed and answered and,
         # on a [diverge] brief, the human's pick is signed.
-        for gate in ("critique.sh", "diverge.sh", "oracle.sh") if plan[idx][0] == "05b" else ():   # t89: oracle
-            if not os.path.exists(os.path.join(root, "tests", gate)):
+        for gate in ("critique.sh", "diverge.sh", "oracle.sh", "discovery.sh") if plan[idx][0] == "05b" else ():   # t89: oracle
+            if gate == "discovery.sh":
+                if not all(os.path.isfile(os.path.join(root, f)) for f in ("tests/discovery.sh", "tests/lib/discovery.py")):
+                    red.append("FAIL discovery missing reader — fix: restore the installed pack")
+                    continue
+            elif not os.path.exists(os.path.join(root, "tests", gate)):
                 continue
             before_path = sys.argv[1] if len(sys.argv) > 1 else ""
             env = clean_env(gate_env(root, before_path))
             try:
-                r = subprocess.run(["bash", os.path.join(root, "tests", gate)], cwd=root, env=env,
+                args = ["bash", os.path.abspath(os.path.join(root, "tests", gate))]
+                if gate == "discovery.sh":
+                    args.extend(["review", "--head"])
+                r = subprocess.run(args, cwd=root, env=env,
                                    capture_output=True, text=True, timeout=300)
             except Exception as exc:  # noqa: BLE001
-                return f"could not run tests/{gate} ({exc!r})"
+                return f"FAIL could not run tests/{gate} ({exc!r}) — fix: check the script and retry"
             if r.returncode != 0:
                 fails = [l for l in r.stdout.splitlines() if l.startswith("FAIL")]
-                red.append(f"tests/{gate} is red — " + ("; ".join(fails[:3]) or r.stdout.strip()[-300:]))
+                detail = "; ".join(fails[:3]) or f"FAIL tests/{gate} exited {r.returncode} — fix: check the installed script {r.stdout.strip()[-300:]}"
+                red.append(f"tests/{gate} is red — {detail}")
         return " | ".join(red) or None
     if hop == "EXECUTE" and nxt == ("GENERATE",) + cur:   # t130: the autopilot send-back, checked first
         return sendback(root, cur, sys.argv[1] if len(sys.argv) > 1 else "")
@@ -344,6 +352,10 @@ def decide(before: str, after: str, root: str) -> str | None:
                 paths = [p for p in r.stdout.splitlines() if p.strip()]
                 if paths:
                     return "scope gate: changed path(s) the plan does not list: " + ", ".join(paths)
+            if cur[0] == "05b":   # t145: execution law discovery on EXECUTE 05b accept edge
+                why = exec_discovery_edge(root, cur[1], before_path)
+                if why:
+                    return why
             why = strict_edge(root, before_path)   # t136: a signed strict path is a human's edge, on every stage
             if why:
                 return why
@@ -353,6 +365,51 @@ def decide(before: str, after: str, root: str) -> str | None:
         why = failing_lines(out)
         return "tests/loop.sh is not n/n — the hop is not done" + (f": {why} (logs in .cascade/loop/)" if why else "")
     return f"unknown hop {hop!r}"
+
+
+def _exec_opening_due(root: str, slice_: str) -> bool:
+    """t145 C5: inspect the EXECUTE 05b opening commit via git without importing discovery.py."""
+    r = subprocess.run(["git", "-C", root, "log", "--first-parent", "--format=%H", "--",
+                        "docs/cascade/hop-state.md", "docs/cascade/envelope.md"],
+                       capture_output=True, text=True, timeout=30)
+    open_sha = ""
+    want = ("EXECUTE", "05b", slice_)
+    for sha in (r.stdout.split() if r.returncode == 0 else ()):
+        s = subprocess.run(["git", "-C", root, "show", f"{sha}:docs/cascade/hop-state.md"],
+                           capture_output=True, text=True, timeout=30)
+        if s.returncode != 0:
+            s = subprocess.run(["git", "-C", root, "show", f"{sha}:docs/cascade/envelope.md"],
+                               capture_output=True, text=True, timeout=30)
+        if s.returncode != 0:
+            break
+        f = fields(s.stdout)
+        if (f["CURRENT_HOP"].upper(), f["CURRENT_STAGE"], f["CURRENT_SLICE"]) != want:
+            break
+        open_sha = sha
+    return (bool(open_sha)
+            and subprocess.run(["git", "-C", root, "cat-file", "-e", f"{open_sha}:tests/discovery.sh"],
+                               capture_output=True, timeout=30).returncode == 0
+            and "review-exec" in subprocess.run(["git", "-C", root, "show", f"{open_sha}:tests/lib/discovery.py"],
+                                                capture_output=True, text=True, timeout=30).stdout)
+
+
+def exec_discovery_edge(root: str, slice_: str, before_path: str) -> str | None:
+    """t145: None when execution law discovery passes (or n/a), else the refusal reason."""
+    reader = os.path.join(root, "tests", "lib", "discovery.py")
+    if not os.path.isfile(reader):
+        return "FAIL discovery missing reader — fix: restore the installed pack" if _exec_opening_due(root, slice_) else None
+    script = os.path.join(root, "tests", "discovery.sh")
+    args = ["bash", os.path.abspath(script), "review-exec"] if os.path.isfile(script) else [sys.executable, "-B", reader, "review-exec"]
+    try:
+        r = subprocess.run(args, cwd=root, env=clean_env(gate_env(root, before_path)),
+                           capture_output=True, text=True, timeout=300)
+    except Exception as exc:  # noqa: BLE001
+        return f"FAIL could not run tests/discovery.sh review-exec ({exc!r})"
+    if r.returncode != 0:
+        fails = [l.strip() for l in r.stdout.splitlines() if l.startswith("FAIL")]
+        detail = "; ".join(fails[:3]) or r.stdout.strip()[-300:] or f"exited {r.returncode}"
+        return f"tests/discovery.sh review-exec is red — {detail}"
+    return None
 
 
 def strict_edge(root: str, before_path: str) -> str | None:
@@ -403,6 +460,8 @@ def status(root: str) -> str:
 def main() -> int:
     if len(sys.argv) == 3 and sys.argv[1] == "--status":
         print(status(sys.argv[2])); return 0
+    if len(sys.argv) == 4 and sys.argv[1] == "--exec-due":
+        return 0 if _exec_opening_due(sys.argv[2], sys.argv[3]) else 1
     if len(sys.argv) != 4:
         print("usage: autopilot.py <before> <after> <root> | --status <root>", file=sys.stderr)
         return 64

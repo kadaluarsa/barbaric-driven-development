@@ -18,7 +18,37 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 export BDD_LOOP_CACHE=off
 export BDD_LOG_SRC=test   # t103: every decision this suite provokes is a fixture, never a real event
 fail=0
-t() { if [[ "$2" -eq 1 ]]; then echo "PASS  $1  $3"; else echo "FAIL  $1  $3"; fail=1; fi; }
+# t149: best-effort per-check runtime telemetry (never a gate, zero stdout/stderr, fail-open).
+_enf_py="$ROOT/tests/lib/telemetry.py"
+_enf_ms() { local v=""; [[ -f "$_enf_py" ]] && v="$(python3 -B "$_enf_py" now 2>/dev/null || true)"; echo "${v:-0}"; }
+_enf_diff() { echo $(( ${2:-0} > ${1:-0} ? ${2:-0} - ${1:-0} : 0 )); }
+_enf_tel() { [[ -f "$_enf_py" ]] && python3 -B "$_enf_py" "$@" >/dev/null 2>&1; }
+_enf_t0="$(_enf_ms)"; _enf_prev="$_enf_t0"
+_enf_run="enf-$(date +%s)-$$-$RANDOM"
+_enf_head="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo -)"
+_enf_fp="$(cascade_worktree_sha "$ROOT" 2>/dev/null || echo -)"; [[ -n "$_enf_fp" ]] || _enf_fp="-"
+_enf_slice="$(cascade_slice 2>/dev/null || echo -)"; [[ -n "$_enf_slice" ]] || _enf_slice="-"
+_enf_parent="${BDD_TELEMETRY_PARENT:--}"
+_enf_tel start "$ROOT" "$_enf_run" enforcement "$_enf_head" "$_enf_fp" "$_enf_slice" "$_enf_parent"
+_enf_mark() { _enf_prev="$(_enf_ms)"; }
+t() {
+  local _now _dur _res
+  _now="$(_enf_ms)"; _dur="$(_enf_diff "$_enf_prev" "$_now")"
+  if [[ "$2" -eq 1 ]]; then echo "PASS  $1  $3"; _res="pass"; else echo "FAIL  $1  $3"; fail=1; _res="fail"; fi
+  _enf_tel record "$ROOT" "$_enf_run" enforcement "$_enf_head" "$_enf_fp" "$_enf_slice" "$1" "$_res" "$_dur" enforcement "$_enf_parent"
+  _enf_prev="$(_enf_ms)"
+}
+t_skip() {
+  local _now _dur
+  _now="$(_enf_ms)"; _dur="$(_enf_diff "$_enf_prev" "$_now")"
+  echo "SKIP  $1  $2"
+  _enf_tel record "$ROOT" "$_enf_run" enforcement "$_enf_head" "$_enf_fp" "$_enf_slice" "$1" skip "$_dur" enforcement "$_enf_parent"
+  _enf_prev="$(_enf_ms)"
+}
+_enf_finish() {
+  local _res="pass"; [[ "$fail" -ne 0 ]] && _res="fail"
+  _enf_tel finish "$ROOT" "$_enf_run" enforcement "$_enf_head" "$_enf_fp" "$_enf_slice" "$_res" "$(_enf_diff "$_enf_t0" "$(_enf_ms)")" "$_enf_parent"
+}
 
 # ---- helpers ------------------------------------------------------------------
 mkrepo() {  # mkrepo <dir> <HOP> <STAGE> [dsharp-line]
@@ -26,10 +56,48 @@ mkrepo() {  # mkrepo <dir> <HOP> <STAGE> [dsharp-line]
   mkdir -p "$d/docs/cascade" "$d/tests"
   cp -R "$ROOT/.githooks" "$d/.githooks"
   cp -R "$ROOT/tests/lib" "$d/tests/lib"
-  cp "$ROOT/tests/loop.sh" "$d/tests/loop.sh"
+  cp "$ROOT/tests/loop.sh" "$ROOT/tests/discovery.sh" "$d/tests/"
   printf 'CURRENT_HOP: %s\nCURRENT_STAGE: %s\n\n%s\n' "$2" "$3" "${4:-}" > "$d/docs/cascade/envelope.md"
   ( cd "$d" && git init -q && git symbolic-ref HEAD refs/heads/main \
       && git config core.hooksPath .githooks && git add -A && git commit -qm init )
+}
+exec_review_fixture() {
+  python3 -B - "$1" "$2" <<'PY'
+import json, re, subprocess, sys
+from pathlib import Path
+root, slug = Path(sys.argv[1]), sys.argv[2]
+out = subprocess.check_output(["bash", "tests/discovery.sh", "impact", "--diff"], cwd=root, text=True)
+hdr = None; rows = []
+for line in out.splitlines():
+    if line.startswith("DIFF_IMPACT "):
+        hdr = re.search(r"base=([0-9a-f]{40})\s+design_digest=([0-9a-f]{64})\s+inputs_digest=([0-9a-f]{64})\s+diff_digest=([0-9a-f]{64})\s+impact_digest=([0-9a-f]{64})", line).groups()
+    elif line.startswith("ROW "):
+        rows.append(re.search(r"^ROW\s+(\S+)\s+confidence=(\S+)\s+rel=(\S+)\s+source=(\S+)\s+target=(\S+)", line).groups())
+disps = {}
+for rid, conf, rel, src, tgt in rows:
+    if conf == "unknown": disps[rid] = {"status": "scope_reviewed", "reason": f"Reviewed {rel}."}
+    elif rel == "planned-behavior": disps[rid] = {"status": "unchanged", "evidence": [f"{tgt}:1"], "reason": f"Verified {tgt}."}
+    elif conf in ("direct", "dependency"): disps[rid] = {"status": "covered", "reason": f"Covered {tgt}."}
+obj = {"version": 1, "slice": slug, "phase": "execution",
+       "base": hdr[0], "design_digest": hdr[1], "inputs_digest": hdr[2],
+       "diff_digest": hdr[3], "impact_digest": hdr[4],
+       "examined": ["docs/cascade/envelope.md:1"], "laws": [],
+       "interaction": "Fixture execution diff verified.", "verdict": "clear",
+       "reason": "All execution rows reconciled.", "findings": [], "dispositions": disps}
+(root / f"docs/cascade/05b-{slug}-execution-review.md").write_text(
+    f"# Execution review\n\n## Execution law discovery\n```json\n{json.dumps(obj)}\n```\n"
+)
+PY
+}
+review_fixture() {
+  cat >> "$1/docs/cascade/05b-$2.md" <<EOF
+## Law discovery
+\`\`\`json
+{"version":1,"slice":"$2","phase":"design","examined":["docs/cascade/envelope.md:1"],"laws":[],
+ "interaction":"An approved hop reuses its prior authorization.","verdict":"clear",
+ "reason":"The signed list limits transitions to the current entry.","findings":[]}
+\`\`\`
+EOF
 }
 commit_try() {  # commit_try <dir> <file> <content>  -> prints rc
   ( cd "$1" && mkdir -p "$(dirname "$2")" && printf '%s\n' "$3" > "$2" && git add -A \
@@ -71,12 +139,22 @@ SG="$L2/.claude/hooks/stop_guard.py"
 layer2() {
   [[ -n "$L2" ]] && return 0
   local where="this machine"; [[ -n "${GITHUB_ACTIONS:-}${CI:-}" ]] && where="this CI runner"
-  echo "SKIP  $1  Layer 2 (agent hooks) is not installed on $where — plugin-mode repo. Layers 0/1 are still enforced here."
+  t_skip "$1" "Layer 2 (agent hooks) is not installed on $where — plugin-mode repo. Layers 0/1 are still enforced here."
   return 1
 }
 # A signable change answers "ask" in an interactive session (the human's approval is the signature) and
 # "deny" when permissions are bypassed (no human present). Tests pass permission_mode explicitly.
 bypass() { python3 -c 'import sys,json; d=json.load(sys.stdin); d["permission_mode"]="bypassPermissions"; print(json.dumps(d))'; }
+_enf_mark
+
+# t153: targeted slice-edge execution ONLY when BDD_SELECTIVE_EDGE=1 AND selective.py re-verifies HEAD signature + T152.
+if [[ "${BDD_SELECTIVE_EDGE:-0}" == "1" && "${_BDD_SEL_INNER:-0}" != "1" && -f "$ROOT/tests/lib/selective.py" ]]; then
+  _sel_enf="$TMP/enforcement_selected.sh"
+  if python3 -B "$ROOT/tests/lib/selective.py" build-enforcement --root "$ROOT" --out "$_sel_enf" 2>/dev/null; then
+    _BDD_SEL_INNER=1 _BDD_SEL_ROOT="$ROOT" bash "$_sel_enf"
+    exit $?
+  fi
+fi
 
 # ---- T8 / T9  git pre-commit: hop guard --------------------------------------
 R="$TMP/t8"; mkrepo "$R" GENERATE 05b
@@ -198,7 +276,10 @@ fi
 
 # ---- T17  hop state and D# lines are human-owned; CASCADE_HUMAN=1 is the human's key ----
 if layer2 T17; then
-R="$TMP/t17"; mkrepo "$R" GENERATE 05b 'D1 | balance MUST NOT go negative | test 1 = 1 | test 1 = 2'
+R="$TMP/t17"; mkrepo "$R" GENERATE 05b 'CURRENT_SLICE: authorization
+D1 | balance MUST NOT go negative | test 1 = 1 | test 1 = 2'
+review_fixture "$R" authorization
+( cd "$R" && git add docs/cascade/05b-authorization.md && git commit -qm "reviewed design" )
 ( cd "$R" && sed -i.bak 's/^CURRENT_HOP: GENERATE/CURRENT_HOP: EXECUTE/' docs/cascade/envelope.md && rm -f docs/cascade/envelope.md.bak \
     && git add -A && git commit -qm "agent flips hop" >/dev/null 2>"$TMP/err" ); rc_flip=$?
 ok=0; [[ "$rc_flip" -ne 0 ]] && grep -q 'human-owned' "$TMP/err" && ok=1
@@ -366,7 +447,9 @@ PYT
   bash "$ROOT/install.sh" --check "$I5" >/dev/null 2>&1 || { ok=0; echo "  editing product-owned CLAUDE.md/envelope.md counted as drift"; }
   t T24 "$ok" "real product: settings.json merged (theirs kept, ours added, idempotent), CLAUDE.md appended, gitignored layer flagged by install and --check, product-owned files never drift"
 else
-  echo "SKIP  T22  no install.sh here (installed product, not the pack)"
+  t_skip T22 "no install.sh here (installed product, not the pack)"
+  t_skip T23 "no install.sh here (installed product, not the pack)"
+  t_skip T24 "no install.sh here (installed product, not the pack)"
 fi
 
 # ---- T25  a law's test is the law: existing tests/inv/* are human-owned; new ones are welcome ----
@@ -424,15 +507,53 @@ ok=1
 ( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q )
 [[ "$(ap GENERATE 05b checkout)" -eq 0 ]] || { ok=0; echo "  first signed edge refused: $(tail -1 "$TMP/err")"; }
 [[ "$(ap EXECUTE 05b checkout)" -ne 0 ]] && grep -q 'no spec doc' "$TMP/err" || { ok=0; echo "  GENERATE->EXECUTE allowed without a spec"; }
-( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q && echo '# spec' > docs/cascade/05b-checkout.md && git add -A && git commit -qm "spec" >/dev/null )
+( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q && printf '## In scope this execute\n\n- `docs/cascade/05b-checkout-execution-review.md`\n\n' > docs/cascade/05b-checkout.md && review_fixture . checkout && git add -A && python3 -B - <<'PY' && git add -A && git commit -qm "spec" >/dev/null )
+import json, re, subprocess
+from pathlib import Path
+out = subprocess.check_output(["bash", "tests/discovery.sh", "impact", "--plan"], text=True)
+dig = re.search(r"digest=([0-9a-f]{64})", out).group(1)
+disps = {}
+for m in re.finditer(r"^ROW\s+(\S+)\s+confidence=(\S+)\s+rel=(\S+)\s+source=(\S+)\s+target=(\S+)", out, re.M):
+    rid, conf, rel, _, tgt = m.groups()
+    if conf == "unknown": disps[rid] = {"status": "scope_reviewed", "reason": f"Reviewed {rel}."}
+    elif conf in ("direct", "dependency"): disps[rid] = {"status": "covered", "reason": f"Covered {tgt}."}
+obj = {"version": 1, "slice": "checkout", "phase": "design", "examined": ["docs/cascade/envelope.md:1"], "laws": ["D1"],
+       "interaction": "An approved hop reuses its prior authorization.", "verdict": "clear",
+       "reason": "The signed list limits transitions to the current entry.", "findings": [],
+       "impact": {"digest": dig, "dispositions": disps}}
+Path("docs/cascade/05b-checkout.md").write_text(
+    "## In scope this execute\n\n- `docs/cascade/05b-checkout-execution-review.md`\n\n"
+    f"## Law discovery\n```json\n{json.dumps(obj)}\n```\n"
+)
+PY
 [[ "$(ap EXECUTE 05b checkout)" -eq 0 ]] || { ok=0; echo "  GENERATE->EXECUTE refused with a spec present: $(tail -1 "$TMP/err")"; }
+exec_review_fixture "$R" checkout; ( cd "$R" && git add -A && git commit -qm exec-rev >/dev/null )
 printf 'VALIDATOR: false\nVALIDATOR: true\n' > "$R/docs/cascade/goal.md"; ( cd "$R" && git add -A && git commit -qm goal >/dev/null )
 [[ "$(ap GENERATE 05b refunds)" -ne 0 ]] && grep -q 'not n/n' "$TMP/err" || { ok=0; echo "  EXECUTE->next allowed with a red loop"; }
 ( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q )
 printf 'VALIDATOR: true\n' > "$R/docs/cascade/goal.md"; ( cd "$R" && git add -A && git commit -qm goal >/dev/null )
 [[ "$(ap GENERATE 05b refunds)" -eq 0 ]] || { ok=0; echo "  EXECUTE->next refused with a green loop: $(tail -1 "$TMP/err")"; }
-( cd "$R" && echo '# spec' > docs/cascade/05b-refunds.md && git add -A && git commit -qm spec2 >/dev/null )
+( cd "$R" && printf '## In scope this execute\n\n- `docs/cascade/05b-refunds-execution-review.md`\n\n' > docs/cascade/05b-refunds.md && review_fixture . refunds && git add -A && python3 -B - <<'PY' && git add -A && git commit -qm spec2 >/dev/null )
+import json, re, subprocess
+from pathlib import Path
+out = subprocess.check_output(["bash", "tests/discovery.sh", "impact", "--plan"], text=True)
+dig = re.search(r"digest=([0-9a-f]{64})", out).group(1)
+disps = {}
+for m in re.finditer(r"^ROW\s+(\S+)\s+confidence=(\S+)\s+rel=(\S+)\s+source=(\S+)\s+target=(\S+)", out, re.M):
+    rid, conf, rel, _, tgt = m.groups()
+    if conf == "unknown": disps[rid] = {"status": "scope_reviewed", "reason": f"Reviewed {rel}."}
+    elif conf in ("direct", "dependency"): disps[rid] = {"status": "covered", "reason": f"Covered {tgt}."}
+obj = {"version": 1, "slice": "refunds", "phase": "design", "examined": ["docs/cascade/envelope.md:1"], "laws": ["D1"],
+       "interaction": "An approved hop reuses its prior authorization.", "verdict": "clear",
+       "reason": "The signed list limits transitions to the current entry.", "findings": [],
+       "impact": {"digest": dig, "dispositions": disps}}
+Path("docs/cascade/05b-refunds.md").write_text(
+    "## In scope this execute\n\n- `docs/cascade/05b-refunds-execution-review.md`\n\n"
+    f"## Law discovery\n```json\n{json.dumps(obj)}\n```\n"
+)
+PY
 [[ "$(ap EXECUTE 05b refunds)" -eq 0 ]] || { ok=0; echo "  second slice execute refused"; }
+exec_review_fixture "$R" refunds; ( cd "$R" && git add -A && git commit -qm exec-rev2 >/dev/null )
 [[ "$(ap GENERATE 10 audit)" -ne 0 ]] && grep -q 'end of the signed list' "$TMP/err" || { ok=0; echo "  agent advanced past the signed list"; }
 ( cd "$R" && git checkout -q HEAD -- docs/cascade/envelope.md && git reset -q )
 ( cd "$R" && sed -i.bak 's/^AUTOPILOT:.*/AUTOPILOT: 05b checkout, 05b refunds, 05b extra/' docs/cascade/envelope.md && rm -f docs/cascade/envelope.md.bak && git add -A && git commit -qm "agent extends list" >/dev/null 2>"$TMP/err" ); [[ $? -ne 0 ]] && grep -q 'human-owned' "$TMP/err" || { ok=0; echo "  agent extended the AUTOPILOT list"; }
@@ -537,7 +658,7 @@ fi
 # ---- T31  plugin: manifest + hooks.json valid; plugin-mode install wires no project hooks; seam offers install ----
 if layer2 T31; then
 if [[ ! -f "$ROOT/.claude-plugin/plugin.json" ]]; then
-  echo "SKIP  T31  no plugin manifest here (installed product, not the pack)"
+  t_skip T31 "no plugin manifest here (installed product, not the pack)"
 else
 ok=1
 python3 -B - "$ROOT" <<'PY31' || { ok=0; echo "  plugin manifest / hooks.json invalid or referencing missing files"; }
@@ -577,7 +698,7 @@ t T31 "$ok" "plugin: manifest, marketplace and hooks.json are valid; plugin-mode
 fi
 fi
 # ---- T32  a hook-style GIT_DIR must never leak into the farm (it once flipped a real product to bare) ----
-if [[ -n "${CASCADE_ENFORCEMENT_NESTED:-}" ]]; then echo "SKIP  T32  nested run"; else
+if [[ -n "${CASCADE_ENFORCEMENT_NESTED:-}" ]]; then t_skip T32 "nested run"; else
 V="$TMP/t32victim"; mkdir -p "$V"; ( cd "$V" && git init -q && git symbolic-ref HEAD refs/heads/feature && git commit -q --allow-empty -m init )
 ok=1
 ( cd "$TMP" && GIT_DIR="$V/.git" GIT_WORK_TREE="$V" bash -c 'mkdir -p t32tmp && cd t32tmp && git init -q 2>/dev/null; git init -q --bare "$PWD/remote.git" 2>/dev/null; git symbolic-ref HEAD refs/heads/main 2>/dev/null; true' )
@@ -638,7 +759,7 @@ t T34 "$ok" "a repo whose shipped scripts are older than the plugin is told at s
 fi
 # ---- T35  a plugin-mode repo farms n/n, and a product's own AGENTS.md receives the cascade rules ----
 if [[ ! -f "$ROOT/install.sh" ]]; then
-  echo "SKIP  T35  no install.sh here (installed product, not the pack)"
+  t_skip T35 "no install.sh here (installed product, not the pack)"
 else
 P5="$TMP/t35"; mkdir -p "$P5"; ( cd "$P5" && git init -q )
 printf '# House rules\n\nUse tabs. Ship on Fridays.\n' > "$P5/AGENTS.md"
@@ -652,10 +773,13 @@ t T35 "$ok" "plugin-mode repo: Layer 2 resolved from the plugin so the farm reac
 fi
 
 # ---- T36  stage 10 may be pre-signed and is gated by audit.sh; 11 and merge never can be ----
-R="$TMP/t36"; mkrepo "$R" EXECUTE 05b
+R="$TMP/t36"; mkrepo "$R" NONE ""
 cp "$ROOT/tests/audit.sh" "$ROOT/tests/dsharp_strength.sh" "$R/tests/" 2>/dev/null || true
+printf '## In scope this execute\n\n- `docs/cascade/05b-a-execution-review.md`\n\n' > "$R/docs/cascade/05b-a.md"
+review_fixture "$R" a
 printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: a\nAUTOPILOT: 05b a, 10 audit\n' > "$R/docs/cascade/envelope.md"
-( cd "$R" && git add -A && CASCADE_HUMAN=1 git commit -qm "human: sign list with stage 10" >/dev/null )
+( cd "$R" && git add -A && CASCADE_HUMAN=1 git -c core.hooksPath=/dev/null commit -qm "human: sign list with stage 10" >/dev/null )
+exec_review_fixture "$R" a; ( cd "$R" && git add -A && git commit -qm "exec review a" >/dev/null )
 ok=1
 printf 'VALIDATOR: true\n' > "$R/docs/cascade/goal.md"
 [[ "$(cd "$R" && python3 -B tests/lib/autopilot.py --status .)" == "next GENERATE 10 audit" ]] || { ok=0; echo "  a signed '10 audit' entry is not offered as the next edge"; }
@@ -708,7 +832,7 @@ t T36 "$ok" "stage 10 can be signed onto the autopilot list and is gated by audi
 # consolidated in 1.2.2 (six law parsers, until a placeholder counted as a law), reintroduced by hand.
 # seam.py carried the proof: `if "seam.py" == "preserve.py"`, a comparison that is always false.
 if [[ -z "$L2" ]]; then
-  echo "SKIP  T49  Layer 2 is not on this machine (plugin-mode repo, plugin not installed — e.g. CI)."
+  t_skip T49 "Layer 2 is not on this machine (plugin-mode repo, plugin not installed — e.g. CI)."
 else
 ok=1
 [[ -f "$L2/.claude/hooks/_common.py" ]] || { ok=0; echo "  no shared module — every hook carries its own copy again"; }
@@ -809,7 +933,7 @@ t T47 "$ok" "Layer 1 does not fail open on a large commit (no pipeline feeds gre
 # On an EXECUTE hop the agent could write "<sha> docs/cascade/envelope.md" straight into the token ledger and
 # pre-commit would honour it as the human's signature. Approve-to-sign is only real if the ledger is sealed.
 if [[ -z "$L2" ]]; then
-  echo "SKIP  T46  Layer 2 is not on this machine (plugin-mode repo, plugin not installed — e.g. CI)."
+  t_skip T46 "Layer 2 is not on this machine (plugin-mode repo, plugin not installed — e.g. CI)."
 else
 R="$TMP/t46"; mkrepo "$R" EXECUTE 05b
 ok=1
@@ -889,7 +1013,7 @@ t T44 "$ok" "hop state lives in docs/cascade/hop-state.md — human-owned at Lay
 # evals/hops/, the way `oneshot-not-barbar` already is.
 CMD43="$(cascade_layer2_root)/.claude/commands/barbar.md"
 if [[ ! -f "$CMD43" ]]; then
-  echo "SKIP  T43  Layer 2 is not on this machine (plugin-mode repo, plugin not installed — e.g. CI)."
+  t_skip T43 "Layer 2 is not on this machine (plugin-mode repo, plugin not installed — e.g. CI)."
 else
 ok=1
 # The command file must at least offer the picker at all — deleting it wholesale is a real failure mode,
@@ -916,7 +1040,7 @@ fi
 # Found on a real machine: running install.sh (plugin mode) inside the pack deleted .claude/hooks/*.py.
 # Correct in a product, where the plugin supplies them; here those files ARE what gets packaged.
 if [[ ! -f "$ROOT/install.sh" ]]; then
-  echo "SKIP  T42  no install.sh here (installed product, not the pack)"
+  t_skip T42 "no install.sh here (installed product, not the pack)"
 else
 P42="$TMP/t42-pack"; mkdir -p "$P42"
 ( cd "$ROOT" && tar cf - install.sh VERSION tests .claude .githooks docs commands skills evals/hops evals/fixtures .claude-plugin 2>/dev/null ) | ( cd "$P42" && tar xf - )
@@ -939,7 +1063,7 @@ fi
 # I10 was prose only: autopilot.py gated the *advance* on loop.sh, but an interactive hop could print
 # "STITCH NEEDED: accept execute" having never run it, and the human was asked to accept unevidenced work.
 if [[ -z "$L2" ]]; then
-  echo "SKIP  T41  Layer 2 is not on this machine (plugin-mode repo, plugin not installed — e.g. CI)."
+  t_skip T41 "Layer 2 is not on this machine (plugin-mode repo, plugin not installed — e.g. CI)."
 else
 R="$TMP/t41"; mkrepo "$R" EXECUTE 05b
 ok=1
@@ -981,7 +1105,7 @@ fi
 # git records what succeeded. It does not record what was denied, what was signed, or which law went red
 # at 3am — and that is exactly what the morning after an unattended run needs.
 if [[ -z "$L2" ]]; then
-  echo "SKIP  T40  Layer 2 is not on this machine (plugin-mode repo, plugin not installed — e.g. CI)."
+  t_skip T40 "Layer 2 is not on this machine (plugin-mode repo, plugin not installed — e.g. CI)."
 else
 R="$TMP/t40"; mkrepo "$R" GENERATE 05b
 cp "$ROOT/tests/dsharp_strength.sh" "$R/tests/"
@@ -1030,7 +1154,7 @@ fi
 # core.hooksPath is git config: per-clone, never committed. Clone a cascade repo on another machine and
 # .githooks/ is on disk with git not calling it — every commit and push gate silently absent.
 if [[ -z "$L2" ]]; then
-  echo "SKIP  T39  Layer 2 is not on this machine (plugin-mode repo, plugin not installed — e.g. CI)."
+  t_skip T39 "Layer 2 is not on this machine (plugin-mode repo, plugin not installed — e.g. CI)."
 else
 R="$TMP/t39"; mkrepo "$R" EXECUTE 05b
 ok=1
@@ -1053,7 +1177,9 @@ fi
 # ---- T33  a human who edits by hand can sign from any git client ----
 # Found on a real product: the only signature was an environment variable, which a GUI client cannot pass,
 # so a hand-edited envelope was blocked in a loop with no way out that did not involve the terminal.
-R="$TMP/t33"; mkrepo "$R" EXECUTE 05b
+R="$TMP/t33"; mkrepo "$R" GENERATE 05b 'CURRENT_SLICE: hand-edited'
+review_fixture "$R" hand-edited
+( cd "$R" && git add docs/cascade/05b-hand-edited.md && git commit -qm "reviewed design" )
 cp "$ROOT/tests/sign.sh" "$R/tests/sign.sh"
 ok=1
 # an unsigned hand-edit of a human-owned file is refused
@@ -1066,7 +1192,7 @@ grep -qi 'sign' "$TMP/err33" || { ok=0; echo "  the refusal does not name the si
 ( cd "$R" && git add -A && git commit -qm "human edit, signed" >/dev/null 2>"$TMP/err33" ) \
   || { ok=0; echo "  a signed hand-edit still could not be committed: $(head -2 "$TMP/err33" | tr '\n' ' ')"; }
 # the token is one-shot: the next edit needs a new signature
-printf 'CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: edited-again\n' > "$R/docs/cascade/envelope.md"
+printf 'CURRENT_HOP: GENERATE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: edited-again\n' > "$R/docs/cascade/envelope.md"
 ( cd "$R" && git add -A && git commit -qm "second edit, unsigned" >/dev/null 2>&1 ) \
   && { ok=0; echo "  one signature covered a later, different edit — the token is not one-shot"; }
 # and the agent may not run it (Layer 2)
@@ -1084,7 +1210,7 @@ t T33 "$ok" "a human editing by hand can sign from any git client: tests/sign.sh
 # replaced them froze. commands/barbar.md drifted 27 lines behind — a plugin-mode /barbar auto had no
 # stage-10 auditor and no mandatory HALT block, silently, for four releases.
 if [[ ! -d "$ROOT/commands" ]]; then
-  echo "SKIP  T38  no plugin payload here (installed product, not the pack)"
+  t_skip T38 "no plugin payload here (installed product, not the pack)"
 else
 ok=1
 while IFS= read -r p; do
@@ -1100,7 +1226,7 @@ fi
 # "STITCH NEEDED: ... for stage N" — a placeholder stage, on a reply that closed no hop.
 R="$TMP/t37"; mkrepo "$R" EXECUTE 05b
 if [[ -z "$L2" ]]; then
-  echo "SKIP  T37  Layer 2 is not on this machine (plugin-mode repo, plugin not installed — e.g. CI)."
+  t_skip T37 "Layer 2 is not on this machine (plugin-mode repo, plugin not installed — e.g. CI)."
 else
 ok=1
 sg37() { ( cd "$R" && printf '{"cwd":"%s","transcript_path":"%s","session_id":"t37"}' "$R" "$TMP/t37.jsonl" \
@@ -1122,7 +1248,7 @@ fi
 # ---- T16  install.sh places Layer 2 where the agent actually loads it (found by probe P6) ----
 # Tests the pack's installer, so it only runs in the pack repo. Installed products have no install.sh.
 if [[ ! -f "$ROOT/install.sh" ]]; then
-  echo "SKIP  T16  no install.sh here (installed product, not the pack)"
+  t_skip T16 "no install.sh here (installed product, not the pack)"
 else
 I="$TMP/t16"; mkdir -p "$I"; ( cd "$I" && git init -q )
 bash "$ROOT/install.sh" --no-plugin "$I" >/dev/null 2>&1
@@ -1280,7 +1406,7 @@ t T52 "$ok" "doctor goes red per dead layer (hooksPath, Layer 0 CI, hop state), 
 # farm, and the farm runs whatever enforcement.sh it finds — which recurses. The farm's other
 # fixtures avoid this the same way. Only `gate` (merge_gate, no farm) is called here.
 if [[ "$IS_PACK" == 0 && ! -f "$ROOT/.claude/settings.json" ]]; then
-  echo "SKIP  T53  this product has no .claude/settings.json (plugin mode; the pack checks it)."
+  t_skip T53 "this product has no .claude/settings.json (plugin mode; the pack checks it)."
 else
 ok=1
 R53="$TMP/t53fx"; mkdir -p "$R53/.github/workflows" "$R53/.githooks" "$R53/.claude" "$R53/docs/cascade"
@@ -1323,7 +1449,7 @@ fi
 # the pack's own repo — every later plugin install would have shipped no Layer 2. Same repository is
 # not the same path: a linked worktree has its own working tree and the same common git dir.
 if [[ "$IS_PACK" == 0 && ! -d "$ROOT/.claude/hooks" ]]; then
-  echo "SKIP  T54  this product has no .claude/hooks (plugin mode; the pack checks it)."
+  t_skip T54 "this product has no .claude/hooks (plugin mode; the pack checks it)."
 else
 ok=1
 P54="$TMP/t54"; mkdir -p "$P54"
@@ -1356,12 +1482,13 @@ fi
 # left, the branch that would otherwise continue the run — and autopilot refuses GENERATE→EXECUTE. Any
 # other stage is untouched.
 if layer2 T57; then
-R="$TMP/t57"; mkrepo "$R" GENERATE 05b
+R="$TMP/t57"; mkrepo "$R" GENERATE 05b "CURRENT_SLICE: fx"
 cp "$ROOT/tests/critique.sh" "$R/tests/critique.sh"; cp -R "$ROOT/tests/lib/." "$R/tests/lib/"
 env57() { printf 'CURRENT_HOP: %s\nCURRENT_STAGE: %s\nCURRENT_SLICE: fx\n%s\n' "$1" "$2" "${3:-}" > "$R/docs/cascade/envelope.md"; }
 env57 GENERATE 05b
 { printf '# fx\n\n## Before vs after\n\n```mermaid\nflowchart TD\n  A --> B\n```\n\n```mermaid\nflowchart TD\n  A --> C\n```\n\n'
   printf '## Benefits and trade-offs\n\n| | gain | cost |\n|---|---|---|\n| x | a | b |\n'; } > "$R/docs/cascade/05b-fx.md"
+review_fixture "$R" fx
 printf '# c\n\n## Brief\n\n| C1 | medium | wrong problem? | UNEVIDENCED |\n\n## Spec\n\n| C2 | high | misses Y | `a \\| b` |\n' > "$R/docs/cascade/05b-fx-critique.md"
 ( cd "$R" && git add tests docs/cascade/05b-fx.md docs/cascade/05b-fx-critique.md && git commit -qm "raw critique" ) >/dev/null 2>&1
 printf '\n## Dispositions\n\n| C1 | rejected deliberate |\n| C2 | fixed PLAN 1 |\n' >> "$R/docs/cascade/05b-fx-critique.md"
@@ -1434,6 +1561,7 @@ sed -i.bak 's/shell pick/the human, in chat/' "$C58"; rm -f "$C58.bak"
 ( cd "$R" && git add docs/cascade/05b-fx-candidates.md && CASCADE_HUMAN=1 git commit -qm "human: pick O2" ) >/dev/null 2>&1
 { printf '# fx\n\n## Chosen design\n\nO2.\n\n## Before vs after\n\n```mermaid\nflowchart TD\n  A --> B\n```\n\n```mermaid\nflowchart TD\n  A --> C\n```\n\n'
   printf '## Benefits and trade-offs\n\n| | gain | cost |\n|---|---|---|\n| x | a | b |\n'; } > "$R/docs/cascade/05b-fx.md"
+review_fixture "$R" fx
 printf '# c\n\n## Brief\n\n| C1 | low | fine | UNEVIDENCED |\n\n## Spec\n\n| C2 | low | fine | `true` |\n' > "$R/docs/cascade/05b-fx-critique.md"
 ( cd "$R" && git add docs/cascade/05b-fx.md docs/cascade/05b-fx-critique.md && git commit -qm "spec + raw critique" ) >/dev/null 2>&1
 printf '\n## Dispositions\n\n| C1 | rejected fine |\n| C2 | rejected fine |\n' >> "$R/docs/cascade/05b-fx-critique.md"
@@ -1593,7 +1721,7 @@ t T61 "$ok" "dsharp_strength.sh warns when path: points to a non-existent file (
 # twins, tests/stress/gradle_runner.sh the same claims on real Gradle.
 STUB62="$ROOT/tests/ac/fixtures/gradlew-stub.py"
 if [[ ! -f "$STUB62" ]]; then
-  echo "SKIP  T62  no Gradle stub here (installed product, not the pack)"
+  t_skip T62 "no Gradle stub here (installed product, not the pack)"
 else
 ok=1
 R62="$TMP/t62"; mkdir -p "$R62/docs/cascade" "$R62/tests" "$R62/gradle/wrapper"
@@ -1652,7 +1780,7 @@ fi
 # tests/ac/t63_quiet_stop_guard.sh holds AC1–AC8 and their red twins (the pre-t63 hook is a fixture beside it);
 # every other stop_guard assertion above already reads the verdict through sgv, never the exit code.
 if [[ ! -f "$ROOT/tests/ac/t63_quiet_stop_guard.sh" || ! -f "$ROOT/.claude/hooks/stop_guard.py" ]]; then
-  echo "SKIP  T63  the t63 AC file or the repo's own .claude/hooks is not in this tree (a product repo; the pack checks it)."
+  t_skip T63 "the t63 AC file or the repo's own .claude/hooks is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out63="$(bash "$ROOT/tests/ac/t63_quiet_stop_guard.sh" 2>&1)" || { ok=0; echo "$out63" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1663,7 +1791,7 @@ fi
 # tests/ac/t64_law_harness.sh holds AC1–AC3, AC5, AC6 and their red twins on the Gradle stub; tests/stress/law_harness.sh
 # runs AC4/AC5 on real Gradle in CI's gradle-runner job.
 if [[ ! -f "$ROOT/tests/ac/t64_law_harness.sh" ]]; then
-  echo "SKIP  T64  the t64 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T64 "the t64 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out64="$(bash "$ROOT/tests/ac/t64_law_harness.sh" 2>&1)" || { ok=0; echo "$out64" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1674,7 +1802,7 @@ fi
 # tests/ac/t66_affected_laws.sh holds AC1–AC7 and both red twins on the Gradle stub; tests/stress/affected.sh checks
 # the module map on real Gradle and measures E1. Selection is hop-only: dsharp, audit and the merge gate do not read it.
 if [[ ! -f "$ROOT/tests/ac/t66_affected_laws.sh" ]]; then
-  echo "SKIP  T66  the t66 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T66 "the t66 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out66="$(bash "$ROOT/tests/ac/t66_affected_laws.sh" 2>&1)" || { ok=0; echo "$out66" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1685,7 +1813,7 @@ fi
 # tests/ac/t65_verdict_cache.sh holds AC1–AC12 and their red twins on the Gradle stub; tests/stress/verdict_cache.sh
 # checks the build-cache half on real Gradle (E2). The merge gate and the nightly run with DSHARP_CACHE=off.
 if [[ ! -f "$ROOT/tests/ac/t65_verdict_cache.sh" ]]; then
-  echo "SKIP  T65  the t65 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T65 "the t65 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out65="$(env -u DSHARP_CACHE bash "$ROOT/tests/ac/t65_verdict_cache.sh" 2>&1)" || { ok=0; echo "$out65" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1695,7 +1823,7 @@ fi
 # ---- T67  laws in shards: one set, guarded like the envelope, proving what the unsplit envelope proves -----------
 # tests/ac/t67_envelope_shards.sh holds AC1–AC9 and their red twins (no duplicate check; no shard guard).
 if [[ ! -f "$ROOT/tests/ac/t67_envelope_shards.sh" ]]; then
-  echo "SKIP  T67  the t67 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T67 "the t67 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out67="$(bash "$ROOT/tests/ac/t67_envelope_shards.sh" 2>&1)" || { ok=0; echo "$out67" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1706,7 +1834,7 @@ fi
 # tests/ac/t68_law_retirement.sh holds AC1–AC9 and three red twins (a check-only guard, a verdict-less backstop, an
 # always-pass shared-check memo).
 if [[ ! -f "$ROOT/tests/ac/t68_law_retirement.sh" ]]; then
-  echo "SKIP  T68  the t68 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T68 "the t68 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out68="$(bash "$ROOT/tests/ac/t68_law_retirement.sh" 2>&1)" || { ok=0; echo "$out68" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1717,7 +1845,7 @@ fi
 # tests/ac/t69_gradle_tuning.sh holds AC1–AC6, AC8, AC9 and two red twins (a runner that ignores drop rows, a join that
 # skips a missing law); tests/stress/gradle_tuning.sh makes the Gradle claims on real Gradle (AC4, AC5, AC7, E1).
 if [[ ! -f "$ROOT/tests/ac/t69_gradle_tuning.sh" ]]; then
-  echo "SKIP  T69  the t69 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T69 "the t69 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out69="$(bash "$ROOT/tests/ac/t69_gradle_tuning.sh" 2>&1)" || { ok=0; echo "$out69" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1726,7 +1854,7 @@ fi
 
 # ---- T74  a new tests/inv file carries its law's id; nothing blocked before lands; the hook is never silent -------
 if [[ "$IS_PACK" == 0 && true ]]; then
-  echo "SKIP  T74  its fixture is not in this tree (a product repo; the pack checks it)."
+  t_skip T74 "its fixture is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 R="$TMP/t74"; mkrepo "$R" EXECUTE 05b 'D1 | balance MUST NOT go negative | bash tests/inv/test_D1.sh | false'
@@ -1798,7 +1926,7 @@ fi
 # tests/ac/t77_goal_hygiene.sh holds AC1–AC7 and three red twins (a counter of law checks, an install seeded from the
 # pack's goal, a counter without the late-marker guard).
 if [[ ! -f "$ROOT/tests/ac/t77_goal_hygiene.sh" ]]; then
-  echo "SKIP  T77  the t77 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T77 "the t77 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out77="$(bash "$ROOT/tests/ac/t77_goal_hygiene.sh" 2>&1)" || { ok=0; echo "$out77" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1809,7 +1937,7 @@ fi
 # tests/ac/t78_carry_out.sh holds AC1–AC10 and four red twins (a reset without carry-out, a HEAD-only gate, a count-only
 # guard, a --ci that counts skips as passes).
 if [[ ! -f "$ROOT/tests/ac/t78_carry_out.sh" ]]; then
-  echo "SKIP  T78  the t78 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T78 "the t78 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out78="$(bash "$ROOT/tests/ac/t78_carry_out.sh" 2>&1)" || { ok=0; echo "$out78" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1820,7 +1948,7 @@ fi
 # tests/ac/t79_zero_test_guard.sh holds AC1–AC7 and two red twins (a runner proof without the executed-case requirement,
 # a reader that always says `ran 1`), on stub runners that replay what real Gradle and Xcode left in E0.
 if [[ ! -f "$ROOT/tests/ac/t79_zero_test_guard.sh" ]]; then
-  echo "SKIP  T79  the t79 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T79 "the t79 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out79="$(bash "$ROOT/tests/ac/t79_zero_test_guard.sh" 2>&1)" || { ok=0; echo "$out79" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1831,7 +1959,7 @@ fi
 # tests/ac/t80_carry_matching.sh holds AC8–AC9 (spec v2, Plan A: filter matching was measured — 0 of 63 lines — and
 # not built).
 if [[ ! -f "$ROOT/tests/ac/t80_carry_matching.sh" ]]; then
-  echo "SKIP  T80  the t80 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T80 "the t80 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out80="$(bash "$ROOT/tests/ac/t80_carry_matching.sh" 2>&1)" || { ok=0; echo "$out80" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1843,7 +1971,7 @@ fi
 # AC2b and five red twins (the hop-state copy as CASCADE_ENVELOPE, a loop leaking the variables (split and pre-split),
 # a selector reading the post-edge hop, gates with no variable).
 if [[ ! -f "$ROOT/tests/ac/t81_autopilot_edge_envelope.sh" ]]; then
-  echo "SKIP  T81  the t81 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T81 "the t81 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out81="$(bash "$ROOT/tests/ac/t81_autopilot_edge_envelope.sh" </dev/null 2>&1)" || { ok=0; echo "$out81" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1852,7 +1980,7 @@ fi
 
 # ---- T82  optional craft router selects a workflow without changing cascade authority --------------------------
 if [[ ! -f "$ROOT/tests/ac/t82_task_routing.sh" ]]; then
-  echo "SKIP  T82  the t82 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T82 "the t82 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out82="$(bash "$ROOT/tests/ac/t82_task_routing.sh" 2>&1)" || { ok=0; echo "$out82" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1861,7 +1989,7 @@ fi
 
 # ---- T83  shared skill installation preserves product-owned destinations --------------------------
 if [[ ! -f "$ROOT/tests/ac/t83_work_routing_portability.sh" ]]; then
-  echo "SKIP  T83  the t83 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T83 "the t83 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out83="$(bash "$ROOT/tests/ac/t83_work_routing_portability.sh" 2>&1)" || { ok=0; echo "$out83" | sed 's/^/  /'; }
@@ -1870,7 +1998,7 @@ fi
 
 # ---- T84  the progress watchdog: a stalled autopilot run ends for a human; drift is named -------------------------
 if [[ ! -f "$ROOT/tests/ac/t84_progress_watchdog.sh" ]]; then
-  echo "SKIP  T84  the t84 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T84 "the t84 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out84="$(bash "$ROOT/tests/ac/t84_progress_watchdog.sh" </dev/null 2>&1)" || { ok=0; echo "$out84" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1879,7 +2007,7 @@ fi
 
 # ---- T85  the recall index: after a context break mid-hop, pointers to this slice's files ---------------------------
 if [[ ! -f "$ROOT/tests/ac/t85_recall_index.sh" ]]; then
-  echo "SKIP  T85  the t85 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T85 "the t85 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out85="$(bash "$ROOT/tests/ac/t85_recall_index.sh" </dev/null 2>&1)" || { ok=0; echo "$out85" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1888,7 +2016,7 @@ fi
 
 # ---- T87  stale autopilot lists: an off-list open hop is the human's; an accepted entry 1 is not rebuilt -----------
 if [[ ! -f "$ROOT/tests/ac/t87_autopilot_list_retire.sh" ]]; then
-  echo "SKIP  T87  the t87 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T87 "the t87 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out87="$(bash "$ROOT/tests/ac/t87_autopilot_list_retire.sh" </dev/null 2>&1)" || { ok=0; echo "$out87" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1897,7 +2025,7 @@ fi
 
 # ---- T89  the frozen oracle: acceptance tests pinned at GENERATE judge every builder unchanged ---------------------
 if [[ ! -f "$ROOT/tests/ac/t89_frozen_oracle.sh" ]]; then
-  echo "SKIP  T89  the t89 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T89 "the t89 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out89="$(bash "$ROOT/tests/ac/t89_frozen_oracle.sh" </dev/null 2>&1)" || { ok=0; echo "$out89" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1906,7 +2034,7 @@ fi
 
 # ---- T90  provenance + switch audit: who built the hop; a switched hop waits for a fresh review ------------------
 if [[ ! -f "$ROOT/tests/ac/t90_provenance_switch_audit.sh" ]]; then
-  echo "SKIP  T90  the t90 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T90 "the t90 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out90="$(bash "$ROOT/tests/ac/t90_provenance_switch_audit.sh" </dev/null 2>&1)" || { ok=0; echo "$out90" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1915,7 +2043,7 @@ fi
 
 # ---- T91  delivery scorecard + deterministic routing + the [bug-fix] failing-first oracle --------------------------
 if [[ ! -f "$ROOT/tests/ac/t91_scorecard_routing.sh" ]]; then
-  echo "SKIP  T91  the t91 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T91 "the t91 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out91="$(bash "$ROOT/tests/ac/t91_scorecard_routing.sh" </dev/null 2>&1)" || { ok=0; echo "$out91" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1924,7 +2052,7 @@ fi
 
 # ---- T93  deterministic effort advice, portable profiles and explicit application status -------------------------
 if [[ ! -f "$ROOT/tests/ac/t93_adaptive_effort_routing.sh" ]]; then
-  echo "SKIP  T93  the t93 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T93 "the t93 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out93="$(bash "$ROOT/tests/ac/t93_adaptive_effort_routing.sh" </dev/null 2>&1)" || { ok=0; echo "$out93" | grep -v '^PASS' | sed 's/^/  /'; }
@@ -1934,12 +2062,13 @@ fi
 
 # ---- T96  a clean install reaches the merge gate; the 3.5.0 stress-test faults stay fixed ------------------------
 if [[ ! -f "$ROOT/tests/ac/t96_install_repairs.sh" ]]; then
-  echo "SKIP  T96  the t96 AC file is not in this tree (a product repo; the pack checks it)."
+  t_skip T96 "the t96 AC file is not in this tree (a product repo; the pack checks it)."
 else
 ok=1
 out96="$(T96_FAST=1 bash "$ROOT/tests/ac/t96_install_repairs.sh" </dev/null 2>&1)" || { ok=0; echo "$out96" | grep -E 'FAIL' | sed 's/^/  /'; }
 t T96 "$ok" "install repairs: a new repo starts idle, drift runs in CI, every hook-skipping commit form is denied, an untouched old skill upgrades, the hooks guard their own files, and the versions agree (tests/ac/t96_install_repairs.sh; its slow cases run from the goal)"
 fi
 
-if [[ "$fail" -ne 0 ]]; then exit 1; fi
+if [[ "$fail" -ne 0 ]]; then _enf_finish; exit 1; fi
+_enf_finish
 echo "PASS: I18 T8–T96 enforced"

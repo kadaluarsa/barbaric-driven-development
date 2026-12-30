@@ -192,3 +192,42 @@ REGRESS: bash tests/ac/t58_divergence.sh
 
 ### t140-docs-law-paths
 REGRESS: bash tests/ac/t140_docs_law_paths.sh
+
+### t141-code-index
+REGRESS: bash tests/ac/t141_code_index.sh
+
+### t142-law-discovery-review
+REGRESS: bash tests/ac/t142_discovery.sh
+
+### t143-law-discovery-decisions
+REGRESS: bash tests/ac/t143_discovery_decisions.sh
+
+### t144-law-discovery-impact
+REGRESS: bash tests/ac/t144_discovery_impact.sh
+
+### t145-law-discovery-execution
+REGRESS: bash tests/ac/t145_discovery_execution.sh
+
+### t149-validator-runtime-telemetry
+REGRESS: bash tests/ac/t149_validator_runtime_telemetry.sh
+
+### t148-discovery-exempt-rename
+REGRESS: bash tests/ac/t148_discovery_exempt_rename.sh
+
+### t150-dependency-aware-test-selection
+REGRESS: bash tests/ac/t150_dependency_aware_test_selection.sh
+
+### t151-shadow-validation
+REGRESS: bash tests/ac/t151_shadow_validation.sh
+
+### t152-validation-escalation
+REGRESS: bash tests/ac/t152_validation_escalation.sh
+
+### t146-law-discovery-history
+REGRESS: bash tests/ac/t146_law_discovery_history.sh
+
+### t147-law-discovery-nightly
+REGRESS: bash tests/ac/t147_law_discovery_nightly.sh
+
+### t153-selective-acceptance
+REGRESS: bash tests/ac/t153_selective_acceptance.sh

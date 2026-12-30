@@ -18,7 +18,7 @@ import sys
 
 BLOCK = re.compile(r"<EDIT>(.*?)</EDIT>", re.S)
 # t139: the files whose <EDIT> content a reader trusts (settings, laws, hop state, REFINED rows, READY, a [diverge] pick).
-SIGNATURE = re.compile(r"^docs/cascade/(envelope\.md|hop-state\.md|10-audit\.md|11-prr\.md|laws/(?!README\.md$)[^/]+\.md"
+SIGNATURE = re.compile(r"^docs/cascade/(envelope\.md|hop-state\.md|10-audit\.md|11-prr\.md|discovery-decisions\.md|shadow-resolutions\.md|selective-acceptance\.md|laws/(?!README\.md$)[^/]+\.md"
                        r"|05b-[^/]+-candidates\.md)$")
 PLACEHOLDER = re.compile(r"\s*(?:CHOSEN:)?\s*")   # C1: only an empty block or a bare CHOSEN: is unfilled
 HOP_LINE = re.compile(r"^[ \t]*CURRENT_(?:HOP|STAGE|SLICE):[^\n]*\n?", re.M)

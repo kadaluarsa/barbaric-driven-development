@@ -85,7 +85,10 @@ the files; reading never depends on it). One row per shard, for example `| laws/
 > Each entry: `- {{what}} — locked {{YYYY-MM-DD}} — reason: {{why}}`
 
 <EDIT>
-None
+- CRITIC_CROSS_MODEL: on
+- For each new 05b critique, use a fresh read-only critic from a different provider and model family than the builder. Check available alternatives (including Agy and Claude CLI) first.
+- Use an internal critic only when all eligible external providers are unavailable. Record the attempts and reasons without credentials. Never replace a completed review because of its findings.
+- Keep the signed family check in force. If only a builder family remains, report the blocker and await human resolution. An internal advisory review cannot clear that gate.
 </EDIT>
 
 ---

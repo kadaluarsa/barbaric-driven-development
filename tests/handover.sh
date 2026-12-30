@@ -15,6 +15,7 @@ fi
 HS="$ROOT/docs/cascade/hop-state.md"; [[ -f "$HS" ]] || HS="$ROOT/docs/cascade/envelope.md"
 grep -E '^(CURRENT_HOP|CURRENT_STAGE|CURRENT_SLICE|AUTOPILOT):' "$HS" 2>/dev/null
 hop="$(grep -m1 '^CURRENT_HOP:' "$HS" 2>/dev/null | sed 's/^CURRENT_HOP:[[:space:]]*//' | tr '[:lower:]' '[:upper:]')"
+stage="$(grep -m1 '^CURRENT_STAGE:' "$HS" 2>/dev/null | sed 's/^CURRENT_STAGE:[[:space:]]*//')"
 echo
 idx="$(python3 -B "$LIB/recall.py" "$ROOT" 2>/dev/null)" || idx=""
 if [[ -n "$idx" ]]; then
@@ -36,6 +37,9 @@ else
 fi
 b="$(python3 -B "$LIB/builders.py" "$ROOT" --builders 2>/dev/null | paste -sd, - | sed 's/,/, /g')"
 echo "builders: ${b:-none recorded for this hop}"
+if [[ -f "$ROOT/tests/discovery.sh" && "$hop" == GENERATE && "$stage" == 05b ]]; then
+  echo "discovery: bash tests/discovery.sh nightly --min 2 [--path <path>]  (bounded recurring leads; link law, record t143 proposal, or note insufficient evidence)"
+fi
 if [[ -f "$ROOT/.cascade/decisions.log" ]]; then
   echo; echo "Last decisions (.cascade/decisions.log):"; python3 -B "$ROOT/tests/lib/decisions.py" "$ROOT" --tail 5 | sed 's/^/  /'   # t103: real lines, field stripped
 fi

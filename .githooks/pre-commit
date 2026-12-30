@@ -12,7 +12,7 @@ ROOT="$(git rev-parse --show-toplevel)"
 # component is a file — which is what .git is inside a worktree — and under `set -e` that aborted commits
 # whose every check had passed, reporting only "Not a directory" (T45, T47).
 _scratch=""
-cleanup() { local rc=$?; [[ -n "$_scratch" ]] && rm -rf $_scratch 2>/dev/null; return "$rc"; }
+cleanup() { local rc=$?; [[ -n "$_scratch" ]] && rm -rf $_scratch 2>/dev/null; exit "$rc"; }
 trap cleanup EXIT
 scratch() { local f; f="$(mktemp)"; _scratch="$_scratch $f"; echo "$f"; }
 # shellcheck source=tests/lib/cascade.sh
@@ -39,6 +39,97 @@ if [[ "$hop" == "GENERATE" ]]; then
     printf '  %s\n' "${offenders[@]}" >&2
     echo "  GENERATE produces spec + plan only. Get 'approved, execute' first." >&2
     fail=1
+  fi
+fi
+
+# T142. Only the effective hop file can advance an edge. In a split repo,
+# editing the envelope alone must still reach the retirement guard.
+hop_path=docs/cascade/hop-state.md
+changed=0
+git diff --cached --quiet -- "$hop_path" || changed=$?
+if [[ "$changed" == 0 ]]; then
+  indexed_hop="$(git ls-files -- "$hop_path")"
+  if [[ -z "$indexed_hop" ]]; then
+    git diff --cached --quiet -- docs/cascade/envelope.md || changed=$?
+  fi
+fi
+if [[ "$changed" -gt 1 ]]; then
+  echo "FAIL discovery staged diff — fix: check the git index" >&2
+  exit 1
+fi
+if [[ "$changed" == 1 ]] && git rev-parse --verify HEAD >/dev/null 2>&1; then
+  if [[ ! -f tests/lib/discovery.py ]]; then
+    # A broken install must still permit cancellation, send-back, and pre-T145 hops (C5).
+    next_state="$(git show :docs/cascade/hop-state.md 2>/dev/null || git show :docs/cascade/envelope.md)"
+    if grep -Eiq '^CURRENT_HOP:[[:space:]]*EXECUTE[[:space:]]*$' <<< "$next_state" &&
+       grep -Eq '^CURRENT_STAGE:[[:space:]]*05b[[:space:]]*$' <<< "$next_state"; then
+      echo "FAIL discovery missing reader — fix: restore the installed pack" >&2
+      exit 1
+    fi
+    head_state="$(git show HEAD:docs/cascade/hop-state.md 2>/dev/null || git show HEAD:docs/cascade/envelope.md 2>/dev/null || true)"
+    h_key="$(sed -n 's/^CURRENT_HOP:[[:space:]]*//p' <<< "$head_state" | head -1 | tr '[:lower:]' '[:upper:]'):$(sed -n 's/^CURRENT_STAGE:[[:space:]]*//p' <<< "$head_state" | head -1):$(sed -n 's/^CURRENT_SLICE:[[:space:]]*//p' <<< "$head_state" | head -1)"
+    n_key="$(sed -n 's/^CURRENT_HOP:[[:space:]]*//p' <<< "$next_state" | head -1 | tr '[:lower:]' '[:upper:]'):$(sed -n 's/^CURRENT_STAGE:[[:space:]]*//p' <<< "$next_state" | head -1):$(sed -n 's/^CURRENT_SLICE:[[:space:]]*//p' <<< "$next_state" | head -1)"
+    h_slc="${h_key#EXECUTE:05b:}"
+    if [[ "$h_key" == EXECUTE:05b:?* && "$n_key" != "$h_key" && "$n_key" != "GENERATE:05b:$h_slc" ]] &&
+       python3 -B "$ROOT/tests/lib/autopilot.py" --exec-due "$ROOT" "$h_slc" 2>/dev/null; then
+      echo "FAIL discovery missing reader — fix: restore the installed pack" >&2
+      exit 1
+    fi
+  else
+    if ! result="$(python3 -B tests/lib/discovery.py review --edge)"; then
+      echo "${result:-FAIL discovery reader failed — fix: restore the installed pack}" >&2
+      exit 1
+    fi
+    if ! result="$(python3 -B tests/lib/discovery.py review-exec --edge)"; then
+      echo "${result:-FAIL discovery reader failed — fix: restore the installed pack}" >&2
+      exit 1
+    fi
+  fi
+fi
+
+# T143. Append-only and schema verification for docs/cascade/discovery-decisions.md before human shortcuts.
+dec_changed=0
+git diff --cached --no-renames --quiet -- docs/cascade/discovery-decisions.md || dec_changed=$?
+if [[ "$dec_changed" -gt 1 ]]; then
+  echo "FAIL discovery staged diff — fix: check the git index" >&2
+  exit 1
+fi
+if [[ "$dec_changed" == 1 ]]; then
+  if [[ ! -f tests/lib/discovery.py ]]; then
+    echo "FAIL discovery missing reader — fix: restore the installed pack" >&2
+    exit 1
+  elif ! result="$(python3 -B tests/lib/discovery.py verify --staged)"; then
+    echo "${result:-FAIL discovery reader failed — fix: restore the installed pack}" >&2
+    exit 1
+  fi
+fi
+
+# T151. Append-only and schema verification for docs/cascade/shadow-evidence.jsonl before human shortcuts.
+sh_ev_changed=0
+git diff --cached --no-renames --quiet -- docs/cascade/shadow-evidence.jsonl || sh_ev_changed=$?
+if [[ "$sh_ev_changed" -gt 1 ]]; then
+  echo "FAIL shadow-evidence staged diff — fix: check the git index" >&2
+  exit 1
+fi
+if [[ "$sh_ev_changed" == 1 ]]; then
+  if [[ ! -f tests/lib/shadow_val.py ]]; then
+    echo "FAIL shadow-evidence missing reader — fix: restore the installed pack" >&2
+    exit 1
+  elif ! result="$(python3 -B tests/lib/shadow_val.py verify-committed --root "$ROOT" --staged)"; then
+    echo "${result:-FAIL shadow-evidence append-only verification failed}" >&2
+    exit 1
+  fi
+fi
+
+# T153. Schema and <EDIT>-only verification for docs/cascade/selective-acceptance.md before human shortcuts.
+sel_acc_changed=0
+git diff --cached --no-renames --quiet -- docs/cascade/selective-acceptance.md docs/cascade/envelope.md docs/cascade/hop-state.md || sel_acc_changed=$?
+if [[ "$sel_acc_changed" == 1 ]]; then
+  if [[ -f "$ROOT/tests/lib/selective.py" ]]; then
+    if ! result="$(python3 -B "$ROOT/tests/lib/selective.py" verify --root "$ROOT" --staged)"; then
+      echo "${result:-FAIL selective acceptance verification failed}" >&2
+      exit 1
+    fi
   fi
 fi
 
@@ -217,10 +308,11 @@ while IFS= read -r f; do   # one path per line, so a shard name with a space is 
   [[ -n "$f" && "$f" != */README.md ]] && guarded_files+=("$f")
 done < <(git diff --cached --no-renames --name-only -- 'docs/cascade/laws/*.md' 2>/dev/null || true)
 [[ -n "$(git diff --cached --no-renames --name-only -- docs/cascade/lessons.md 2>/dev/null || true)" ]] && guarded_files+=(docs/cascade/lessons.md)
+[[ -n "$(git diff --cached --no-renames --name-only -- docs/cascade/discovery-decisions.md 2>/dev/null || true)" ]] && guarded_files+=(docs/cascade/discovery-decisions.md)
 # Mutant answers (t109): every `| <id> | equivalent <reason> |` row of docs/cascade/05b-*-mutants.md is the human's.
 while IFS= read -r f; do [[ -n "$f" ]] && guarded_files+=("$f"); done < <(git diff --cached --no-renames --name-only -- 'docs/cascade/05b-*-mutants.md' 2>/dev/null)
 for guarded in "${guarded_files[@]}"; do
-is_shard=0; [[ "$guarded" == docs/cascade/laws/* || "$guarded" == docs/cascade/lessons.md || "$guarded" == docs/cascade/05b-*-mutants.md ]] && is_shard=1
+is_shard=0; [[ "$guarded" == docs/cascade/laws/* || "$guarded" == docs/cascade/lessons.md || "$guarded" == docs/cascade/discovery-decisions.md || "$guarded" == docs/cascade/05b-*-mutants.md ]] && is_shard=1
 if { [[ "$is_shard" -eq 1 ]] || { grep -qx "$guarded" <<<"$staged" && git cat-file -e "HEAD:$guarded" 2>/dev/null; }; }; then
   before="$(scratch)"; after="$(scratch)"
   git show "HEAD:$guarded" > "$before" 2>/dev/null || : > "$before"   # a new shard: nothing before it

@@ -113,6 +113,8 @@ writing them, read-only, with this brief:
 > `## Spec`. severity is high, medium or low. Evidence is a command someone can run or a quoted `path:line`;
 > if you have neither, write `UNEVIDENCED`. Write a literal pipe inside a cell as `\|`. Do not propose a
 > rewrite of the whole spec.
+> Check the law discovery scenario against the cited evidence. Flag omitted or misclassified conflicts,
+> including on autopilot. Cite the law and failing step. Halt on conflict and escalate disputed interpretations.
 > (A closed slice's brief is in `docs/cascade/05b-briefs-archive.md`; `bash tests/briefs.sh find <slug>` names the file.)
 
 Write its rows **verbatim** to `docs/cascade/05b-<slice>-critique.md` and commit them before touching
@@ -555,6 +557,16 @@ Slice generate must name:
 - What the user can do when the slice is done that they could not do before
 - What the agent must not touch
 - D# IDs this slice can break, and the exact validator commands that must be in `/goal`
+
+For new 05b designs, write one `## Law discovery` section in the spec (USAGE.md, “Law discovery”).
+Trace an interaction with another feature, including retries or state changes. Compare it with the
+envelope and shards, then cite evidence for protection or a counterexample. Zero proposals is valid.
+Optionally inspect recurring cross-slice leads offline with `bash tests/discovery.sh nightly --min 2 [--path <path>]`
+(bounded summary; never dump bulky raw history or depend on nightly availability), and for relevant
+leads either link an existing protection, record a T143 proposal (using the same subject and property
+so it does not duplicate), or explain insufficient evidence citing the lead key with substantive rationale.
+Run `bash tests/discovery.sh review` before asking for review. Stop on a conflict or critical finding.
+The critic repeats the reasoning independently. Commit the design before automatic advancement.
 
 If a slice grows mid-execute, stop and re-GENERATE the slice. Do not silently expand.
 

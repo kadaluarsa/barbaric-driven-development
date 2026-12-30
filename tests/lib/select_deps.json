@@ -1,0 +1,1152 @@
+{
+  "version": 1,
+  "header_deps": [
+    "tests/lib/cascade.sh",
+    "tests/lib/telemetry.py"
+  ],
+  "helpers": {
+    "mkrepo": [
+      ".githooks/",
+      "tests/lib/",
+      "tests/loop.sh",
+      "tests/discovery.sh"
+    ],
+    "hook": [
+      ".claude/hooks/"
+    ],
+    "sgv": [
+      ".claude/hooks/"
+    ],
+    "layer2": [
+      ".claude/hooks/"
+    ],
+    "review_fixture": [
+      "tests/discovery.sh",
+      "tests/lib/discovery.py"
+    ],
+    "exec_review_fixture": [
+      "tests/discovery.sh",
+      "tests/lib/discovery.py"
+    ]
+  },
+  "shared_groups": [
+    [
+      "T22",
+      "T23",
+      "T24"
+    ]
+  ],
+  "install_payload": [
+    "tests/*",
+    "tests/lib/",
+    ".githooks/",
+    ".claude/hooks/",
+    ".claude/commands/",
+    ".claude/skills/",
+    ".agents/skills/",
+    ".opencode/",
+    "commands/",
+    "evals/hops/",
+    "evals/fixtures/",
+    "evals/README.md",
+    ".github/workflows/control-line.yml",
+    "AGENTS.md",
+    "CONTROL-LINE.md",
+    "VERSION",
+    "docs/cascade/goal.template.md",
+    "docs/cascade/regress.template.md",
+    "docs/cascade/hop-state.template.md",
+    "docs/cascade/product-e2e-gre-pipeline.md",
+    "docs/cascade/product-e2e-cascade.md",
+    "docs/cascade/stages/"
+  ],
+  "enforcement": {
+    "T8": {
+      "complete": true,
+      "deps": [],
+      "after": []
+    },
+    "T9": {
+      "complete": true,
+      "deps": [],
+      "after": []
+    },
+    "T10": {
+      "complete": true,
+      "deps": [],
+      "after": []
+    },
+    "T11": {
+      "complete": true,
+      "deps": [],
+      "after": []
+    },
+    "T12": {
+      "complete": true,
+      "deps": [
+        "tests/loop.sh"
+      ],
+      "after": []
+    },
+    "T13": {
+      "complete": true,
+      "deps": [
+        "tests/loop.sh"
+      ],
+      "after": []
+    },
+    "T14": {
+      "complete": true,
+      "deps": [
+        "tests/barbar.sh",
+        "tests/score_hops.py"
+      ],
+      "after": []
+    },
+    "T15": {
+      "complete": true,
+      "deps": [
+        "tests/lib/cascade.sh",
+        "tests/sign.sh"
+      ],
+      "after": []
+    },
+    "T17": {
+      "complete": true,
+      "deps": [],
+      "after": []
+    },
+    "T18": {
+      "complete": true,
+      "deps": [
+        "tests/dsharp_strength.sh",
+        "tests/loop.sh"
+      ],
+      "after": []
+    },
+    "T19": {
+      "complete": true,
+      "deps": [
+        "tests/audit.sh"
+      ],
+      "after": []
+    },
+    "T20": {
+      "complete": true,
+      "deps": [],
+      "after": []
+    },
+    "T21": {
+      "complete": true,
+      "deps": [
+        "tests/loop.sh"
+      ],
+      "after": []
+    },
+    "T22": {
+      "complete": true,
+      "deps": [
+        ".githooks/pre-commit",
+        "install.sh",
+        "tests/loop.sh"
+      ],
+      "after": []
+    },
+    "T23": {
+      "complete": true,
+      "deps": [
+        "install.sh",
+        "tests/barbar.sh"
+      ],
+      "after": [
+        "T22"
+      ]
+    },
+    "T24": {
+      "complete": true,
+      "deps": [
+        "install.sh"
+      ],
+      "after": [
+        "T22"
+      ]
+    },
+    "T25": {
+      "complete": true,
+      "deps": [],
+      "after": []
+    },
+    "T26": {
+      "complete": true,
+      "deps": [],
+      "after": []
+    },
+    "T27": {
+      "complete": true,
+      "deps": [
+        "tests/discovery.sh"
+      ],
+      "after": []
+    },
+    "T28": {
+      "complete": true,
+      "deps": [
+        "tests/sign.sh"
+      ],
+      "after": []
+    },
+    "T29": {
+      "complete": true,
+      "deps": [
+        ".claude/commands/barbar.md",
+        "tests/dsharp_strength.sh"
+      ],
+      "after": []
+    },
+    "T30": {
+      "complete": true,
+      "deps": [],
+      "after": []
+    },
+    "T31": {
+      "complete": true,
+      "deps": [
+        ".claude-plugin/plugin.json",
+        ".claude/commands/barbar.md",
+        ".githooks/pre-commit",
+        "install.sh",
+        "tests/barbar.sh"
+      ],
+      "after": []
+    },
+    "T32": {
+      "complete": true,
+      "deps": [
+        "tests/audit.sh"
+      ],
+      "after": []
+    },
+    "T34": {
+      "complete": true,
+      "deps": [
+        "install.sh"
+      ],
+      "after": []
+    },
+    "T35": {
+      "complete": true,
+      "deps": [
+        "install.sh",
+        "tests/barbar.sh"
+      ],
+      "after": []
+    },
+    "T36": {
+      "complete": true,
+      "deps": [
+        ".claude/commands/barbar.md",
+        ".claude/hooks/seam.py",
+        "tests/audit.sh",
+        "tests/dsharp_strength.sh",
+        "tests/lib/autopilot.py"
+      ],
+      "after": []
+    },
+    "T49": {
+      "complete": true,
+      "deps": [
+        ".claude/hooks/_common.py",
+        ".claude/hooks/hop_guard.py",
+        ".claude/hooks/seam.py"
+      ],
+      "after": []
+    },
+    "T48": {
+      "complete": true,
+      "deps": [
+        ".githooks/pre-push",
+        "tests/barbar.sh",
+        "tests/lint.sh",
+        "tests/loop.sh"
+      ],
+      "after": []
+    },
+    "T47": {
+      "complete": true,
+      "deps": [
+        ".githooks/pre-commit",
+        ".githooks/pre-push"
+      ],
+      "after": []
+    },
+    "T46": {
+      "complete": true,
+      "deps": [
+        ".claude/hooks/hop_guard.py",
+        "tests/sign.sh"
+      ],
+      "after": []
+    },
+    "T45": {
+      "complete": true,
+      "deps": [],
+      "after": []
+    },
+    "T44": {
+      "complete": true,
+      "deps": [
+        "install.sh",
+        "tests/lib/autopilot.py",
+        "tests/lib/cascade.sh",
+        "tests/lib/laws.py"
+      ],
+      "after": []
+    },
+    "T43": {
+      "complete": true,
+      "deps": [
+        ".claude/commands/barbar.md",
+        "tests/lib/decisions.py",
+        "tests/score_hops.py"
+      ],
+      "after": []
+    },
+    "T42": {
+      "complete": true,
+      "deps": [
+        "install.sh"
+      ],
+      "after": []
+    },
+    "T41": {
+      "complete": true,
+      "deps": [
+        "tests/audit.sh",
+        "tests/lib/cascade.sh",
+        "tests/loop.sh"
+      ],
+      "after": []
+    },
+    "T40": {
+      "complete": true,
+      "deps": [
+        ".claude/hooks/bash_guard.py",
+        ".claude/hooks/hop_guard.py",
+        ".claude/hooks/sign_ok.py",
+        "tests/dsharp_strength.sh"
+      ],
+      "after": []
+    },
+    "T39": {
+      "complete": true,
+      "deps": [
+        ".claude/hooks/preserve.py"
+      ],
+      "after": []
+    },
+    "T33": {
+      "complete": true,
+      "deps": [
+        ".claude/hooks/bash_guard.py",
+        "tests/sign.sh"
+      ],
+      "after": []
+    },
+    "T38": {
+      "complete": true,
+      "deps": [
+        ".claude/commands/barbar.md",
+        "commands/barbar.md"
+      ],
+      "after": []
+    },
+    "T37": {
+      "complete": true,
+      "deps": [],
+      "after": []
+    },
+    "T16": {
+      "complete": true,
+      "deps": [
+        ".claude/commands/barbar.md",
+        ".claude/commands/loop.md",
+        ".claude/hooks/hop_guard.py",
+        ".githooks/pre-commit",
+        "install.sh",
+        "tests/barbar.sh"
+      ],
+      "after": []
+    },
+    "T50": {
+      "complete": true,
+      "deps": [
+        ".claude/hooks/hop_guard.py"
+      ],
+      "after": []
+    },
+    "T51": {
+      "complete": true,
+      "deps": [
+        ".githooks/pre-commit",
+        "tests/sign.sh"
+      ],
+      "after": []
+    },
+    "T52": {
+      "complete": true,
+      "deps": [
+        ".claude/commands/doctor.md",
+        "commands/doctor.md",
+        "install.sh",
+        "tests/doctor.sh"
+      ],
+      "after": []
+    },
+    "T53": {
+      "complete": true,
+      "deps": [
+        ".githooks/pre-commit",
+        "tests/barbar.sh",
+        "tests/lib/disable.py"
+      ],
+      "after": []
+    },
+    "T54": {
+      "complete": true,
+      "deps": [
+        "install.sh"
+      ],
+      "after": []
+    },
+    "T57": {
+      "complete": true,
+      "deps": [
+        "tests/critique.sh",
+        "tests/lib/autopilot.py"
+      ],
+      "after": []
+    },
+    "T58": {
+      "complete": true,
+      "deps": [
+        ".claude/hooks/hop_guard.py",
+        "tests/critique.sh",
+        "tests/diverge.sh",
+        "tests/lib/autopilot.py"
+      ],
+      "after": []
+    },
+    "T59": {
+      "complete": true,
+      "deps": [
+        "tests/audit.sh",
+        "tests/critique.sh",
+        "tests/dsharp_strength.sh",
+        "tests/lib/cascade.sh",
+        "tests/loop.sh"
+      ],
+      "after": []
+    },
+    "T60": {
+      "complete": true,
+      "deps": [
+        "tests/dsharp_strength.sh"
+      ],
+      "after": []
+    },
+    "T61": {
+      "complete": true,
+      "deps": [
+        "tests/dsharp_strength.sh"
+      ],
+      "after": []
+    },
+    "T62": {
+      "complete": true,
+      "deps": [
+        "tests/ac/fixtures/gradlew-stub.py",
+        "tests/loop.sh"
+      ],
+      "after": []
+    },
+    "T63": {
+      "complete": true,
+      "deps": [
+        ".claude/hooks/stop_guard.py",
+        "tests/ac/t63_quiet_stop_guard.sh"
+      ],
+      "after": []
+    },
+    "T64": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t64_law_harness.sh"
+      ],
+      "after": []
+    },
+    "T66": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t66_affected_laws.sh"
+      ],
+      "after": []
+    },
+    "T65": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t65_verdict_cache.sh"
+      ],
+      "after": []
+    },
+    "T67": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t67_envelope_shards.sh"
+      ],
+      "after": []
+    },
+    "T68": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t68_law_retirement.sh"
+      ],
+      "after": []
+    },
+    "T69": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t69_gradle_tuning.sh"
+      ],
+      "after": []
+    },
+    "T74": {
+      "complete": true,
+      "deps": [
+        ".githooks/pre-commit",
+        "tests/ac/fixtures/t74_twins.py",
+        "tests/sign.sh"
+      ],
+      "after": []
+    },
+    "T77": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t77_goal_hygiene.sh"
+      ],
+      "after": []
+    },
+    "T78": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t78_carry_out.sh"
+      ],
+      "after": []
+    },
+    "T79": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t79_zero_test_guard.sh"
+      ],
+      "after": []
+    },
+    "T80": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t80_carry_matching.sh"
+      ],
+      "after": []
+    },
+    "T81": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t81_autopilot_edge_envelope.sh"
+      ],
+      "after": []
+    },
+    "T82": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t82_task_routing.sh"
+      ],
+      "after": []
+    },
+    "T83": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t83_work_routing_portability.sh"
+      ],
+      "after": []
+    },
+    "T84": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t84_progress_watchdog.sh"
+      ],
+      "after": []
+    },
+    "T85": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t85_recall_index.sh"
+      ],
+      "after": []
+    },
+    "T87": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t87_autopilot_list_retire.sh"
+      ],
+      "after": []
+    },
+    "T89": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t89_frozen_oracle.sh"
+      ],
+      "after": []
+    },
+    "T90": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t90_provenance_switch_audit.sh"
+      ],
+      "after": []
+    },
+    "T91": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t91_scorecard_routing.sh"
+      ],
+      "after": []
+    },
+    "T93": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t93_adaptive_effort_routing.sh",
+        "tests/ac/t93_effort_input_edges.py"
+      ],
+      "after": []
+    },
+    "T96": {
+      "complete": true,
+      "deps": [
+        "tests/ac/t96_install_repairs.sh"
+      ],
+      "after": []
+    }
+  },
+  "regress": {
+    "bash tests/ac/t77_goal_hygiene.sh": {
+      "complete": true,
+      "entry": "tests/ac/t77_goal_hygiene.sh",
+      "deps": [
+        "tests/ac/t77_goal_hygiene.sh"
+      ]
+    },
+    "bash tests/ac/t78_carry_out.sh": {
+      "complete": true,
+      "entry": "tests/ac/t78_carry_out.sh",
+      "deps": [
+        "tests/ac/t78_carry_out.sh"
+      ]
+    },
+    "bash tests/ac/t79_zero_test_guard.sh": {
+      "complete": true,
+      "entry": "tests/ac/t79_zero_test_guard.sh",
+      "deps": [
+        "tests/ac/t79_zero_test_guard.sh"
+      ]
+    },
+    "bash tests/ac/t80_carry_matching.sh": {
+      "complete": true,
+      "entry": "tests/ac/t80_carry_matching.sh",
+      "deps": [
+        "tests/ac/t80_carry_matching.sh"
+      ]
+    },
+    "bash tests/ac/t81_autopilot_edge_envelope.sh": {
+      "complete": true,
+      "entry": "tests/ac/t81_autopilot_edge_envelope.sh",
+      "deps": [
+        "tests/ac/t81_autopilot_edge_envelope.sh"
+      ]
+    },
+    "bash tests/ac/t82_task_routing.sh": {
+      "complete": true,
+      "entry": "tests/ac/t82_task_routing.sh",
+      "deps": [
+        "tests/ac/t82_task_routing.sh"
+      ]
+    },
+    "bash tests/ac/codex_compatibility.sh": {
+      "complete": true,
+      "entry": "tests/ac/codex_compatibility.sh",
+      "deps": [
+        "tests/ac/codex_compatibility.sh"
+      ]
+    },
+    "bash tests/ac/t84_progress_watchdog.sh": {
+      "complete": true,
+      "entry": "tests/ac/t84_progress_watchdog.sh",
+      "deps": [
+        "tests/ac/t84_progress_watchdog.sh"
+      ]
+    },
+    "bash tests/ac/t85_recall_index.sh": {
+      "complete": true,
+      "entry": "tests/ac/t85_recall_index.sh",
+      "deps": [
+        "tests/ac/t85_recall_index.sh"
+      ]
+    },
+    "bash tests/ac/t83_work_routing_portability.sh": {
+      "complete": true,
+      "entry": "tests/ac/t83_work_routing_portability.sh",
+      "deps": [
+        "tests/ac/t83_work_routing_portability.sh"
+      ]
+    },
+    "bash tests/ac/t87_autopilot_list_retire.sh": {
+      "complete": true,
+      "entry": "tests/ac/t87_autopilot_list_retire.sh",
+      "deps": [
+        "tests/ac/t87_autopilot_list_retire.sh"
+      ]
+    },
+    "bash tests/ac/t89_frozen_oracle.sh": {
+      "complete": true,
+      "entry": "tests/ac/t89_frozen_oracle.sh",
+      "deps": [
+        "tests/ac/t89_frozen_oracle.sh"
+      ]
+    },
+    "bash tests/ac/t90_provenance_switch_audit.sh": {
+      "complete": true,
+      "entry": "tests/ac/t90_provenance_switch_audit.sh",
+      "deps": [
+        "tests/ac/t90_provenance_switch_audit.sh"
+      ]
+    },
+    "bash tests/ac/t91_scorecard_routing.sh": {
+      "complete": true,
+      "entry": "tests/ac/t91_scorecard_routing.sh",
+      "deps": [
+        "tests/ac/t91_scorecard_routing.sh"
+      ]
+    },
+    "bash tests/ac/t93_adaptive_effort_routing.sh": {
+      "complete": true,
+      "entry": "tests/ac/t93_adaptive_effort_routing.sh",
+      "deps": [
+        "tests/ac/t93_adaptive_effort_routing.sh"
+      ]
+    },
+    "python3 -B tests/ac/t93_effort_input_edges.py": {
+      "complete": true,
+      "entry": "tests/ac/t93_effort_input_edges.py",
+      "deps": [
+        "tests/ac/t93_effort_input_edges.py"
+      ]
+    },
+    "bash tests/ac/t67_envelope_shards.sh": {
+      "complete": true,
+      "entry": "tests/ac/t67_envelope_shards.sh",
+      "deps": [
+        "tests/ac/t67_envelope_shards.sh"
+      ]
+    },
+    "T96_FAST=1 bash tests/ac/t96_install_repairs.sh": {
+      "complete": true,
+      "entry": "tests/ac/t96_install_repairs.sh",
+      "deps": [
+        "tests/ac/t96_install_repairs.sh"
+      ]
+    },
+    "bash tests/ac/t97_self_check_gate.sh": {
+      "complete": true,
+      "entry": "tests/ac/t97_self_check_gate.sh",
+      "deps": [
+        "tests/ac/t97_self_check_gate.sh"
+      ]
+    },
+    "bash tests/ac/t99_gate_timeout.sh": {
+      "complete": true,
+      "entry": "tests/ac/t99_gate_timeout.sh",
+      "deps": [
+        "tests/ac/t99_gate_timeout.sh"
+      ]
+    },
+    "bash tests/ac/t101_goal_verdict_cache.sh": {
+      "complete": true,
+      "entry": "tests/ac/t101_goal_verdict_cache.sh",
+      "deps": [
+        "tests/ac/t101_goal_verdict_cache.sh"
+      ]
+    },
+    "bash tests/ac/t102_doc_disclosure.sh": {
+      "complete": true,
+      "entry": "tests/ac/t102_doc_disclosure.sh",
+      "deps": [
+        "tests/ac/t102_doc_disclosure.sh"
+      ]
+    },
+    "bash tests/ac/t103_log_source.sh": {
+      "complete": true,
+      "entry": "tests/ac/t103_log_source.sh",
+      "deps": [
+        "tests/ac/t103_log_source.sh"
+      ]
+    },
+    "bash tests/ac/t104_pattern_report.sh": {
+      "complete": true,
+      "entry": "tests/ac/t104_pattern_report.sh",
+      "deps": [
+        "tests/ac/t104_pattern_report.sh"
+      ]
+    },
+    "bash tests/ac/t106_lessons.sh": {
+      "complete": true,
+      "entry": "tests/ac/t106_lessons.sh",
+      "deps": [
+        "tests/ac/t106_lessons.sh"
+      ]
+    },
+    "bash tests/ac/t107_lesson_recall.sh": {
+      "complete": true,
+      "entry": "tests/ac/t107_lesson_recall.sh",
+      "deps": [
+        "tests/ac/t107_lesson_recall.sh"
+      ]
+    },
+    "bash tests/ac/t105_question_not_a_hop.sh": {
+      "complete": true,
+      "entry": "tests/ac/t105_question_not_a_hop.sh",
+      "deps": [
+        "tests/ac/t105_question_not_a_hop.sh"
+      ]
+    },
+    "bash tests/ac/t108_work_in_flight.sh": {
+      "complete": true,
+      "entry": "tests/ac/t108_work_in_flight.sh",
+      "deps": [
+        "tests/ac/t108_work_in_flight.sh"
+      ]
+    },
+    "bash tests/ac/t109_oracle_strength.sh": {
+      "complete": true,
+      "entry": "tests/ac/t109_oracle_strength.sh",
+      "deps": [
+        "tests/ac/t109_oracle_strength.sh"
+      ]
+    },
+    "bash tests/mutants.sh": {
+      "complete": true,
+      "entry": "tests/mutants.sh",
+      "deps": [
+        "tests/mutants.sh",
+        "tests/lib/mutants.py"
+      ]
+    },
+    "bash tests/ac/t110_lesson_escalation.sh": {
+      "complete": true,
+      "entry": "tests/ac/t110_lesson_escalation.sh",
+      "deps": [
+        "tests/ac/t110_lesson_escalation.sh"
+      ]
+    },
+    "bash tests/ac/t111_canvas_session_bridge.sh": {
+      "complete": true,
+      "entry": "tests/ac/t111_canvas_session_bridge.sh",
+      "deps": [
+        "tests/ac/t111_canvas_session_bridge.sh"
+      ]
+    },
+    "bash tests/ac/t112_canvas_review.sh": {
+      "complete": true,
+      "entry": "tests/ac/t112_canvas_review.sh",
+      "deps": [
+        "tests/ac/t112_canvas_review.sh"
+      ]
+    },
+    "bash tests/ac/t113_canvas_hardening.sh": {
+      "complete": true,
+      "entry": "tests/ac/t113_canvas_hardening.sh",
+      "deps": [
+        "tests/ac/t113_canvas_hardening.sh"
+      ]
+    },
+    "bash tests/ac/t114_canvas_evidence.sh": {
+      "complete": true,
+      "entry": "tests/ac/t114_canvas_evidence.sh",
+      "deps": [
+        "tests/ac/t114_canvas_evidence.sh"
+      ]
+    },
+    "bash tests/ac/t115_canvas_editor.sh": {
+      "complete": true,
+      "entry": "tests/ac/t115_canvas_editor.sh",
+      "deps": [
+        "tests/ac/t115_canvas_editor.sh"
+      ]
+    },
+    "bash tests/ac/t116_canvas_capture.sh": {
+      "complete": true,
+      "entry": "tests/ac/t116_canvas_capture.sh",
+      "deps": [
+        "tests/ac/t116_canvas_capture.sh"
+      ]
+    },
+    "bash tests/ac/t116_stage10_punch.sh": {
+      "complete": true,
+      "entry": "tests/ac/t116_stage10_punch.sh",
+      "deps": [
+        "tests/ac/t116_stage10_punch.sh"
+      ]
+    },
+    "bash tests/ac/t120_stage10_punch.sh": {
+      "complete": true,
+      "entry": "tests/ac/t120_stage10_punch.sh",
+      "deps": [
+        "tests/ac/t120_stage10_punch.sh"
+      ]
+    },
+    "bash tests/ac/t117_canvas_state_ignore.sh": {
+      "complete": true,
+      "entry": "tests/ac/t117_canvas_state_ignore.sh",
+      "deps": [
+        "tests/ac/t117_canvas_state_ignore.sh"
+      ]
+    },
+    "bash tests/ac/t118_canvas_entry_points.sh": {
+      "complete": true,
+      "entry": "tests/ac/t118_canvas_entry_points.sh",
+      "deps": [
+        "tests/ac/t118_canvas_entry_points.sh"
+      ]
+    },
+    "bash tests/ac/t119_canvas_reentry.sh": {
+      "complete": true,
+      "entry": "tests/ac/t119_canvas_reentry.sh",
+      "deps": [
+        "tests/ac/t119_canvas_reentry.sh"
+      ]
+    },
+    "bash tests/ac/t120_canvas_spec_publish.sh": {
+      "complete": true,
+      "entry": "tests/ac/t120_canvas_spec_publish.sh",
+      "deps": [
+        "tests/ac/t120_canvas_spec_publish.sh"
+      ]
+    },
+    "bash tests/ac/t121_ci_speed.sh": {
+      "complete": true,
+      "entry": "tests/ac/t121_ci_speed.sh",
+      "deps": [
+        "tests/ac/t121_ci_speed.sh"
+      ]
+    },
+    "bash tests/ac/t125_workflow_yaml.sh": {
+      "complete": true,
+      "entry": "tests/ac/t125_workflow_yaml.sh",
+      "deps": [
+        "tests/ac/t125_workflow_yaml.sh"
+      ]
+    },
+    "bash tests/ac/t128_gradle_runner_cold.sh": {
+      "complete": true,
+      "entry": "tests/ac/t128_gradle_runner_cold.sh",
+      "deps": [
+        "tests/ac/t128_gradle_runner_cold.sh"
+      ]
+    },
+    "bash tests/ac/t126_brief_line_wrap.sh": {
+      "complete": true,
+      "entry": "tests/ac/t126_brief_line_wrap.sh",
+      "deps": [
+        "tests/ac/t126_brief_line_wrap.sh"
+      ]
+    },
+    "bash tests/ac/t127_suite_cost_line.sh": {
+      "complete": true,
+      "entry": "tests/ac/t127_suite_cost_line.sh",
+      "deps": [
+        "tests/ac/t127_suite_cost_line.sh"
+      ]
+    },
+    "bash tests/ac/t129_ci_network_retry.sh": {
+      "complete": true,
+      "entry": "tests/ac/t129_ci_network_retry.sh",
+      "deps": [
+        "tests/ac/t129_ci_network_retry.sh"
+      ]
+    },
+    "bash tests/ac/t131_gate_pre_edge_hop.sh": {
+      "complete": true,
+      "entry": "tests/ac/t131_gate_pre_edge_hop.sh",
+      "deps": [
+        "tests/ac/t131_gate_pre_edge_hop.sh"
+      ]
+    },
+    "bash tests/ac/t130_autopilot_sendback.sh": {
+      "complete": true,
+      "entry": "tests/ac/t130_autopilot_sendback.sh",
+      "deps": [
+        "tests/ac/t130_autopilot_sendback.sh"
+      ]
+    },
+    "bash tests/ac/t132_regress_dup_mutants.sh": {
+      "complete": true,
+      "entry": "tests/ac/t132_regress_dup_mutants.sh",
+      "deps": [
+        "tests/ac/t132_regress_dup_mutants.sh"
+      ]
+    },
+    "bash tests/ac/t133_cross_model_critic.sh": {
+      "complete": true,
+      "entry": "tests/ac/t133_cross_model_critic.sh",
+      "deps": [
+        "tests/ac/t133_cross_model_critic.sh"
+      ]
+    },
+    "bash tests/ac/t57_spec_critic.sh": {
+      "complete": true,
+      "entry": "tests/ac/t57_spec_critic.sh",
+      "deps": [
+        "tests/ac/t57_spec_critic.sh"
+      ]
+    },
+    "bash tests/ac/t134_scope_drift_gate.sh": {
+      "complete": true,
+      "entry": "tests/ac/t134_scope_drift_gate.sh",
+      "deps": [
+        "tests/ac/t134_scope_drift_gate.sh"
+      ]
+    },
+    "bash tests/ac/t135_law_twin_breadth.sh": {
+      "complete": true,
+      "entry": "tests/ac/t135_law_twin_breadth.sh",
+      "deps": [
+        "tests/ac/t135_law_twin_breadth.sh"
+      ]
+    },
+    "bash tests/ac/t65_verdict_cache.sh": {
+      "complete": true,
+      "entry": "tests/ac/t65_verdict_cache.sh",
+      "deps": [
+        "tests/ac/t65_verdict_cache.sh"
+      ]
+    },
+    "bash tests/ac/t66_affected_laws.sh": {
+      "complete": true,
+      "entry": "tests/ac/t66_affected_laws.sh",
+      "deps": [
+        "tests/ac/t66_affected_laws.sh"
+      ]
+    },
+    "bash tests/ac/t68_law_retirement.sh": {
+      "complete": true,
+      "entry": "tests/ac/t68_law_retirement.sh",
+      "deps": [
+        "tests/ac/t68_law_retirement.sh"
+      ]
+    },
+    "bash tests/ac/t69_gradle_tuning.sh": {
+      "complete": true,
+      "entry": "tests/ac/t69_gradle_tuning.sh",
+      "deps": [
+        "tests/ac/t69_gradle_tuning.sh"
+      ]
+    },
+    "bash tests/ac/t136_strict_paths.sh": {
+      "complete": true,
+      "entry": "tests/ac/t136_strict_paths.sh",
+      "deps": [
+        "tests/ac/t136_strict_paths.sh"
+      ]
+    },
+    "bash tests/ac/t137_lesson_retire.sh": {
+      "complete": true,
+      "entry": "tests/ac/t137_lesson_retire.sh",
+      "deps": [
+        "tests/ac/t137_lesson_retire.sh"
+      ]
+    },
+    "bash tests/ac/t138_pr_law_check.sh": {
+      "complete": true,
+      "entry": "tests/ac/t138_pr_law_check.sh",
+      "deps": [
+        "tests/ac/t138_pr_law_check.sh"
+      ]
+    },
+    "bash tests/ac/t139_signed_settings.sh": {
+      "complete": true,
+      "entry": "tests/ac/t139_signed_settings.sh",
+      "deps": [
+        "tests/ac/t139_signed_settings.sh"
+      ]
+    },
+    "bash tests/ac/t58_divergence.sh": {
+      "complete": true,
+      "entry": "tests/ac/t58_divergence.sh",
+      "deps": [
+        "tests/ac/t58_divergence.sh"
+      ]
+    },
+    "bash tests/ac/t140_docs_law_paths.sh": {
+      "complete": true,
+      "entry": "tests/ac/t140_docs_law_paths.sh",
+      "deps": [
+        "tests/ac/t140_docs_law_paths.sh"
+      ]
+    },
+    "bash tests/ac/t141_code_index.sh": {
+      "complete": true,
+      "entry": "tests/ac/t141_code_index.sh",
+      "deps": [
+        "tests/ac/t141_code_index.sh"
+      ]
+    },
+    "bash tests/ac/t142_discovery.sh": {
+      "complete": true,
+      "entry": "tests/ac/t142_discovery.sh",
+      "deps": [
+        "tests/ac/t142_discovery.sh"
+      ]
+    },
+    "bash tests/ac/t143_discovery_decisions.sh": {
+      "complete": true,
+      "entry": "tests/ac/t143_discovery_decisions.sh",
+      "deps": [
+        "tests/ac/t143_discovery_decisions.sh"
+      ]
+    },
+    "bash tests/ac/t144_discovery_impact.sh": {
+      "complete": true,
+      "entry": "tests/ac/t144_discovery_impact.sh",
+      "deps": [
+        "tests/ac/t144_discovery_impact.sh"
+      ]
+    },
+    "bash tests/ac/t145_discovery_execution.sh": {
+      "complete": true,
+      "entry": "tests/ac/t145_discovery_execution.sh",
+      "deps": [
+        "tests/ac/t145_discovery_execution.sh"
+      ]
+    },
+    "bash tests/ac/t149_validator_runtime_telemetry.sh": {
+      "complete": true,
+      "entry": "tests/ac/t149_validator_runtime_telemetry.sh",
+      "deps": [
+        "tests/ac/t149_validator_runtime_telemetry.sh"
+      ]
+    },
+    "bash tests/ac/t148_discovery_exempt_rename.sh": {
+      "complete": true,
+      "entry": "tests/ac/t148_discovery_exempt_rename.sh",
+      "deps": [
+        "tests/ac/t148_discovery_exempt_rename.sh"
+      ]
+    }
+  }
+}

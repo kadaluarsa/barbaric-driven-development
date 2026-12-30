@@ -1,0 +1,4 @@
+# t142-law-discovery-review frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+a19f3d8398448c160daff6525bbcfcffec88fbbf8e08898d67b15212225542a1  tests/ac/t142_discovery.sh
+run: bash tests/ac/t142_discovery.sh
+run: bash tests/mutants.sh

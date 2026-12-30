@@ -228,3 +228,6 @@ REGRESS: bash tests/ac/t146_law_discovery_history.sh
 
 ### t147-law-discovery-nightly
 REGRESS: bash tests/ac/t147_law_discovery_nightly.sh
+
+### t153-selective-acceptance
+REGRESS: bash tests/ac/t153_selective_acceptance.sh

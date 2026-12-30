@@ -17,8 +17,6 @@ GOAL_STAGE: 05b
 GOAL_SLICE: t153-selective-acceptance
 ```
 
-VALIDATOR: bash tests/ac/t153_selective_acceptance.sh
-VALIDATOR: bash tests/mutants.sh
 VALIDATOR: bash tests/lint.sh # standing
 VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400
 VALIDATOR: bash tests/enforcement.sh # standing

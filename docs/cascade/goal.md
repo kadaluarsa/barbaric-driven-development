@@ -13,13 +13,19 @@ a cap (10, or a `GOAL_CARRY_MAX` the human signs in the envelope) — see USAGE.
 ## Current goal
 
 ```
-GOAL_STAGE: 05b
-GOAL_SLICE: t153-selective-acceptance
+GOAL_STAGE: 10
+GOAL_SLICE: audit
 ```
 
+VALIDATOR: bash tests/ac/t102_doc_disclosure.sh
+VALIDATOR: bash tests/ac/t105_question_not_a_hop.sh
+VALIDATOR: bash tests/ac/t108_work_in_flight.sh
+VALIDATOR: bash tests/ac/t126_brief_line_wrap.sh
+VALIDATOR: bash tests/ac/t130_autopilot_sendback.sh
+VALIDATOR: bash tests/ac/t142_discovery.sh
+VALIDATOR: bash tests/ac/t145_discovery_execution.sh
 VALIDATOR: bash tests/lint.sh # standing
 VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400
-VALIDATOR: bash tests/enforcement.sh # standing
 
 ## Format
 

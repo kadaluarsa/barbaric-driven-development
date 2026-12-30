@@ -187,16 +187,16 @@ closed() {  # closed <label> <session>: the reply must get the old I1 nudge and 
   [[ "$out" == *"Hop not closed (I1)"* && "$out" == *"Print it now"* && "$out" != *"not finished"* && "$(count NOEDGE)" -gt "$n0" ]] \
     || { ok=0; echo "      $1: not the old 'print it now' nudge with NOEDGE (${out:0:80})"; }
 }
-# a green spec gate: the three gates of this fixture exit 0
-stub critique 0; stub diverge 0; stub oracle 0
+# a green spec gate: the gates of this fixture exit 0
+stub critique 0; stub diverge 0; stub oracle 0; stub discovery 0
 hop GENERATE 05b
 work a4-g; closed "GENERATE 05b, green gate" a4-g
-clean; unstub critique diverge oracle
+clean; unstub critique diverge oracle discovery
 # a fresh receipt for this tree
-stub switch 0; hop EXECUTE 05b
+stub switch 0; stub discovery 0; hop EXECUTE 05b
 work a4-e; receipt
 closed "EXECUTE, fresh receipt, green switch gate" a4-e
-clean; unstub switch
+clean; unstub switch discovery
 clean
 hop EXECUTE 10; work a4-10; closed "EXECUTE stage 10" a4-10; clean
 hop GENERATE 06; work a4-06; closed "GENERATE 06" a4-06; clean

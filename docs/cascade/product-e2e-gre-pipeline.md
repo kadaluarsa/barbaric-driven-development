@@ -108,14 +108,13 @@ writing them, read-only, with this brief:
 > twins really go red?), and every file
 > the PLAN says it will change — check its claims against the code, not against its own prose. First: is this
 > the right problem, and does the brief conflict with any locked decision or law? Then: what in the spec+plan
-> is missing, wrong, untestable, or hand-waved, and does its before/after diagram match the plan?
-> Check the law discovery scenario against the cited evidence. Flag omitted or misclassified conflicts,
-> including on autopilot. Cite the law and failing step. Halt on conflict and escalate disputed interpretations.
-> Report at
+> is missing, wrong, untestable, or hand-waved, and does its before/after diagram match the plan? Report at
 > most 10 findings, most severe first, as `| C# | severity | finding | evidence |` under `## Brief` and
 > `## Spec`. severity is high, medium or low. Evidence is a command someone can run or a quoted `path:line`;
 > if you have neither, write `UNEVIDENCED`. Write a literal pipe inside a cell as `\|`. Do not propose a
 > rewrite of the whole spec.
+> Check the law discovery scenario against the cited evidence. Flag omitted or misclassified conflicts,
+> including on autopilot. Cite the law and failing step. Halt on conflict and escalate disputed interpretations.
 > (A closed slice's brief is in `docs/cascade/05b-briefs-archive.md`; `bash tests/briefs.sh find <slug>` names the file.)
 
 Write its rows **verbatim** to `docs/cascade/05b-<slice>-critique.md` and commit them before touching

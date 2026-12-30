@@ -25,9 +25,9 @@ counter ticking, not drift. It is kept apart from `envelope.md` so your laws kee
 ## Where are we?
 
 ```
-CURRENT_HOP: NONE
-CURRENT_STAGE: 11
-CURRENT_SLICE: prr
+CURRENT_HOP: EXECUTE
+CURRENT_STAGE: 10
+CURRENT_SLICE: audit
 ```
 
 `NONE` means no cascade is running. `GENERATE` writes spec, plan and (on 05b) the slice's frozen oracle; `EXECUTE` builds one named

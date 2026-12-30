@@ -10,8 +10,8 @@
   "base": "1166e2c30d976f6870d06b2beb28cf9188cc77b9",
   "design_digest": "236a2cb975542b179b887c12b72f9ec51b54da069e753f573ce96c28c50d362a",
   "inputs_digest": "e4d8eadb0bef7846072b017733dac91fccc5801e2ede3a101e137978a3616e88",
-  "diff_digest": "254ba00610721dfd68d9a75f5cd314844421ddae042c04b9b49fe990703955e5",
-  "impact_digest": "518d446617710b65ef0024e3fa1e7a57e88a261a8ff3064e235de1e42c466b8d",
+  "diff_digest": "570f88f3187cab85221990ad2080a4fa598197de26cccd6b39260e130b4e1446",
+  "impact_digest": "1dcb7b3472b30bfb083232e89d0fd27ee0aa84ca1193d57f9f84b909bd0be261",
   "examined": [
     ".claude/hooks/stop_guard.py:507",
     ".githooks/pre-commit:124",
@@ -39,6 +39,7 @@
     "tests/regress.sh:132",
     "tests/regress.sh:157",
     "tests/selective.sh:1",
+    "docs/cascade/05b-t153-selective-acceptance-switch-review.md:1",
     "docs/cascade/laws/context.md:6"
   ],
   "laws": ["D1"],
@@ -121,6 +122,11 @@
       "status": "covered",
       "evidence": ["tests/selective.sh:1"],
       "reason": "Added CLI entrypoint delegating verify, evaluate, status, and report-ci-miss subcommands to tests/lib/selective.py."
+    },
+    "IMP-2962f284": {
+      "status": "covered",
+      "evidence": ["docs/cascade/05b-t153-selective-acceptance-switch-review.md:1"],
+      "reason": "Required T90 switch-review artifact added after spurious claude/unknown hook entry in .cascade/builders during enforcement.sh; docs-only cascade artifact, zero product changes."
     },
     "UNK-84b24ede": {
       "status": "scope_reviewed",

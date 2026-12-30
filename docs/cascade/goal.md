@@ -14,10 +14,10 @@ a cap (10, or a `GOAL_CARRY_MAX` the human signs in the envelope) — see USAGE.
 
 ```
 GOAL_STAGE: 05b
-GOAL_SLICE: t147-law-discovery-nightly
+GOAL_SLICE: t153-selective-acceptance
 ```
 
-VALIDATOR: bash tests/ac/t147_law_discovery_nightly.sh
+VALIDATOR: bash tests/ac/t153_selective_acceptance.sh
 VALIDATOR: bash tests/mutants.sh
 VALIDATOR: bash tests/lint.sh # standing
 VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400

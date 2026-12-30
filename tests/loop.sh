@@ -243,9 +243,27 @@ _tel_head="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo -)"
 _tel_fp0="$(cascade_worktree_sha "$ROOT" 2>/dev/null || echo -)"; [[ -n "$_tel_fp0" ]] || _tel_fp0="-"
 _tel_slice="${cur_slice:--}"
 _tel_parent="${BDD_TELEMETRY_PARENT:--}"
+# t153: selective acceptance (ships OFF). Fast-path skips selective.py completely unless HEAD has docs/cascade/selective-acceptance.md.
+_sel_mode="off"; _sel_cat=""; _sel_sig=""; _sel_dig=""; _sel_cnt=0; _sel_exc=0; _sel_saved="unknown"; _sel_reasons=""
+if [[ -f "$ROOT/tests/lib/selective.py" ]] && git -C "$ROOT" cat-file -e HEAD:docs/cascade/selective-acceptance.md 2>/dev/null; then
+  _sel_mode="full"
+  while IFS=$'\t' read -r _sk _sv; do
+    case "${_sk:-}" in
+      MODE) _sel_mode="${_sv:-full}" ;;
+      CAT) _sel_cat="${_sv:-}" ;;
+      SIG) _sel_sig="${_sv:-}" ;;
+      DIG) _sel_dig="${_sv:-}" ;;
+      SEL) _sel_cnt="${_sv:-0}" ;;
+      EXC) _sel_exc="${_sv:-0}" ;;
+      SAVED) _sel_saved="${_sv:-unknown}" ;;
+      REASONS) _sel_reasons="${_sv:-}" ;;
+    esac
+  done < <(python3 -B "$ROOT/tests/lib/selective.py" evaluate --root "$ROOT" --tsv 2>/dev/null || echo "MODE	full")
+fi
 # t151: goal-gated best-effort shadow prediction before the full run (never a gate, zero stdout/stderr, fail-open).
+# t153 C9: skip shadow predict/compare on targeted runs so excluded checks never write invalid missing-result observations.
 _sh_py="$ROOT/tests/lib/shadow_val.py"; _sh_active=0
-if [[ "${BDD_SHADOW:-on}" != off && -z "${CASCADE_HOPSTATE:-}" && -z "${CASCADE_ENVELOPE:-}" && -f "$_sh_py" ]]; then
+if [[ "$_sel_mode" != targeted && "${BDD_SHADOW:-on}" != off && -z "${CASCADE_HOPSTATE:-}" && -z "${CASCADE_ENVELOPE:-}" && -f "$_sh_py" ]]; then
   for _sv in "${validators[@]:-}"; do
     if [[ "$_sv" =~ (^|[[:space:]/])(enforcement|regress)\.sh([[:space:]]|$) ]]; then _sh_active=1; break; fi
   done
@@ -371,9 +389,12 @@ for v in "${validators[@]:-}"; do
   # t81: a validator tests the tree. The pre-edge hop state an autopilot check hands the loop is for the loop's own
   # reads; a validator that inherits it reads that file instead of its own (an enforcement fixture's envelope).
   # t131: the hop itself stays the pre-edge one for this repo's readers (oracle.hop, affected.hop_base), bound to $ROOT.
-  if ( cd "$ROOT" && gate_hop="${CASCADE_HOPSTATE:-${CASCADE_ENVELOPE:-}}" && unset CASCADE_ENVELOPE CASCADE_HOPSTATE && export BDD_LOG_SRC=test \
+  _sel_edge=0
+  if [[ "$_sel_mode" == targeted && "$v" =~ (^|[[:space:]/])(enforcement|regress)\.sh([[:space:]]|$) ]]; then _sel_edge=1; fi
+  if ( cd "$ROOT" && gate_hop="${CASCADE_HOPSTATE:-${CASCADE_ENVELOPE:-}}" && unset CASCADE_ENVELOPE CASCADE_HOPSTATE BDD_SELECTIVE_EDGE && export BDD_LOG_SRC=test \
        && unset CASCADE_GATE_HOP CASCADE_GATE_ROOT \
        && export BDD_LOOP_PASSED="$passed" BDD_LOOP_ROOT="$ROOT" BDD_TELEMETRY_PARENT="$_tel_run" \
+       && { [[ "$_sel_edge" -eq 1 ]] && export BDD_SELECTIVE_EDGE=1 || true; } \
        && { [[ -z "$gate_hop" ]] || export CASCADE_GATE_HOP="$gate_hop" CASCADE_GATE_ROOT="$ROOT"; } && eval "$v" ) >"$log" 2>&1; then   # t103: a goal line is a test
     zt="uninspected"
     [[ "$v" =~ $test_re ]] && zt="$(python3 -B "$ROOT/tests/lib/test_count.py" "$ROOT" "$t0" "$log" "$v" 2>/dev/null || echo 'uninspected the reader failed')"
@@ -426,6 +447,11 @@ done
 
 [[ -n "$goal_note" ]] && echo "$goal_note"
 [[ -n "$dropped_note" ]] && echo "$dropped_note"
+if [[ "$_sel_mode" == targeted ]]; then
+  echo "selective: targeted  category=$_sel_cat  signature=$_sel_sig  selected=$_sel_cnt  excluded=$_sel_exc  est_saved=$_sel_saved  selection_digest=${_sel_dig:0:12}"
+elif [[ "$_sel_mode" == full ]]; then
+  echo "selective: full (${_sel_reasons:-unverified})"
+fi
 echo
 echo "LOOP $k/$n"
 # The fingerprint names this tree: the receipt needs it on n/n, the watchdog on every pass (t84).
@@ -448,7 +474,12 @@ if [[ "$k" -eq "$n" && "$n" -gt 0 ]]; then
     exit 1
   fi
   mkdir -p "$ROOT/.cascade" 2>/dev/null || true
-  printf '%s %s %s\n' "$hop" "$stage" "$fp" > "$ROOT/.cascade/loop-receipt" 2>/dev/null || true
+  if [[ "$_sel_mode" == targeted ]]; then
+    printf '%s %s %s mode=targeted category=%s selection_digest=%s signature=%s\n' "$hop" "$stage" "$fp" "$_sel_cat" "$_sel_dig" "$_sel_sig" > "$ROOT/.cascade/loop-receipt" 2>/dev/null || true
+    python3 -B "$ROOT/tests/lib/selective.py" record-selection --root "$ROOT" --slice "${cur_slice:--}" >/dev/null 2>&1 || true
+  else
+    printf '%s %s %s\n' "$hop" "$stage" "$fp" > "$ROOT/.cascade/loop-receipt" 2>/dev/null || true
+  fi
   python3 -B "$ROOT/tests/lib/decisions.py" "$ROOT" loop "PASS" "LOOP $k/$n on $hop $stage — accept edge unlocked" 2>/dev/null || true
   _tel finish "$ROOT" "$_tel_run" loop "$_tel_head" "${fp:-$_tel_fp0}" "$_tel_slice" pass "$(_tel_diff "$_tel_t0" "$(_tel_ms)")" "$_tel_parent"
   _sh compare --root "$ROOT" --run-id "$_tel_run"

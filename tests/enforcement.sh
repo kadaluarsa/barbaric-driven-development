@@ -147,6 +147,15 @@ layer2() {
 bypass() { python3 -c 'import sys,json; d=json.load(sys.stdin); d["permission_mode"]="bypassPermissions"; print(json.dumps(d))'; }
 _enf_mark
 
+# t153: targeted slice-edge execution ONLY when BDD_SELECTIVE_EDGE=1 AND selective.py re-verifies HEAD signature + T152.
+if [[ "${BDD_SELECTIVE_EDGE:-0}" == "1" && "${_BDD_SEL_INNER:-0}" != "1" && -f "$ROOT/tests/lib/selective.py" ]]; then
+  _sel_enf="$TMP/enforcement_selected.sh"
+  if python3 -B "$ROOT/tests/lib/selective.py" build-enforcement --root "$ROOT" --out "$_sel_enf" 2>/dev/null; then
+    _BDD_SEL_INNER=1 _BDD_SEL_ROOT="$ROOT" bash "$_sel_enf"
+    exit $?
+  fi
+fi
+
 # ---- T8 / T9  git pre-commit: hop guard --------------------------------------
 R="$TMP/t8"; mkrepo "$R" GENERATE 05b
 rc="$(commit_try "$R" src/app.py 'print(1)')"

@@ -504,7 +504,10 @@ def hop_evidence_ok(root: str, hop: str, stage: str, slice_: str = "") -> tuple[
 
     path = os.path.join(root, ".cascade", "loop-receipt")
     try:
-        rhop, rstage, rsha = open(path, encoding="utf-8").read().split()
+        parts = open(path, encoding="utf-8").read().split()
+        if len(parts) < 3:
+            raise ValueError("short receipt")
+        rhop, rstage, rsha = parts[0], parts[1], parts[2]
     except (OSError, ValueError):
         return False, "tests/loop.sh has not reported LOOP n/n for this hop", ""
     if (rhop.upper(), rstage) != (hop.upper(), stage):

@@ -1531,3 +1531,31 @@ and structured usefulness metrics:
   outside `join`'s `nightly-*` glob, shipped by `install.sh --with-nightly` while stripping `pack`).
   Installs without `--with-nightly` retain the full offline CLI and `tests/handover.sh` `GENERATE 05b`
   guidance without growing `.claude/hooks/seam.py` (D1 budget intact).
+
+### Selective acceptance at slice edges (t153)
+
+`bash tests/selective.sh` (`tests/lib/selective.py`) enables targeted slice-edge execution of
+`tests/enforcement.sh` and `tests/regress.sh` inside `tests/loop.sh` **only when separately activated
+by a human**. It **ships switched OFF** (`docs/cascade/selective-acceptance.md` is absent by default):
+with no committed human signature, `tests/loop.sh` skips `selective.py` completely and stays
+byte-identical to pre-T153 (3-token `.cascade/loop-receipt`, zero extra output).
+
+- **Human activation:** commit a dedicated human-signed entry inside an `<EDIT>` block of
+  `docs/cascade/selective-acceptance.md` while `CURRENT_HOP: NONE`:
+  `SELECTIVE_ACCEPT: id=<ID> category=<cat> evidence_digest=<64-hex> expires=<YYYY-MM-DD>`
+  (`docs/cascade/selective-acceptance.md` is a `SIGNATURE` file in `tests/lib/edit_tags.py`, blocked
+  for agents by `.githooks/pre-commit`, `.claude/hooks/hop_guard.py`, Layer 0 CI
+  `tests/selective.sh verify --base`, and local provenance verification in `selective.py evaluate`).
+  Removing the signed line immediately restores full runs.
+- **Targeted slice edge:** active only when the committed signature is valid, non-expired, matches
+  committed `HEAD:docs/cascade/shadow-evidence.jsonl`'s `evidence_digest`, is not suspended, and T152's
+  `val_escalate.decide()` returns `targeted`. Excluded checks print `NOT_RUN` (never `PASS`);
+  slice acceptance tests, affected D# laws, frozen oracle, `mutants.sh`, and T145 `review-exec`
+  always run in full; `.cascade/loop-receipt` records `mode=targeted`, `category`, `selection_digest`,
+  and `signature`; `.cascade/selective-history.jsonl` tracks multi-slice exclusions before merge.
+- **Merge, CI, and nightly stay full:** `tests/barbar.sh`, `.github/workflows/control-line.yml`, and
+  `.github/workflows/nightly.yml` always run full and never accept a targeted receipt as full evidence.
+  If an excluded enforcement or regression check fails at merge, `barbar.sh` refuses the merge,
+  records a real T151 miss and `.cascade/selective-suspensions.jsonl` suspension, and restores full
+  runs (run `bash tests/shadow.sh promote && git commit` for cross-clone durability) until a human
+  resolves the miss (`docs/cascade/shadow-resolutions.md`) and signs a new activation.

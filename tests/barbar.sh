@@ -8,7 +8,7 @@
 set -euo pipefail
 # Git exports GIT_DIR/GIT_WORK_TREE to hooks. Inherited by a script that runs `git init` in a temp dir, they
 # redirect it at the real repo (this once flipped a product to core.bare=true and re-pointed a worktree's HEAD).
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR BDD_SELECTIVE_EDGE
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GATE_ROOT="${BARBAR_ROOT:-$ROOT}"
 cmd="${1:-run}"
@@ -24,6 +24,11 @@ merge_gate() {
   export DSHARP_HARNESS=off
   # t65: and never from the verdict cache — a remembered GREEN is not tree evidence (I18:49, AGENTS rule 6).
   export DSHARP_CACHE=off
+  # t153: merge gate ALWAYS runs full and never accepts a mode=targeted loop receipt as full evidence.
+  unset BDD_SELECTIVE_EDGE
+  if [[ -f "$GATE_ROOT/.cascade/loop-receipt" ]] && grep -q 'mode=targeted' "$GATE_ROOT/.cascade/loop-receipt" 2>/dev/null; then
+    echo "selective: targeted loop receipt ignored at merge gate — full validation required"
+  fi
   local prr="$GATE_ROOT/docs/cascade/11-prr.md"
   local clean=0 ready=0 signed=0 strength_rc=0 audit_out
   # Stage 10 is computed from the tree, never read from prose (I7).
@@ -57,6 +62,10 @@ merge_gate() {
     rg_out="$(bash "$ROOT/tests/regress.sh" --root "$GATE_ROOT" --gate 2>&1)" && rg_ok=1
     echo "$rg_out" | grep -E '^FAIL  ' | sed 's/^FAIL  /  RG FAIL /' || true
     echo "$rg_out" | grep -E '^REGRESS REFUSED' | sed 's/^/  RG /' || true
+    if [[ "$rg_ok" -ne 1 && -f "$ROOT/tests/lib/selective.py" ]]; then
+      printf '%s\n' "$rg_out" > "$TMP/reg.out"
+      if python3 -B "$ROOT/tests/lib/selective.py" check-merge-miss --root "$GATE_ROOT" --reg-log "$TMP/reg.out"; then :; fi
+    fi
     rg_score="$(echo "$rg_out" | grep -E '^REGRESS ' | tail -n 1)"
   else
     echo "  RG REFUSED  tests/regress.sh is missing — the regression suite cannot run"; rg_score="REGRESS missing"
@@ -162,6 +171,9 @@ case "$cmd" in
     # (inside an `if` condition, so a helper that fails cannot stop the gate under set -e)
     if [[ -f "$ROOT/tests/lib/suite_cost.py" ]] && python3 -B "$ROOT/tests/lib/suite_cost.py" "$GATE_ROOT" 2>/dev/null; then :; fi
     if ! BDD_LOG_SRC=test run_farm >"$TMP/farm.out" 2>&1; then
+      if [[ -f "$ROOT/tests/lib/selective.py" && -f "$TMP/enf.out" ]]; then
+        if python3 -B "$ROOT/tests/lib/selective.py" check-merge-miss --root "$GATE_ROOT" --enf-log "$TMP/enf.out"; then :; fi
+      fi
       tail -3 "$TMP/farm.out"
       echo "BARBAR merge REFUSED: farm is not n/n. Fix the farm; do not write product code to fix it."
       exit 2

@@ -20,3 +20,5 @@ evals/fixtures/*/.cascade/
 .cascade/telemetry.tsv
 .cascade/telemetry.lock
 .cascade/shadow/
+.cascade/selective-suspensions.jsonl
+.cascade/selective-history.jsonl

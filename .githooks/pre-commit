@@ -121,6 +121,18 @@ if [[ "$sh_ev_changed" == 1 ]]; then
   fi
 fi
 
+# T153. Schema and <EDIT>-only verification for docs/cascade/selective-acceptance.md before human shortcuts.
+sel_acc_changed=0
+git diff --cached --no-renames --quiet -- docs/cascade/selective-acceptance.md docs/cascade/envelope.md docs/cascade/hop-state.md || sel_acc_changed=$?
+if [[ "$sel_acc_changed" == 1 ]]; then
+  if [[ -f "$ROOT/tests/lib/selective.py" ]]; then
+    if ! result="$(python3 -B "$ROOT/tests/lib/selective.py" verify --root "$ROOT" --staged)"; then
+      echo "${result:-FAIL selective acceptance verification failed}" >&2
+      exit 1
+    fi
+  fi
+fi
+
 # t68: a law may leave force — retired, or its block deleted — inside an open hop only if it is GREEN. Before the
 # human key on purpose: dropping a failing law to turn a gate green is I18 whoever does it. The merge gate re-proves
 # it from git (tests/retirements.sh), so --no-verify does not get around it either.

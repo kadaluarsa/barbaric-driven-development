@@ -21,6 +21,8 @@ jobs:
         run: bash tests/diverge.sh
       - name: Law discovery decisions (t143)
         run: bash tests/discovery.sh verify --base "${{ github.event.pull_request.base.sha || github.event.before }}"
+      - name: Selective acceptance signatures (t153)
+        run: bash tests/selective.sh verify --base "${{ github.event.pull_request.base.sha || github.event.before }}"
       - name: I17 Dune bar T1–T7
         run: bash tests/i17_dune.sh
       # t121: the farm runs tests/control-line.sh, tests/lint.sh, tests/i17_dune.sh and tests/enforcement.sh
@@ -29,6 +31,9 @@ jobs:
         run: ls tests/control-line.sh tests/lint.sh tests/i17_dune.sh tests/enforcement.sh
       - name: /barbar farm
         run: bash tests/barbar.sh
+      - name: Report selective acceptance miss on failure (t153, read-only)
+        if: failure()
+        run: bash tests/selective.sh report-ci-miss --kind enforcement
   # t78: accepted slices' tests (docs/cascade/regress.md) on every PR, with the merge gate's rules. Lines ending in
   # `# gate-only` (e.g. xcodebuild, which this Linux runner cannot run) are skipped here and run at the merge gate.
   # A separate job, so a slow suite never starves the eval job's 10 minutes.
@@ -67,6 +72,9 @@ jobs:
         run: bash tests/stress/warm_t101.sh "$BDD_T101_GRADLE"
       - name: Regression suite (t78), shard ${{ matrix.shard }} of 4 (t121)
         run: bash tests/regress.sh --gate --ci --shard ${{ matrix.shard }}/4
+      - name: Report selective acceptance miss on regress failure (t153, read-only)
+        if: failure()
+        run: bash tests/selective.sh report-ci-miss --kind regress
       - name: receipt for regress-join
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

@@ -225,3 +225,6 @@ REGRESS: bash tests/ac/t152_validation_escalation.sh
 
 ### t146-law-discovery-history
 REGRESS: bash tests/ac/t146_law_discovery_history.sh
+
+### t147-law-discovery-nightly
+REGRESS: bash tests/ac/t147_law_discovery_nightly.sh

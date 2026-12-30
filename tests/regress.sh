@@ -108,7 +108,13 @@ _reg_slice="$(bash -c 'cd "$2" && . "$1/lib/cascade.sh" 2>/dev/null && cascade_s
 _reg_parent="${BDD_TELEMETRY_PARENT:--}"
 _reg_tel start "$ROOT" "$_reg_run" regress "$_reg_head" "$_reg_fp" "$_reg_slice" "$_reg_parent"
 
-k=0; n=0; skipped=0; ingoal=0; i=-1; p=-1
+# t153: selective exclusion ONLY in work mode (never --gate, --ci, --shard, --join) when re-verified from committed HEAD.
+_sel_exc_reg=""
+if [[ "$MODE" == work && -z "$SN" && "${BDD_SELECTIVE_EDGE:-0}" == "1" && -f "$HERE/lib/selective.py" ]]; then
+  _sel_exc_reg="$(python3 -B "$HERE/lib/selective.py" selected-regress --root "$ROOT" 2>/dev/null || true)"
+fi
+
+k=0; n=0; skipped=0; ingoal=0; sel_excl=0; i=-1; p=-1
 for l in "${lines[@]:-}"; do
   p=$((p + 1))
   [[ -z "$l" ]] && continue
@@ -122,6 +128,9 @@ for l in "${lines[@]:-}"; do
   if [[ -n "$done_here" ]] && grep -qxF -- "$l" <<<"$done_here"; then
     _reg_tel record "$ROOT" "$_reg_run" regress "$_reg_head" "$_reg_fp" "$_reg_slice" "$l" pass 0 in-goal "$_reg_parent"
     echo "SKIP  in goal  $l"; ingoal=$((ingoal + 1)); continue
+  fi
+  if [[ -n "$_sel_exc_reg" ]] && grep -qxF -- "$l" <<<"$_sel_exc_reg"; then
+    echo "NOT_RUN  excluded  $l"; sel_excl=$((sel_excl + 1)); continue
   fi
   n=$((n + 1))
   log=/dev/null; [[ -n "$LOGDIR" ]] && log="$LOGDIR/$i.log"
@@ -145,5 +154,6 @@ _reg_fin="fail"; [[ "$k" -eq "$n" ]] && _reg_fin="pass"
 _reg_tel finish "$ROOT" "$_reg_run" regress "$_reg_head" "$_reg_fp" "$_reg_slice" "$_reg_fin" "$(_reg_diff "$_reg_t0" "$(_reg_ms)")" "$_reg_parent"
 note=""; [[ "$has_test_lines" -eq 1 && "$uninsp" -gt 0 ]] && note=" ($uninsp not inspected)"
 [[ "$ingoal" -gt 0 ]] && note=" ($ingoal in goal, passed earlier in this loop)$note"
+[[ "$sel_excl" -gt 0 ]] && note=" ($sel_excl excluded by selective acceptance)$note"
 if [[ "$skipped" -gt 0 ]]; then echo "REGRESS $k/$n ($skipped gate-only, not run here)$note"; else echo "REGRESS $k/$n$note"; fi
 [[ "$k" -eq "$n" ]]

@@ -7,12 +7,14 @@ trap 'chmod -R u+w "$TMP" 2>/dev/null || true; rm -rf "$TMP"' EXIT
 
 python3 -B - "$ROOT" "$TMP" <<'PY'
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(sys.argv[1])
@@ -22,7 +24,7 @@ BASELINE_MAIN = "cc59ed4"
 BASE_ENV = os.environ.copy()
 for k in list(BASE_ENV):
     if k.startswith(("GIT_", "CASCADE_", "BDD_FORCE_FULL", "BDD_TARGETED", "BDD_SKIP_ESCALATE",
-                     "BDD_SHADOW", "BDD_SELECTIVE_EDGE", "BDD_MUTANT_RUN")):
+                     "BDD_SHADOW", "BDD_SELECTIVE_EDGE", "BDD_MUTANT_RUN", "BDD_STUB_SELECT_FILE")):
         BASE_ENV.pop(k, None)
 BASE_ENV.update({
     "GIT_AUTHOR_NAME": "t",
@@ -52,13 +54,22 @@ def run(cmd, cwd, env=None, ok=True, needle=None):
 
 
 def gcommit(repo: Path, msg: str):
+    if not (repo / ".git").is_dir():
+        sys.exit(f"FAIL safety: refusing to commit in non-independent repo {repo}")
     run(["git", "add", "-A"], repo)
     run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", msg], repo)
 
 
-def sel_json(repo: Path, extra=None) -> dict:
-    _, out, _ = run([sys.executable, "-B", str(repo / "tests/lib/test_select.py"), "--root", str(repo), "--json"] + (extra or []), repo)
+def sel_json(repo: Path, extra=None, script: Path | None = None, env=None) -> dict:
+    sc = script or (repo / "tests/lib/test_select.py")
+    _, out, _ = run([sys.executable, "-B", str(sc), "--root", str(repo), "--json"] + (extra or []), repo, env=env)
     return json.loads(out)
+
+
+def compute_payload_digest(obj: dict) -> str:
+    keys = ("version", "base", "mode", "unproven", "category", "changed", "unmapped", "enforcement_blocks", "items", "summary")
+    body = {k: obj[k] for k in keys}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 def copy_external_lib(name: str) -> Path:
@@ -69,7 +80,32 @@ def copy_external_lib(name: str) -> Path:
     return dst
 
 
-def make_syn_repo(name: str) -> Path:
+def mutate_once(path: Path, anchor: str, replacement: str, label: str):
+    src = path.read_text(encoding="utf-8")
+    cnt = src.count(anchor)
+    if cnt != 1:
+        sys.exit(f"FAIL {label} expected exactly 1 occurrence of anchor {anchor!r} in {path.name}, found {cnt}")
+    path.write_text(src.replace(anchor, replacement, 1), encoding="utf-8")
+
+
+def make_pack_copy(name: str) -> Path:
+    """Isolated copy of pack repo with its own .git directory (safe from linked-worktree metadata hazard, C3)."""
+    dst = TMP / name
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(ROOT, dst, ignore=shutil.ignore_patterns(".git", ".cascade", ".worktrees", "__pycache__"))
+    run(["git", "init", "-q"], dst)
+    run(["git", "symbolic-ref", "HEAD", "refs/heads/main"], dst)
+    if not (dst / ".git").is_dir():
+        sys.exit(f"FAIL C3 pack copy {dst} does not have isolated .git directory")
+    (dst / "docs/cascade/hop-state.md").write_text("CURRENT_HOP: NONE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: none\n", encoding="utf-8")
+    gcommit(dst, "pack snapshot")
+    (dst / "docs/cascade/hop-state.md").write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: s-pack\n", encoding="utf-8")
+    gcommit(dst, "open s-pack")
+    return dst
+
+
+def make_syn_repo(name: str, with_stub_hook: bool = False) -> Path:
     r = TMP / name
     if r.exists():
         shutil.rmtree(r)
@@ -77,17 +113,28 @@ def make_syn_repo(name: str) -> Path:
     run(["git", "init", "-q"], r)
     run(["git", "symbolic-ref", "HEAD", "refs/heads/main"], r)
     shutil.copytree(ROOT / "tests/lib", r / "tests/lib")
+    if with_stub_hook:
+        ts = r / "tests/lib/test_select.py"
+        orig = ts.read_text(encoding="utf-8")
+        hook = (
+            "import os as _bdd_os, sys as _bdd_sys\n"
+            "if _bdd_os.environ.get('BDD_STUB_SELECT_FILE'):\n"
+            "    _bdd_sys.stdout.write(open(_bdd_os.environ['BDD_STUB_SELECT_FILE'], encoding='utf-8').read())\n"
+            "    raise SystemExit(0)\n"
+        )
+        lines = orig.splitlines(True)
+        ins = 1 if lines and lines[0].startswith("#!") else 0
+        while ins < len(lines) and (lines[ins].startswith(('"""', "from __future__", "#")) or not lines[ins].strip()):
+            ins += 1
+        lines.insert(ins, hook)
+        ts.write_text("".join(lines), encoding="utf-8")
     for s in ("select.sh", "shadow.sh", "val_escalate.sh", "selective.sh"):
         shutil.copy2(ROOT / "tests" / s, r / "tests" / s)
-    (r / "docs/cascade/laws").mkdir(parents=True)
-    (r / "docs/notes").mkdir(parents=True)
-    (r / "src/billing").mkdir(parents=True)
-    (r / "src/auth").mkdir(parents=True)
-    (r / "src/common").mkdir(parents=True)
-    (r / ".claude/hooks").mkdir(parents=True)
-    (r / "tests/ac").mkdir(parents=True)
+    for d in ("docs/cascade/laws", "docs/notes", "src/billing", "src/auth", "src/common",
+              "src/features/billing", "src/features/auth", ".claude/hooks", "tests/ac"):
+        (r / d).mkdir(parents=True, exist_ok=True)
     (r / "docs/cascade/envelope.md").write_text("# Envelope\n\n<EDIT>\n</EDIT>\n", encoding="utf-8")
-    (r / "docs/cascade/hop-state.md").write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: s-syn\n", encoding="utf-8")
+    (r / "docs/cascade/hop-state.md").write_text("CURRENT_HOP: NONE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: none\n", encoding="utf-8")
     (r / "docs/cascade/goal.md").write_text("# Goal\n", encoding="utf-8")
     (r / "docs/notes/readme.md").write_text("# Inert note\n", encoding="utf-8")
     (r / "LICENSE").write_text("MIT\n", encoding="utf-8")
@@ -96,10 +143,22 @@ def make_syn_repo(name: str) -> Path:
     (r / "src/billing/ledger.py").write_text("L = 1\n", encoding="utf-8")
     (r / "src/auth/login.py").write_text("A = 1\n", encoding="utf-8")
     (r / "src/common/util.py").write_text("U = 1\n", encoding="utf-8")
+    (r / "src/features/billing/a.py").write_text("FB = 1\n", encoding="utf-8")
+    (r / "src/features/auth/b.py").write_text("FA = 1\n", encoding="utf-8")
     (r / "tests/test_billing.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+    (r / "tests/test_auth.py").write_text("def test_auth(): pass\n", encoding="utf-8")
     (r / ".claude/hooks/helper_h.py").write_text("H = 1\n", encoding="utf-8")
-    (r / ".claude/hooks/consumer_h.py").write_text("import helper_h\n", encoding="utf-8")
-    (r / "tests/lib/good_mod.py").write_text("import helper_h\nX = 1\n", encoding="utf-8")
+    (r / ".claude/hooks/consumer_h.py").write_text("from . import helper_h\n", encoding="utf-8")
+    (r / "tests/lib/leaf_only.py").write_text("LEAF = 1\n", encoding="utf-8")
+    (r / "tests/lib/mid_del.py").write_text("import leaf_only\nMID = 1\n", encoding="utf-8")
+    (r / "tests/lib/entry_del.py").write_text("import mid_del\nENT = 1\n", encoding="utf-8")
+    (r / "tests/lib/sh_consumer.sh").write_text(
+        "#!/usr/bin/env bash\n"
+        "# references real USAGE.md and synthetic fixture path tests/ac/nonexistent_fixture.sh\n"
+        "grep -q Usage USAGE.md\n"
+        "echo tests/ac/nonexistent_fixture.sh >/dev/null\n",
+        encoding="utf-8",
+    )
     (r / "tests/ac/reg_a.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     (r / "tests/ac/reg_b.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     (r / "docs/cascade/regress.md").write_text(
@@ -113,9 +172,12 @@ def make_syn_repo(name: str) -> Path:
         "fail=0\n"
         't() { echo "PASS  $1  $3"; }\n'
         "# ---- T1 / T2  shared pair ----\n"
-        "echo ran_pair >> \"$ROOT/.sent_pair\"\n"
-        't T1 1 "pair one"\n'
-        't T2 1 "pair two"\n'
+        "if true; then\n"
+        "  echo ran_pair >> \"$ROOT/.sent_pair\"\n"
+        '  t T1 1 "pair one"\n'
+        "  # ---- T2  indented subheader inside conditional ----\n"
+        '  t T2 1 "pair two"\n'
+        "fi\n"
         "# ---- T3  isolated check ----\n"
         "echo ran_t3 >> \"$ROOT/.sent_t3\"\n"
         't T3 1 "isolated three"\n'
@@ -127,8 +189,8 @@ def make_syn_repo(name: str) -> Path:
         "version": 1,
         "header_deps": [],
         "helpers": {},
-        "shared_groups": [],
-        "install_payload": [],
+        "shared_groups": [["T1", "T2"]],
+        "install_payload": ["tests/*", "tests/lib/", "USAGE.md"],
         "enforcement": {
             "T1": {"complete": True, "deps": ["src/billing/ledger.py"], "after": []},
             "T2": {"complete": True, "deps": ["src/auth/login.py"], "after": []},
@@ -140,15 +202,17 @@ def make_syn_repo(name: str) -> Path:
         },
     }
     (r / "tests/lib/select_deps.json").write_text(json.dumps(deps, indent=2) + "\n", encoding="utf-8")
-    gcommit(r, "init syn")
+    gcommit(r, "init base")
+    (r / "docs/cascade/hop-state.md").write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: s-syn\n", encoding="utf-8")
+    gcommit(r, "open s-syn")
     return r
 
 
 # =============================================================================
-# AC1 (F01): Exact inventory equality between regress.md / enforcement.sh and
-#            select_deps.json in pack + lint.sh / --check-inventory guard (+ red twin)
+# AC1 (F01): Exact inventory equality (isolated missing/extra/incomplete/group/payload),
+#            pack-repo lint.sh guard (fails on deleted map, skips product repo) + red twin
 # =============================================================================
-# 1a. Live pack passes --check-inventory and has all T146/T147/T150/T151/T152/T153 entries
+# 1a. Live pack passes --check-inventory and has complete entries for t146, t147, t150-t153, and t155!
 run([sys.executable, "-B", str(ROOT / "tests/lib/test_select.py"), "--root", str(ROOT), "--check-inventory"], ROOT, needle="INVENTORY ok")
 pack_deps = json.loads((ROOT / "tests/lib/select_deps.json").read_text(encoding="utf-8"))
 for req_cmd in (
@@ -158,71 +222,125 @@ for req_cmd in (
     "bash tests/ac/t151_shadow_validation.sh",
     "bash tests/ac/t152_validation_escalation.sh",
     "bash tests/ac/t153_selective_acceptance.sh",
+    "bash tests/ac/t155_shadow_escalation_hardening.sh",
 ):
     rec = pack_deps["regress"].get(req_cmd)
     if not isinstance(rec, dict) or rec.get("complete") is not True:
         sys.exit(f"FAIL AC1a select_deps.json missing complete entry for {req_cmd}: {rec}")
 
-# 1b. Drift in regress.md (missing record in select_deps.json) fails --check-inventory AND real tests/lint.sh!
+# 1b. Isolated single-defect inventory rejections (C10)
 r1 = make_syn_repo("ac1_inv")
-(r1 / "docs/cascade/regress.md").write_text(
-    (r1 / "docs/cascade/regress.md").read_text(encoding="utf-8") + "REGRESS: bash tests/ac/reg_new.sh\n",
-    encoding="utf-8",
-)
-_, inv_out, inv_err = run([sys.executable, "-B", str(r1 / "tests/lib/test_select.py"), "--root", str(r1), "--check-inventory"], r1, ok=False)
-if "reg_new.sh" not in (inv_out + inv_err) or "missing" not in (inv_out + inv_err).lower():
-    sys.exit(f"FAIL AC1b --check-inventory did not report missing regress entry reg_new.sh:\n{inv_out}\n{inv_err}")
-# Also verify extra stale record fails --check-inventory
-deps1_extra = json.loads((r1 / "tests/lib/select_deps.json").read_text(encoding="utf-8"))
-deps1_extra["regress"]["bash tests/ac/stale_ghost.sh"] = {"complete": True, "entry": "tests/ac/stale_ghost.sh", "deps": ["tests/ac/stale_ghost.sh"]}
-(r1 / "tests/lib/select_deps.json").write_text(json.dumps(deps1_extra, indent=2) + "\n", encoding="utf-8")
-_, inv_e_out, inv_e_err = run([sys.executable, "-B", str(r1 / "tests/lib/test_select.py"), "--root", str(r1), "--check-inventory"], r1, ok=False)
-if "stale_ghost.sh" not in (inv_e_out + inv_e_err):
-    sys.exit(f"FAIL AC1b --check-inventory did not report extra stale regress entry:\n{inv_e_out}\n{inv_e_err}")
-# End-to-end tests/lint.sh check on full pack clone with regress.md drift
-r1_pack = TMP / "ac1_pack_lint"
-shutil.copytree(ROOT, r1_pack, ignore=shutil.ignore_patterns(".cascade", ".worktrees", "__pycache__"))
+run([sys.executable, "-B", str(r1 / "tests/lib/test_select.py"), "--root", str(r1), "--check-inventory"], r1, needle="INVENTORY ok")
+orig_reg = (r1 / "docs/cascade/regress.md").read_text(encoding="utf-8")
+orig_deps_txt = (r1 / "tests/lib/select_deps.json").read_text(encoding="utf-8")
+
+# (i) Missing regress entry ONLY
+(r1 / "docs/cascade/regress.md").write_text(orig_reg + "REGRESS: bash tests/ac/reg_new.sh\n", encoding="utf-8")
+_, o1, e1 = run([sys.executable, "-B", str(r1 / "tests/lib/test_select.py"), "--root", str(r1), "--check-inventory"], r1, ok=False)
+if "reg_new.sh" not in (o1 + e1):
+    sys.exit(f"FAIL AC1b(i) missing regress entry not reported:\n{o1}\n{e1}")
+(r1 / "docs/cascade/regress.md").write_text(orig_reg, encoding="utf-8")
+
+# (ii) Extra stale regress entry ONLY
+d = json.loads(orig_deps_txt)
+d["regress"]["bash tests/ac/stale_ghost.sh"] = {"complete": True, "entry": "tests/ac/stale_ghost.sh", "deps": ["tests/ac/stale_ghost.sh"]}
+(r1 / "tests/lib/select_deps.json").write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
+_, o2, e2 = run([sys.executable, "-B", str(r1 / "tests/lib/test_select.py"), "--root", str(r1), "--check-inventory"], r1, ok=False)
+if "stale_ghost.sh" not in (o2 + e2):
+    sys.exit(f"FAIL AC1b(ii) extra stale regress entry not reported:\n{o2}\n{e2}")
+
+# (iii) Missing enforcement entry ONLY
+d = json.loads(orig_deps_txt)
+del d["enforcement"]["T3"]
+(r1 / "tests/lib/select_deps.json").write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
+_, o3, e3 = run([sys.executable, "-B", str(r1 / "tests/lib/test_select.py"), "--root", str(r1), "--check-inventory"], r1, ok=False)
+if "T3" not in (o3 + e3):
+    sys.exit(f"FAIL AC1b(iii) missing enforcement entry T3 not reported:\n{o3}\n{e3}")
+
+# (iv) Extra enforcement entry ONLY
+d = json.loads(orig_deps_txt)
+d["enforcement"]["T999"] = {"complete": True, "deps": [], "after": []}
+(r1 / "tests/lib/select_deps.json").write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
+_, o4, e4 = run([sys.executable, "-B", str(r1 / "tests/lib/test_select.py"), "--root", str(r1), "--check-inventory"], r1, ok=False)
+if "T999" not in (o4 + e4):
+    sys.exit(f"FAIL AC1b(iv) extra enforcement entry T999 not reported:\n{o4}\n{e4}")
+
+# (v) Incomplete record ONLY
+d = json.loads(orig_deps_txt)
+d["enforcement"]["T3"]["complete"] = False
+(r1 / "tests/lib/select_deps.json").write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
+run([sys.executable, "-B", str(r1 / "tests/lib/test_select.py"), "--root", str(r1), "--check-inventory"], r1, ok=False, needle="T3")
+
+# (vi) Invalid shared_groups member ONLY
+d = json.loads(orig_deps_txt)
+d["shared_groups"].append(["T1", "T888"])
+(r1 / "tests/lib/select_deps.json").write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
+run([sys.executable, "-B", str(r1 / "tests/lib/test_select.py"), "--root", str(r1), "--check-inventory"], r1, ok=False, needle="T888")
+
+# (vii) Non-existent install_payload path ONLY
+d = json.loads(orig_deps_txt)
+d["install_payload"].append("does/not/exist.md")
+(r1 / "tests/lib/select_deps.json").write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
+run([sys.executable, "-B", str(r1 / "tests/lib/test_select.py"), "--root", str(r1), "--check-inventory"], r1, ok=False, needle="does/not/exist.md")
+(r1 / "tests/lib/select_deps.json").write_text(orig_deps_txt, encoding="utf-8")
+
+# 1c. End-to-end tests/lint.sh on isolated pack copy (C3, C9):
+#     (i) regress drift fails lint.sh, (ii) deleted select_deps.json fails lint.sh, (iii) product repo with own install.sh skips check
+r1_pack = make_pack_copy("ac1_pack_lint")
 (r1_pack / "docs/cascade/regress.md").write_text(
     (r1_pack / "docs/cascade/regress.md").read_text(encoding="utf-8") + "\nREGRESS: bash tests/ac/fake_drift.sh\n",
     encoding="utf-8",
 )
-_, l_out, l_err = run(["bash", "tests/lint.sh"], r1_pack, ok=False)
-if "fake_drift.sh" not in (l_out + l_err):
-    sys.exit(f"FAIL AC1b tests/lint.sh did not fail on regress.md drift fake_drift.sh:\n{l_out}\n{l_err}")
+run(["bash", "tests/lint.sh"], r1_pack, ok=False, needle="fake_drift.sh")
+run(["git", "checkout", "--", "docs/cascade/regress.md"], r1_pack)
 
-# 1c. External red twin: removing a regress record from select_deps.json without --check-inventory check would pass silently
+(r1_pack / "tests/lib/select_deps.json").unlink()
+run(["bash", "tests/lint.sh"], r1_pack, ok=False)
+run(["git", "checkout", "--", "tests/lib/select_deps.json"], r1_pack)
+
+r1_prod = make_syn_repo("ac1_prod_own_install")
+shutil.copy2(ROOT / "tests/lint.sh", r1_prod / "tests/lint.sh")
+shutil.copy2(ROOT / "tests/lib/workflow_yaml.sh", r1_prod / "tests/lib/workflow_yaml.sh")
+shutil.copy2(ROOT / "tests/lib/briefs.py", r1_prod / "tests/lib/briefs.py")
+shutil.copy2(ROOT / "tests/lib/laws.py", r1_prod / "tests/lib/laws.py")
+(r1_prod / "install.sh").write_text("#!/usr/bin/env bash\necho product installer\n", encoding="utf-8")
+(r1_prod / "docs/cascade/regress.md").write_text("REGRESS: echo product-only-test\n", encoding="utf-8")
+run(["bash", "tests/lint.sh"], r1_prod, ok=True, needle="LINT clean")
+
+# 1d. External red twin (C24): unmutated external control rejects drift; mutated external copy passes silently
+(r1 / "docs/cascade/regress.md").write_text(orig_reg + "REGRESS: bash tests/ac/reg_new.sh\n", encoding="utf-8")
 tw1_lib = copy_external_lib("tw1_lib")
 ts1 = tw1_lib / "test_select.py"
-ts1_src = ts1.read_text(encoding="utf-8")
-ts1_mut = ts1_src.replace("return 1 if errs else 0", "return 0")
-if ts1_mut == ts1_src:
-    sys.exit("FAIL AC1c red-twin anchor `return 1 if errs else 0` not found in test_select.py")
-ts1.write_text(ts1_mut, encoding="utf-8")
+run([sys.executable, "-B", str(ts1), "--root", str(r1), "--check-inventory"], r1, ok=False, needle="reg_new.sh")
+mutate_once(ts1, "return 1 if errs else 0", "return 0", "AC1d")
 run([sys.executable, "-B", str(ts1), "--root", str(r1), "--check-inventory"], r1, ok=True)
-print("PASS  AC1  F01 exact inventory equality in pack, --check-inventory & lint.sh guard + external red twin")
+print("PASS  AC1  F01 exact inventory equality, pack-repo lint.sh guard (incl. missing map & product repo) + external red twin")
 
 
 # =============================================================================
-# AC2 (F02): USAGE.md, .gitignore, and missing install.sh payload files mapped;
-#            no blanket doc exemption for operational docs/config (+ red twin)
+# AC2 (F02): Complete install_payload (incl. envelope.md), USAGE.md/.gitignore edges,
+#            wildcard payload exclusion (C11), fixture-path hygiene (C12), no blanket doc exemption + red twin
 # =============================================================================
-# 2a. install_payload includes all 5 previously missing shipped files
+# 2a. install_payload includes ALL 11 newly required shipped files (C13)
 payload = set(pack_deps.get("install_payload", []))
 for must_have in (
+    "docs/cascade/envelope.md",
     ".github/workflows/nightly.yml",
     "docs/cascade/mutation-types.md",
     "docs/cascade/skill-binding.md",
     ".claude/settings.json",
     "opencode.jsonc",
+    "docs/cascade/laws/README.md",
+    ".github/copilot-instructions.md",
+    ".cursor/rules/cascade.mdc",
+    "CLAUDE.md",
+    "GEMINI.md",
 ):
     if must_have not in payload:
         sys.exit(f"FAIL AC2a select_deps.json install_payload missing {must_have}")
 
-# 2b. Editing USAGE.md selects t145 and t149; editing .gitignore selects t149 (pack repo via temp clone)
-r2p = TMP / "ac2_pack"
-shutil.copytree(ROOT, r2p, ignore=shutil.ignore_patterns(".cascade", ".worktrees", "__pycache__"))
-(r2p / "docs/cascade/hop-state.md").write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: s-doc\n", encoding="utf-8")
-gcommit(r2p, "open s-doc")
+# 2b. Isolated pack copy (C3): USAGE.md selects t145 & t149; .gitignore selects t149; nightly.yml selects T34 (install.sh)
+r2p = make_pack_copy("ac2_pack")
 
 (r2p / "USAGE.md").write_text((r2p / "USAGE.md").read_text(encoding="utf-8") + "\n<!-- edit -->\n", encoding="utf-8")
 j2_u = sel_json(r2p)
@@ -231,7 +349,7 @@ for cmd in ("bash tests/ac/t145_discovery_execution.sh", "bash tests/ac/t149_val
     if by_u[("regress", cmd)]["status"] != "selected":
         sys.exit(f"FAIL AC2b editing USAGE.md did not select {cmd}: {by_u[('regress', cmd)]}")
 if j2_u["category"] == "docs-only":
-    sys.exit(f"FAIL AC2b editing USAGE.md was falsely classified as docs-only: {j2_u['category']}")
+    sys.exit(f"FAIL AC2b editing USAGE.md falsely classified docs-only: {j2_u['category']}")
 run(["git", "checkout", "--", "USAGE.md"], r2p)
 
 (r2p / ".gitignore").write_text((r2p / ".gitignore").read_text(encoding="utf-8") + "\n# edit\n", encoding="utf-8")
@@ -240,106 +358,149 @@ by_g = {(it["kind"], it["id"]): it for it in j2_g["items"]}
 if by_g[("regress", "bash tests/ac/t149_validator_runtime_telemetry.sh")]["status"] != "selected":
     sys.exit(f"FAIL AC2b editing .gitignore did not select t149: {by_g[('regress', 'bash tests/ac/t149_validator_runtime_telemetry.sh')]}")
 if j2_g["category"] == "docs-only":
-    sys.exit(f"FAIL AC2b editing .gitignore was falsely classified as docs-only: {j2_g['category']}")
+    sys.exit(f"FAIL AC2b editing .gitignore falsely classified docs-only: {j2_g['category']}")
 run(["git", "checkout", "--", ".gitignore"], r2p)
 
-# 2c. Unmapped USAGE.md or .gitignore in a repo without edges MUST emit UNMAPPED (no blanket exemption!)
-r2s = make_syn_repo("ac2_unmapped_cfg")
+# Payload behavioral check (C13): editing .github/workflows/nightly.yml selects installer-dependent T34!
+(r2p / ".github/workflows/nightly.yml").write_text(
+    (r2p / ".github/workflows/nightly.yml").read_text(encoding="utf-8") + "\n# edit\n",
+    encoding="utf-8",
+)
+j2_n = sel_json(r2p)
+by_n = {(it["kind"], it["id"]): it for it in j2_n["items"]}
+if by_n[("enforcement", "T34")]["status"] != "selected":
+    sys.exit(f"FAIL AC2b editing .github/workflows/nightly.yml did not select installer check T34: {by_n[('enforcement', 'T34')]}")
+run(["git", "checkout", "--", ".github/workflows/nightly.yml"], r2p)
+
+# 2c. Wildcard payload (`tests/*`) + shell consumer referencing real USAGE.md & synthetic fixture path (C11, C12):
+r2s = make_syn_repo("ac2_wild_and_doc")
+d2 = json.loads((r2s / "tests/lib/select_deps.json").read_text(encoding="utf-8"))
+d2["install_payload"] = ["tests/*", "tests/lib/"]
+d2["enforcement"]["T3"]["deps"] = ["install.sh", "tests/lib/sh_consumer.sh"]
+(r2s / "install.sh").write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
+(r2s / "tests/lib/select_deps.json").write_text(json.dumps(d2, indent=2) + "\n", encoding="utf-8")
+gcommit(r2s, "wire T3 to install.sh and sh_consumer.sh")
+# Unrelated change to src/billing/ledger.py -> T3 MUST stay excluded (NOT unknown from tests/* or synthetic fixture path!)
+(r2s / "src/billing/ledger.py").write_text("L = 2\n", encoding="utf-8")
+j2_rel = sel_json(r2s, extra=["--base", "HEAD"])
+by_rel = {(it["kind"], it["id"]): it for it in j2_rel["items"]}
+if by_rel[("enforcement", "T3")]["status"] != "excluded":
+    sys.exit(f"FAIL AC2c tests/* payload or synthetic fixture path made T3 non-excluded: {by_rel[('enforcement', 'T3')]}")
+run(["git", "checkout", "--", "src/billing/ledger.py"], r2s)
+# Editing USAGE.md -> T3 MUST be selected via indirect edge from sh_consumer.sh!
 (r2s / "USAGE.md").write_text("# Usage changed\n", encoding="utf-8")
-j2s = sel_json(r2s)
-if "USAGE.md" not in j2s["unmapped"] or j2s["summary"]["excluded"] != 0:
-    sys.exit(f"FAIL AC2c unmapped USAGE.md was blanket-exempted instead of UNMAPPED: {j2s}")
+j2_sh = sel_json(r2s, extra=["--base", "HEAD"])
+by_sh = {(it["kind"], it["id"]): it for it in j2_sh["items"]}
+if by_sh[("enforcement", "T3")]["status"] != "selected":
+    sys.exit(f"FAIL AC2c sh_consumer.sh did not extract USAGE.md edge for T3: {by_sh[('enforcement', 'T3')]}")
 run(["git", "checkout", "--", "USAGE.md"], r2s)
 
-# 2d. External red twin: restoring USAGE.md to inert docs suppresses UNMAPPED
+# 2d. Unmapped USAGE.md in repo without edges MUST emit UNMAPPED; external red twin (C24) with control!
+r2u = make_syn_repo("ac2_unmapped_cfg")
+(r2u / "USAGE.md").write_text("# Usage changed\n", encoding="utf-8")
 tw2_lib = copy_external_lib("tw2_lib")
 ts2 = tw2_lib / "test_select.py"
-ts2_src = ts2.read_text(encoding="utf-8")
-ts2_mut = ts2_src.replace('INERT_DOC_FILES = {"LICENSE"}', 'INERT_DOC_FILES = {"LICENSE", "USAGE.md"}')
-if ts2_mut == ts2_src:
-    sys.exit("FAIL AC2d red-twin anchor `INERT_DOC_FILES = {\"LICENSE\"}` not found in test_select.py")
-ts2.write_text(ts2_mut, encoding="utf-8")
-(r2s / "USAGE.md").write_text("# Usage changed\n", encoding="utf-8")
-_, out_tw2, _ = run([sys.executable, "-B", str(ts2), "--root", str(r2s), "--json"], r2s)
-if "USAGE.md" in json.loads(out_tw2)["unmapped"]:
-    sys.exit("FAIL AC2d red twin still emitted UNMAPPED USAGE.md when USAGE.md added to INERT_DOC_FILES")
-print("PASS  AC2  F02 USAGE.md/.gitignore/install_payload edges, no blanket doc exemption & external red twin")
+j2_ctrl = sel_json(r2u, script=ts2)
+if j2_ctrl["mode"] != "diff" or "USAGE.md" not in j2_ctrl["unmapped"] or j2_ctrl["summary"]["excluded"] != 0:
+    sys.exit(f"FAIL AC2d unmutated control did not mark unmapped USAGE.md: {j2_ctrl}")
+mutate_once(ts2, 'INERT_DOC_FILES = {"LICENSE"}', 'INERT_DOC_FILES = {"LICENSE", "USAGE.md"}', "AC2d")
+j2_mut = sel_json(r2u, script=ts2)
+if j2_mut["mode"] != "diff" or j2_mut["unmapped"] != [] or j2_mut["category"] != "docs-only":
+    sys.exit(f"FAIL AC2d red twin did not falsely classify USAGE.md as inert docs-only: {j2_mut}")
+print("PASS  AC2  F02 install_payload/USAGE/.gitignore edges, wildcard & fixture hygiene, no blanket doc skip + external red twin")
 
 
 # =============================================================================
-# AC3 (F03): Preserve leading dot on .claude/... imports, base-snapshot deleted-dep
-#            resolution, missing & syntax-error deps propagate as unknown (+ red twin)
+# AC3 (F03): Hidden .claude/... relative/direct imports, SyntaxError/missing dep -> unknown,
+#            true base-snapshot deleted-dep edge traversal (worktree & A..B), external red twins
 # =============================================================================
 r3 = make_syn_repo("ac3_f03")
 
-# 3a. Editing .claude/hooks/helper_h.py MUST select T3 via indirect Python import from .claude/hooks/consumer_h.py!
+# 3a. Editing .claude/hooks/helper_h.py MUST select T3 via relative `from . import helper_h` in .claude/hooks/consumer_h.py! (C14)
 (r3 / ".claude/hooks/helper_h.py").write_text("H = 2\n", encoding="utf-8")
 j3a = sel_json(r3)
 t3_a = next(it for it in j3a["items"] if it["kind"] == "enforcement" and it["id"] == "T3")
 if t3_a["status"] != "selected" or t3_a["reason_type"] != "indirect-dependency":
-    sys.exit(f"FAIL AC3a hidden .claude/hooks/helper_h.py import was broken by lstrip('./'): {t3_a}")
+    sys.exit(f"FAIL AC3a hidden .claude/hooks/helper_h.py relative import failed: {t3_a}")
 run(["git", "checkout", "--", ".claude/hooks/helper_h.py"], r3)
 
-# 3b. SyntaxError in a dependency file MUST mark dependent check `unknown` (never silently empty!)
-(r3 / ".claude/hooks/consumer_h.py").write_text("def broken(:\n", encoding="utf-8")
-j3b = sel_json(r3)
-# Check via another dep pointing to broken file while unrelated file changed
-run(["git", "checkout", "--", ".claude/hooks/consumer_h.py"], r3)
+# 3b. SyntaxError in unchanged transitive dep (pinned as --base HEAD, C6) MUST mark T3 unknown!
 (r3 / ".claude/hooks/helper_h.py").write_text("def broken(:\n", encoding="utf-8")
 gcommit(r3, "commit broken helper_h")
 (r3 / "src/billing/ledger.py").write_text("L = 2\n", encoding="utf-8")
-j3b2 = sel_json(r3)
-t3_b = next(it for it in j3b2["items"] if it["kind"] == "enforcement" and it["id"] == "T3")
+j3b = sel_json(r3, extra=["--base", "HEAD"])
+t3_b = next(it for it in j3b["items"] if it["kind"] == "enforcement" and it["id"] == "T3")
 if t3_b["status"] != "unknown" or "syntax" not in t3_b["reason"].lower():
-    sys.exit(f"FAIL AC3b Python SyntaxError in transitive dep did not mark T3 unknown: {t3_b}")
+    sys.exit(f"FAIL AC3b SyntaxError in unchanged transitive dep did not mark T3 unknown: {t3_b}")
 run(["git", "reset", "--hard", "HEAD~1"], r3)
 
-# 3c. Truly missing dependency file (absent in both base and worktree) MUST mark check `unknown`;
-#     deleted dependency file (present in base, removed in worktree) MUST fall back to base snapshot!
-deps3c = json.loads((r3 / "tests/lib/select_deps.json").read_text(encoding="utf-8"))
-deps3c["enforcement"]["T3"]["deps"] = ["tests/lib/nonexistent_dep.py"]
-(r3 / "tests/lib/select_deps.json").write_text(json.dumps(deps3c, indent=2) + "\n", encoding="utf-8")
+# 3c. Truly missing declared dep AND broken local relative import MUST mark T3 unknown! (C14)
+d3c = json.loads((r3 / "tests/lib/select_deps.json").read_text(encoding="utf-8"))
+d3c["enforcement"]["T3"]["deps"] = ["tests/lib/nonexistent_dep.py"]
+(r3 / "tests/lib/select_deps.json").write_text(json.dumps(d3c, indent=2) + "\n", encoding="utf-8")
 gcommit(r3, "point T3 at missing file")
 (r3 / "src/billing/ledger.py").write_text("L = 2\n", encoding="utf-8")
-j3c = sel_json(r3)
+j3c = sel_json(r3, extra=["--base", "HEAD"])
 t3_c = next(it for it in j3c["items"] if it["kind"] == "enforcement" and it["id"] == "T3")
 if t3_c["status"] != "unknown" or "missing" not in t3_c["reason"].lower():
-    sys.exit(f"FAIL AC3c missing dependency file silently yielded excluded instead of unknown: {t3_c}")
+    sys.exit(f"FAIL AC3c missing declared dep yielded {t3_c} instead of unknown")
 run(["git", "reset", "--hard", "HEAD~1"], r3)
 
-# Deleted intermediate dependency (.claude/hooks/consumer_h.py deleted, .claude/hooks/helper_h.py modified):
-# base-snapshot fallback preserves outgoing edge consumer_h.py -> helper_h.py so T3 is selected (not missing/unknown)!
-run(["git", "rm", "-q", ".claude/hooks/consumer_h.py"], r3)
-(r3 / ".claude/hooks/helper_h.py").write_text("H = 99\n", encoding="utf-8")
-j3c2 = sel_json(r3)
-t3_c2 = next(it for it in j3c2["items"] if it["kind"] == "enforcement" and it["id"] == "T3")
-if t3_c2["status"] != "selected":
-    sys.exit(f"FAIL AC3c deleted dep base-snapshot fallback did not keep T3 selected: {t3_c2}")
-run(["git", "reset", "--hard", "HEAD"], r3)
+(r3 / ".claude/hooks/consumer_h.py").write_text("from . import nonexistent_local_mod\n", encoding="utf-8")
+gcommit(r3, "commit broken relative import")
+(r3 / "src/billing/ledger.py").write_text("L = 2\n", encoding="utf-8")
+j3c_rel = sel_json(r3, extra=["--base", "HEAD"])
+t3_crel = next(it for it in j3c_rel["items"] if it["kind"] == "enforcement" and it["id"] == "T3")
+if t3_crel["status"] != "unknown" or "missing" not in t3_crel["reason"].lower():
+    sys.exit(f"FAIL AC3c broken relative import yielded {t3_crel} instead of unknown")
+run(["git", "reset", "--hard", "HEAD~1"], r3)
 
-# 3d. External red twin: restoring cand.lstrip("./") breaks .claude/hooks/helper_h.py indirect resolution!
+# 3d. True base-snapshot deleted-dep traversal (C5, C14, C15):
+#     T3 depends on surviving tests/lib/entry_del.py -> imports deleted tests/lib/mid_del.py -> imports modified tests/lib/leaf_only.py!
+#     Without base-snapshot fallback, leaf_only.py becomes UNMAPPED and flips unrelated T1 to unknown!
+d3d = json.loads((r3 / "tests/lib/select_deps.json").read_text(encoding="utf-8"))
+d3d["enforcement"]["T3"]["deps"] = ["tests/lib/entry_del.py"]
+(r3 / "tests/lib/select_deps.json").write_text(json.dumps(d3d, indent=2) + "\n", encoding="utf-8")
+gcommit(r3, "wire T3 to entry_del")
+base_del = run(["git", "rev-parse", "HEAD"], r3)[1].strip()
+run(["git", "rm", "-q", "tests/lib/mid_del.py"], r3)
+(r3 / "tests/lib/leaf_only.py").write_text("LEAF = 2\n", encoding="utf-8")
+j3d_wt = sel_json(r3, extra=["--base", base_del])
+by3d = {(it["kind"], it["id"]): it for it in j3d_wt["items"]}
+if "tests/lib/leaf_only.py" in j3d_wt["unmapped"] or by3d[("enforcement", "T3")]["status"] != "selected" or by3d[("enforcement", "T1")]["status"] != "excluded":
+    sys.exit(f"FAIL AC3d worktree deleted-dep base fallback failed: unmapped={j3d_wt['unmapped']} T3={by3d[('enforcement','T3')]} T1={by3d[('enforcement','T1')]}")
+# Also test historical A..B range (C15)
+gcommit(r3, "commit deleted mid_del and modified leaf_only")
+tip_del = run(["git", "rev-parse", "HEAD"], r3)[1].strip()
+j3d_ab = sel_json(r3, extra=["--diff-range", f"{base_del}..{tip_del}"])
+by3d_ab = {(it["kind"], it["id"]): it for it in j3d_ab["items"]}
+if "tests/lib/leaf_only.py" in j3d_ab["unmapped"] or by3d_ab[("enforcement", "T3")]["status"] != "selected" or by3d_ab[("enforcement", "T1")]["status"] != "excluded":
+    sys.exit(f"FAIL AC3d A..B deleted-dep base fallback failed: {j3d_ab}")
+run(["git", "reset", "--hard", "HEAD~2"], r3)
+
+# 3e. External red twin (C24): unmutated control selects T3 via indirect-dependency; restoring cand.lstrip("./") leaves T3 excluded in diff mode!
+(r3 / ".claude/hooks/helper_h.py").write_text("H = 3\n", encoding="utf-8")
 tw3_lib = copy_external_lib("tw3_lib")
 ts3 = tw3_lib / "test_select.py"
-ts3_src = ts3.read_text(encoding="utf-8")
-ts3_mut = ts3_src.replace('cand = cand[2:] if cand.startswith("./") else cand', 'cand = cand.lstrip("./")')
-if ts3_mut == ts3_src:
-    sys.exit('FAIL AC3d red-twin anchor `cand = cand[2:] if cand.startswith("./") else cand` not found in test_select.py')
-ts3.write_text(ts3_mut, encoding="utf-8")
-(r3 / ".claude/hooks/helper_h.py").write_text("H = 3\n", encoding="utf-8")
-_, out_tw3, _ = run([sys.executable, "-B", str(ts3), "--root", str(r3), "--json"], r3)
-t3_tw = next(it for it in json.loads(out_tw3)["items"] if it["kind"] == "enforcement" and it["id"] == "T3")
-if t3_tw["status"] == "selected" and t3_tw["reason_type"] == "indirect-dependency":
-    sys.exit(f"FAIL AC3d red twin still resolved .claude/hooks/ import with lstrip('./'): {t3_tw}")
-print("PASS  AC3  F03 .claude/ hidden-path import, SyntaxError/missing dep -> unknown & external red twin")
+j3_ctrl = sel_json(r3, script=ts3)
+t3_ctrl = next(it for it in j3_ctrl["items"] if it["kind"] == "enforcement" and it["id"] == "T3")
+if j3_ctrl["mode"] != "diff" or t3_ctrl["status"] != "selected" or t3_ctrl["reason_type"] != "indirect-dependency":
+    sys.exit(f"FAIL AC3e unmutated control failed: {t3_ctrl}")
+mutate_once(ts3, 'cand = cand[2:] if cand.startswith("./") else cand', 'cand = cand.lstrip("./")', "AC3e")
+j3_mut = sel_json(r3, script=ts3)
+t3_mut = next(it for it in j3_mut["items"] if it["kind"] == "enforcement" and it["id"] == "T3")
+if j3_mut["mode"] != "diff" or ".claude/hooks/helper_h.py" not in j3_mut["unmapped"] or t3_mut["status"] == "selected":
+    sys.exit(f"FAIL AC3e red twin did not drop .claude/hooks/ import under lstrip('./'): {j3_mut}")
+print("PASS  AC3  F03 .claude/ relative import, SyntaxError/missing -> unknown, worktree & A..B deleted-dep fallback + red twin")
 
 
 # =============================================================================
-# AC4 (F04 & F05): Independent coverage of BOTH rename endpoints, git ls-files rc check,
-#                  and ownership-aware isolated-product classification (+ red twin)
+# AC4 (F04 & F05): Independent rename endpoints, git ls-files & _changed_hunks rc guards,
+#                  ownership-aware isolated-product (incl. deep nesting, cross-owner tests, Gradle & consumer parity) + red twins
 # =============================================================================
 r4 = make_syn_repo("ac4_f04_f05")
 
-# 4a. Renaming mapped src/billing/ledger.py -> unmapped src/unmapped_dest/ledger.py MUST emit UNMAPPED on dest & excluded=0!
+# 4a. Rename mapped -> unmapped emits UNMAPPED on dest & excluded=0
 (r4 / "src/unmapped_dest").mkdir(parents=True)
 run(["git", "mv", "src/billing/ledger.py", "src/unmapped_dest/ledger.py"], r4)
 j4a = sel_json(r4)
@@ -347,197 +508,301 @@ if "src/unmapped_dest/ledger.py" not in j4a["unmapped"] or j4a["summary"]["exclu
     sys.exit(f"FAIL AC4a rename into unmapped destination concealed unmapped dest: {j4a}")
 run(["git", "mv", "src/unmapped_dest/ledger.py", "src/billing/ledger.py"], r4)
 
-# 4b. Ownership-aware classification (F05):
-#   - src/billing/ledger.py + src/auth/login.py -> multi-module (NOT isolated-product!)
+# 4b. Ownership-aware classification + cross-consumer parity (test_select, shadow_val, val_escalate — C16):
+def check_cat_parity(repo: Path, label: str, expected: str):
+    js = sel_json(repo)
+    _, ve_out, _ = run(["bash", "tests/val_escalate.sh", "--root", str(repo), "--json"], repo)
+    je = json.loads(ve_out)
+    rid = f"cat-{label}"
+    run(["bash", "tests/shadow.sh", "predict", "--root", str(repo), "--run-id", rid], repo, needle="SHADOW_PREDICT")
+    jp = json.loads((repo / f".cascade/shadow/pred-{rid}.json").read_text(encoding="utf-8"))
+    cats = (js["category"], je["category"], jp["category"])
+    if cats != (expected, expected, expected):
+        sys.exit(f"FAIL AC4b({label}) expected {expected!r} across (select, escalate, shadow), got {cats}")
+
 (r4 / "src/billing/ledger.py").write_text("L = 2\n", encoding="utf-8")
 (r4 / "src/auth/login.py").write_text("A = 2\n", encoding="utf-8")
-j4_mm = sel_json(r4)
-if j4_mm["category"] != "multi-module":
-    sys.exit(f"FAIL AC4b src/billing/ + src/auth/ misclassified as {j4_mm['category']} (expected multi-module)")
+check_cat_parity(r4, "two_pkgs", "multi-module")
 run(["git", "checkout", "--", "src/billing/ledger.py", "src/auth/login.py"], r4)
 
-#   - src/common/util.py -> NOT isolated-product (shared/common package -> multi-module!)
+(r4 / "src/features/billing/a.py").write_text("FB = 2\n", encoding="utf-8")
+(r4 / "src/features/auth/b.py").write_text("FA = 2\n", encoding="utf-8")
+check_cat_parity(r4, "deep_two_pkgs", "multi-module")
+run(["git", "checkout", "--", "src/features/billing/a.py", "src/features/auth/b.py"], r4)
+
 (r4 / "src/common/util.py").write_text("U = 2\n", encoding="utf-8")
-j4_cm = sel_json(r4)
-if j4_cm["category"] == "isolated-product":
-    sys.exit(f"FAIL AC4b src/common/util.py misclassified as isolated-product: {j4_cm['category']}")
+check_cat_parity(r4, "shared_seg", "multi-module")
 run(["git", "checkout", "--", "src/common/util.py"], r4)
 
-#   - src/billing/ledger.py + tests/test_billing.py -> isolated-product (co-located test allowed!)
 (r4 / "src/billing/ledger.py").write_text("L = 3\n", encoding="utf-8")
 (r4 / "tests/test_billing.py").write_text("def test_ok(): assert True\n", encoding="utf-8")
-j4_co = sel_json(r4)
-if j4_co["category"] != "isolated-product":
-    sys.exit(f"FAIL AC4b src/billing/ + tests/test_billing.py should be isolated-product, got {j4_co['category']}")
+check_cat_parity(r4, "coloc_test", "isolated-product")
 run(["git", "checkout", "--", "src/billing/ledger.py", "tests/test_billing.py"], r4)
 
-#   - docs/cascade/goal.md or .gitignore -> NOT docs-only!
+(r4 / "src/billing/ledger.py").write_text("L = 4\n", encoding="utf-8")
+(r4 / "tests/test_auth.py").write_text("def test_auth(): assert True\n", encoding="utf-8")
+check_cat_parity(r4, "cross_owner_test", "multi-module")
+run(["git", "checkout", "--", "src/billing/ledger.py", "tests/test_auth.py"], r4)
+
 (r4 / "docs/cascade/goal.md").write_text("# Goal changed\n", encoding="utf-8")
-j4_op = sel_json(r4)
-if j4_op["category"] == "docs-only":
-    sys.exit(f"FAIL AC4b operational docs/cascade/goal.md classified as docs-only: {j4_op['category']}")
+check_cat_parity(r4, "op_doc", "multi-module")
 run(["git", "checkout", "--", "docs/cascade/goal.md"], r4)
 
-#   - Truly inert doc (docs/notes/readme.md) -> docs-only!
 (r4 / "docs/notes/readme.md").write_text("# Inert note v2\n", encoding="utf-8")
-j4_in = sel_json(r4)
-if j4_in["category"] != "docs-only":
-    sys.exit(f"FAIL AC4b inert docs/notes/readme.md should be docs-only, got {j4_in['category']}")
+check_cat_parity(r4, "inert_doc", "docs-only")
 run(["git", "checkout", "--", "docs/notes/readme.md"], r4)
 
-# 4c. Non-zero `git ls-files --others` MUST fail closed in BOTH test_select.py and val_escalate.py!
-fake_bin = TMP / "fake_git_bin"
-fake_bin.mkdir()
+# Gradle parity check (C16): single module -> isolated-product, two modules -> multi-module, unowned root file -> multi-module
+r4g = make_syn_repo("ac4_gradle")
+(r4g / "settings.gradle").write_text("include ':app', ':core'\n", encoding="utf-8")
+(r4g / "app/src/main").mkdir(parents=True)
+(r4g / "core/src/main").mkdir(parents=True)
+(r4g / "app/src/main/A.kt").write_text("class A\n", encoding="utf-8")
+(r4g / "core/src/main/C.kt").write_text("class C\n", encoding="utf-8")
+(r4g / "app/src/test").mkdir(parents=True)
+(r4g / "app/src/test/ATest.kt").write_text("class ATest\n", encoding="utf-8")
+gcommit(r4g, "add gradle layout")
+(r4g / "docs/cascade/hop-state.md").write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: s-gr\n", encoding="utf-8")
+gcommit(r4g, "open s-gr")
+(r4g / "app/src/main/A.kt").write_text("class A2\n", encoding="utf-8")
+check_cat_parity(r4g, "gradle_one_mod", "isolated-product")
+(r4g / "core/src/main/C.kt").write_text("class C2\n", encoding="utf-8")
+check_cat_parity(r4g, "gradle_two_mod", "multi-module")
+
+# 4c. Isolated git failure checks: ls-files in test_select, ls-files INDEPENDENTLY in val_escalate._diff_paths (C7),
+#     AND _changed_hunks (`git diff -U0`) failure in test_select (C8)!
 real_git = shutil.which("git")
-fake_git = fake_bin / "git"
-fake_git.write_text(
-    f"#!/usr/bin/env bash\n"
-    f'for a in "$@"; do if [[ "$a" == "ls-files" ]]; then exit 128; fi; done\n'
-    f'exec "{real_git}" "$@"\n',
+fake_ls = TMP / "fake_git_ls"
+fake_ls.mkdir()
+(fake_ls / "git").write_text(
+    f'#!/usr/bin/env bash\nfor a in "$@"; do if [[ "$a" == "ls-files" ]]; then exit 128; fi; done\nexec "{real_git}" "$@"\n',
     encoding="utf-8",
 )
-fake_git.chmod(0o755)
-fail_path_env = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
-_, out4c_sel, _ = run([sys.executable, "-B", str(r4 / "tests/lib/test_select.py"), "--root", str(r4), "--json"], r4, env=fail_path_env)
-j4c_sel = json.loads(out4c_sel)
-if j4c_sel["mode"] != "full" or j4c_sel["summary"]["excluded"] != 0:
-    sys.exit(f"FAIL AC4c test_select.py ignored git ls-files exit 128: {j4c_sel}")
-_, out4c_esc, _ = run(["bash", "tests/val_escalate.sh", "--root", str(r4), "--json"], r4, env=fail_path_env)
-j4c_esc = json.loads(out4c_esc)
-if j4c_esc["decision"] != "full" or "unproven-scope" not in j4c_esc["reasons"]:
-    sys.exit(f"FAIL AC4c val_escalate.py ignored git ls-files exit 128: {j4c_esc}")
+(fake_ls / "git").chmod(0o755)
+env_ls = {"PATH": f"{fake_ls}:{os.environ.get('PATH', '')}"}
 
-# 4d. External red twin: classifying by bare top-level dir (`p.split("/", 1)[0]`) falsely marks src/billing + src/auth isolated-product!
-tw4_lib = copy_external_lib("tw4_lib")
-ts4 = tw4_lib / "test_select.py"
-ts4_src = ts4.read_text(encoding="utf-8")
-ts4_mut = re.sub(r"def _owner_key\(path: str\) -> str:.*?\n\n", 'def _owner_key(path: str) -> str:\n    return path.split("/", 1)[0]\n\n\n', ts4_src, flags=re.S)
-if ts4_mut == ts4_src:
-    sys.exit("FAIL AC4d red-twin anchor `def _owner_key(path: str) -> str:` not found in test_select.py")
-ts4.write_text(ts4_mut, encoding="utf-8")
+j4c_sel = sel_json(r4, env=env_ls)
+if j4c_sel["mode"] != "full" or j4c_sel["summary"]["excluded"] != 0 or "ls-files" not in j4c_sel["unproven"].lower():
+    sys.exit(f"FAIL AC4c test_select.py ignored git ls-files exit 128: {j4c_sel}")
+
+# Direct isolated check of val_escalate._diff_paths (C7) — zero dependency on test_select.py!
+head4 = run(["git", "rev-parse", "HEAD"], r4)[1].strip()
+_, ve_dp_out, _ = run(
+    [sys.executable, "-B", "-c",
+     "import importlib.util, json, sys, time\n"
+     "spec = importlib.util.spec_from_file_location('ve', sys.argv[1])\n"
+     "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+     "paths, err = m._diff_paths(sys.argv[2], sys.argv[3], time.monotonic() + 5)\n"
+     "print(json.dumps({'paths': sorted(paths), 'err': err}))\n",
+     str(r4 / "tests/lib/val_escalate.py"), str(r4), head4],
+    r4, env=env_ls,
+)
+dp = json.loads(ve_dp_out)
+if not dp["err"] or "ls-files" not in dp["err"].lower():
+    sys.exit(f"FAIL AC4c val_escalate._diff_paths ignored git ls-files exit 128: {dp}")
+
+# Isolated _changed_hunks failure (`git diff -U0`) for enforcement.sh & regress.md (C8)
+fake_u0 = TMP / "fake_git_u0"
+fake_u0.mkdir()
+(fake_u0 / "git").write_text(
+    f'#!/usr/bin/env bash\nfor a in "$@"; do if [[ "$a" == "-U0" ]]; then exit 128; fi; done\nexec "{real_git}" "$@"\n',
+    encoding="utf-8",
+)
+(fake_u0 / "git").chmod(0o755)
+env_u0 = {"PATH": f"{fake_u0}:{os.environ.get('PATH', '')}"}
+(r4 / "tests/enforcement.sh").write_text((r4 / "tests/enforcement.sh").read_text(encoding="utf-8") + "# c8\n", encoding="utf-8")
+j4c_u0 = sel_json(r4, env=env_u0)
+if j4c_u0["mode"] != "full" or j4c_u0["summary"]["excluded"] != 0 or not j4c_u0["unproven"]:
+    sys.exit(f"FAIL AC4c _changed_hunks ignored git diff -U0 failure on enforcement.sh: {j4c_u0}")
+run(["git", "checkout", "--", "tests/enforcement.sh"], r4)
+
+# 4d. External red twins (C2, C24): unmutated control -> multi-module; mutated _owner_key -> isolated-product!
 (r4 / "src/billing/ledger.py").write_text("L = 9\n", encoding="utf-8")
 (r4 / "src/auth/login.py").write_text("A = 9\n", encoding="utf-8")
-_, out_tw4, _ = run([sys.executable, "-B", str(ts4), "--root", str(r4), "--json"], r4)
-if json.loads(out_tw4)["category"] != "isolated-product":
-    sys.exit(f"FAIL AC4d red twin did not misclassify src/billing+src/auth as isolated-product: {out_tw4}")
-print("PASS  AC4  F04/F05 independent rename endpoints, ls-files rc guard, ownership-aware isolated-product & red twin")
+tw4_lib = copy_external_lib("tw4_lib")
+ts4 = tw4_lib / "test_select.py"
+j4_ctrl = sel_json(r4, script=ts4)
+if j4_ctrl["mode"] != "diff" or j4_ctrl["category"] != "multi-module":
+    sys.exit(f"FAIL AC4d unmutated control did not classify src/billing+src/auth as multi-module: {j4_ctrl}")
+mutate_once(ts4, 'return os.path.dirname(path) if path.count("/") >= 2 else (path.split("/", 1)[0] if "/" in path else path)', 'return path.split("/", 1)[0]', "AC4d")
+j4_mut = sel_json(r4, script=ts4)
+if j4_mut["mode"] != "diff" or j4_mut["category"] != "isolated-product":
+    sys.exit(f"FAIL AC4d red twin did not misclassify src/billing+src/auth as isolated-product: {j4_mut}")
+print("PASS  AC4  F04/F05 rename endpoints, ls-files & _changed_hunks guards, ownership/Gradle/consumer parity + external red twin")
 
 
 # =============================================================================
-# AC5 (F07 & F08): Versioned JSON reconciliation in val_escalate & shadow_val
-#                  AND unified enforcement block inventory across test_select & selective (+ red twins)
+# AC5 (F07 & F08): Versioned --json + payload_digest, fixed-point block/after propagation,
+#                  column-zero headers + runnable generated enforcement.sh, isolated F07 reconciliation & shadow fail-open + red twins
 # =============================================================================
 r5 = make_syn_repo("ac5_f07_f08")
+# Add T3 `after: ["T1"]` to prove fixed-point propagation: T2 selected -> peer T1 selected -> T3 (`after: T1`) selected! (C23)
+d5 = json.loads((r5 / "tests/lib/select_deps.json").read_text(encoding="utf-8"))
+d5["enforcement"]["T3"]["after"] = ["T1"]
+(r5 / "tests/lib/select_deps.json").write_text(json.dumps(d5, indent=2) + "\n", encoding="utf-8")
+gcommit(r5, "link T3 after T1")
+(r5 / "docs/cascade/hop-state.md").write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: s-r5\n", encoding="utf-8")
+gcommit(r5, "reopen s-r5")
 
-# 5a. F08: Editing src/billing/ledger.py (T1's dep) MUST ALSO select T2 because T1 & T2 share block `# ---- T1 / T2`!
-(r5 / "src/billing/ledger.py").write_text("L = 2\n", encoding="utf-8")
+# 5a. Schema + payload_digest verification (C19, C20) + backward peer + after fixed-point propagation (C23)!
+(r5 / "src/auth/login.py").write_text("A = 2\n", encoding="utf-8")
 j5a = sel_json(r5)
-for k in ("version", "base", "changed", "category", "mode", "unmapped", "enforcement_blocks", "items", "summary", "selection_digest"):
+for k in ("version", "base", "changed", "category", "mode", "unproven", "unmapped", "enforcement_blocks", "items", "summary", "payload_digest"):
     if k not in j5a:
         sys.exit(f"FAIL AC5a --json missing required field {k}: {j5a}")
-if j5a["version"] != 1 or j5a["summary"]["total"] != len(j5a["items"]):
-    sys.exit(f"FAIL AC5a --json version/summary mismatch: {j5a}")
+if j5a["version"] != 1 or j5a["mode"] != "diff" or j5a["unproven"] != "":
+    sys.exit(f"FAIL AC5a unexpected header fields: {j5a}")
+if j5a["payload_digest"] != compute_payload_digest(j5a):
+    sys.exit(f"FAIL AC5a payload_digest mismatch: got {j5a['payload_digest']} expected {compute_payload_digest(j5a)}")
+if j5a["summary"] != {"total": 5, "selected": 4, "excluded": 1, "unknown": 0, "effective": 4}:
+    sys.exit(f"FAIL AC5a summary counts mismatch (expected T2+T1+T3+reg_b selected, reg_a excluded): {j5a['summary']}")
 by5a = {(it["kind"], it["id"]): it for it in j5a["items"]}
-if by5a[("enforcement", "T1")]["status"] != "selected" or by5a[("enforcement", "T2")]["status"] != "selected":
-    sys.exit(f"FAIL AC5a F08 shared block T1/T2 did not select T2 when T1 was selected: T1={by5a[('enforcement','T1')]} T2={by5a[('enforcement','T2')]}")
-if by5a[("enforcement", "T3")]["status"] != "excluded":
-    sys.exit(f"FAIL AC5a isolated T3 should stay excluded: {by5a[('enforcement','T3')]}")
+for tid in ("T1", "T2", "T3"):
+    if by5a[("enforcement", tid)]["status"] != "selected":
+        sys.exit(f"FAIL AC5a fixed-point block+after propagation missed {tid}: {by5a[('enforcement', tid)]}")
+if by5a[("regress", "bash tests/ac/reg_a.sh")]["status"] != "excluded":
+    sys.exit(f"FAIL AC5a unrelated reg_a should stay excluded: {by5a[('regress', 'bash tests/ac/reg_a.sh')]}")
 
-# 5b. F08: Malformed enforcement.sh (orphan `t T99` outside header block) MUST fail closed in test_select AND selective!
+# 5b. F08: Column-zero block parsing, runnable selective.build_enforcement_script (full/partial/complete-block),
+#          AND orphan rejection in BOTH test_select and selective.build_enforcement_script! (C4, C22)
+enf_valid = (r5 / "tests/enforcement.sh").read_text(encoding="utf-8")
+_, b_out, _ = run(
+    [sys.executable, "-B", "-c",
+     "import json, sys\n"
+     "sys.path.insert(0, sys.argv[1])\n"
+     "import selective\n"
+     "txt = open(sys.argv[2], encoding='utf-8').read()\n"
+     "s_part, e_part = selective.build_enforcement_script(txt, {'T1'})\n"
+     "s_both, e_both = selective.build_enforcement_script(txt, {'T1', 'T2'})\n"
+     "bad = txt.replace('# ---- T1 / T2', 't T99 1 \"orphan\"\\n# ---- T1 / T2', 1)\n"
+     "_, e_bad = selective.build_enforcement_script(bad, {'T3'})\n"
+     "open(sys.argv[3], 'w', encoding='utf-8').write(s_part)\n"
+     "open(sys.argv[4], 'w', encoding='utf-8').write(s_both)\n"
+     "print(json.dumps({'e_part': e_part, 'e_both': e_both, 'e_bad': e_bad}))\n",
+     str(r5 / "tests/lib"), str(r5 / "tests/enforcement.sh"), str(TMP / "enf_part.sh"), str(TMP / "enf_both.sh")],
+    r5,
+)
+br = json.loads(b_out)
+if br["e_part"] or br["e_both"] or not br["e_bad"] or not any("orphan" in x.lower() for x in br["e_bad"]):
+    sys.exit(f"FAIL AC5b selective.build_enforcement_script errors mismatch: {br}")
+# Verify BOTH generated scripts pass bash -n and execute cleanly (partial keeps T1+T2 intact; complete skips both with NOT_RUN)!
+for psh in (TMP / "enf_part.sh", TMP / "enf_both.sh"):
+    run(["bash", "-n", str(psh)], r5)
+_, p_run, _ = run(["bash", str(TMP / "enf_part.sh")], r5, env={"_BDD_SEL_ROOT": str(r5)})
+if "PASS  T1" not in p_run or "PASS  T2" not in p_run:
+    sys.exit(f"FAIL AC5b partial-block exclusion broke conditional T1/T2 execution:\n{p_run}")
+_, b_run, _ = run(["bash", str(TMP / "enf_both.sh")], r5, env={"_BDD_SEL_ROOT": str(r5)})
+if "NOT_RUN  T1" not in b_run or "NOT_RUN  T2" not in b_run or "PASS  T3" not in b_run:
+    sys.exit(f"FAIL AC5b complete-block exclusion did not emit NOT_RUN for T1/T2 + PASS T3:\n{b_run}")
+
+# Orphan in test_select.py fails closed to mode=full
 r5_bad = make_syn_repo("ac5b_orphan")
 (r5_bad / "src/billing/ledger.py").write_text("L = 2\n", encoding="utf-8")
-enf_bad = (r5_bad / "tests/enforcement.sh").read_text(encoding="utf-8").replace(
-    "# ---- T1 / T2  shared pair ----\n",
-    't T99 1 "orphan before header"\n# ---- T1 / T2  shared pair ----\n',
+(r5_bad / "tests/enforcement.sh").write_text(
+    (r5_bad / "tests/enforcement.sh").read_text(encoding="utf-8").replace("# ---- T1 / T2", 't T99 1 "orphan"\n# ---- T1 / T2', 1),
+    encoding="utf-8",
 )
-(r5_bad / "tests/enforcement.sh").write_text(enf_bad, encoding="utf-8")
 j5_bad = sel_json(r5_bad)
-if j5_bad["mode"] != "full" or j5_bad["summary"]["excluded"] != 0:
-    sys.exit(f"FAIL AC5b orphan t-call outside header block did not fail closed to full: {j5_bad}")
-run([sys.executable, "-B", str(r5_bad / "tests/lib/selective.py"), "build-enforcement", "--root", str(r5_bad), "--out", str(TMP / "bad_enf.sh")], r5_bad, ok=False)
+if j5_bad["mode"] != "full" or j5_bad["summary"]["excluded"] != 0 or "orphan" not in j5_bad["unproven"].lower():
+    sys.exit(f"FAIL AC5b orphan t-call did not fail closed in test_select: {j5_bad}")
 
-# 5c. F07: Truncated/partial JSON (even with valid selection_digest!) AND bad-digest full JSON from test_select.py
-#     MUST be rejected by BOTH val_escalate.py (unproven-scope) AND shadow_val.py (mode=full, all 5 unknown)!
-def _canon_digest(obj: dict) -> str:
-    body = {k: obj[k] for k in ("version", "base", "mode", "category", "changed", "unmapped", "items")}
-    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
-
-r5_tr = make_syn_repo("ac5c_trunc_json")
+# 5c. Isolated F07 reconciliation controls + single-property mutations (C17, C18, C19, C20, C21):
+#     Repo r5_tr commits the stub hook BEFORE hop open, so ONLY src/billing/ledger.py is modified!
+r5_tr = make_syn_repo("ac5c_reconcile", with_stub_hook=True)
 (r5_tr / "src/billing/ledger.py").write_text("L = 2\n", encoding="utf-8")
-partial_payload = {
-    "version": 1,
-    "base": "deadbeef",
-    "changed": ["src/billing/ledger.py"],
-    "category": "isolated-product",
-    "mode": "diff",
-    "unproven": "",
-    "unmapped": [],
-    "enforcement_blocks": [],
-    "items": [{"id": "T1", "kind": "enforcement", "status": "selected", "reason_type": "direct-dependency", "source": "tests/enforcement.sh:7", "reason": "x"}],
-    "summary": {"total": 1, "selected": 1, "excluded": 0, "unknown": 0, "effective": 1},
+good_j = sel_json(r5_tr)
+stub_file = TMP / "stub_sel.json"
+stub_env = {"BDD_STUB_SELECT_FILE": str(stub_file)}
+
+# Control: valid good_j is ACCEPTED by BOTH shadow_val (mode=targeted) AND val_escalate (no unproven-scope, receipt selection_digest intact!)
+stub_file.write_text(json.dumps(good_j), encoding="utf-8")
+_, ve_ok_out, _ = run(["bash", "tests/val_escalate.sh", "--root", str(r5_tr), "--json"], r5_tr, env=stub_env)
+ve_ok = json.loads(ve_ok_out)
+if "unproven-scope" in ve_ok["reasons"] or not re.fullmatch(r"[0-9a-f]{64}", ve_ok.get("selection_digest", "")):
+    sys.exit(f"FAIL AC5c control rejected valid selector JSON or broke receipt selection_digest: {ve_ok}")
+run(["bash", "tests/shadow.sh", "predict", "--root", str(r5_tr), "--run-id", "ctrl-ok"], r5_tr, env=stub_env, needle="SHADOW_PREDICT")
+p_ok = json.loads((r5_tr / ".cascade/shadow/pred-ctrl-ok.json").read_text(encoding="utf-8"))
+if p_ok["mode"] != "targeted" or p_ok["category"] != "isolated-product":
+    sys.exit(f"FAIL AC5c shadow control did not accept valid selector JSON: {p_ok}")
+
+def assert_both_reject(label: str, mut_obj: dict):
+    stub_file.write_text(json.dumps(mut_obj), encoding="utf-8")
+    _, e_out, _ = run(["bash", "tests/val_escalate.sh", "--root", str(r5_tr), "--json"], r5_tr, env=stub_env)
+    ej = json.loads(e_out)
+    if ej["decision"] != "full" or "unproven-scope" not in ej["reasons"]:
+        sys.exit(f"FAIL AC5c({label}) val_escalate accepted invalid selector JSON: {ej}")
+    run(["bash", "tests/shadow.sh", "predict", "--root", str(r5_tr), "--run-id", f"rej-{label}"], r5_tr, env=stub_env, needle="SHADOW_PREDICT")
+    pj = json.loads((r5_tr / f".cascade/shadow/pred-rej-{label}.json").read_text(encoding="utf-8"))
+    if pj["mode"] != "full" or len(pj["items"]) != 5 or any(it["status"] != "unknown" for it in pj["items"]):
+        sys.exit(f"FAIL AC5c({label}) shadow_val accepted invalid selector JSON: {pj}")
+
+# Mutant 1: Missing 1 live inventory item WITH recomputed valid payload_digest
+m1 = json.loads(json.dumps(good_j))
+m1["items"] = m1["items"][:-1]
+m1["summary"] = {
+    "total": len(m1["items"]),
+    "selected": sum(1 for x in m1["items"] if x["status"] == "selected"),
+    "excluded": sum(1 for x in m1["items"] if x["status"] == "excluded"),
+    "unknown": sum(1 for x in m1["items"] if x["status"] == "unknown"),
+    "effective": sum(1 for x in m1["items"] if x["status"] in ("selected", "unknown")),
 }
-partial_payload["selection_digest"] = _canon_digest(partial_payload)
-(r5_tr / "tests/lib/test_select.py").write_text(
-    "import json\n"
-    f"print(json.dumps({partial_payload!r}))\n",
-    encoding="utf-8",
-)
-# Run external val_escalate & shadow_val pointing at r5_tr (keep r5_tr's tampered test_select.py as subprocess target)
-tw5_lib = copy_external_lib("tw5_lib")
-_, out5_esc, _ = run([sys.executable, "-B", str(tw5_lib / "val_escalate.py"), "--root", str(r5_tr), "--json"], r5_tr)
-d5_esc = json.loads(out5_esc)
-if d5_esc["decision"] != "full" or "unproven-scope" not in d5_esc["reasons"]:
-    sys.exit(f"FAIL AC5c val_escalate accepted partial selector JSON (valid digest, missing live items): {d5_esc}")
+m1["payload_digest"] = compute_payload_digest(m1)
+assert_both_reject("missing_item", m1)
 
-run([sys.executable, "-B", str(tw5_lib / "shadow_val.py"), "predict", "--root", str(r5_tr), "--run-id", "trunc-1"], r5_tr, needle="SHADOW_PREDICT")
-pred5_tr = json.loads((r5_tr / ".cascade/shadow/pred-trunc-1.json").read_text(encoding="utf-8"))
-if pred5_tr["mode"] != "full" or any(it["status"] != "unknown" for it in pred5_tr["items"]) or len(pred5_tr["items"]) != 5:
-    sys.exit(f"FAIL AC5c shadow_val accepted partial selector JSON instead of failing closed to full/5 unknown: {pred5_tr}")
+# Mutant 2: Tampered payload_digest ONLY
+m2 = json.loads(json.dumps(good_j))
+m2["payload_digest"] = "0" * 64
+assert_both_reject("bad_digest", m2)
 
-# Also test full-item JSON with tampered selection_digest -> rejected by BOTH val_escalate & shadow_val!
-bad_dig_payload = dict(j5a)
-bad_dig_payload["selection_digest"] = "0" * 64
-(r5_tr / "tests/lib/test_select.py").write_text(
-    "import json\n"
-    f"print(json.dumps({bad_dig_payload!r}))\n",
-    encoding="utf-8",
-)
-_, out5_esc2, _ = run([sys.executable, "-B", str(tw5_lib / "val_escalate.py"), "--root", str(r5_tr), "--json"], r5_tr)
-d5_esc2 = json.loads(out5_esc2)
-if d5_esc2["decision"] != "full" or "unproven-scope" not in d5_esc2["reasons"]:
-    sys.exit(f"FAIL AC5c val_escalate accepted tampered selection_digest: {d5_esc2}")
+# Mutant 3: Stale diff context (`changed` mismatch) WITH recomputed valid payload_digest (C17)
+m3 = json.loads(json.dumps(good_j))
+m3["changed"] = ["src/auth/login.py"]
+m3["payload_digest"] = compute_payload_digest(m3)
+assert_both_reject("stale_changed", m3)
 
-run([sys.executable, "-B", str(tw5_lib / "shadow_val.py"), "predict", "--root", str(r5_tr), "--run-id", "baddig-1"], r5_tr, needle="SHADOW_PREDICT")
-pred5_bd = json.loads((r5_tr / ".cascade/shadow/pred-baddig-1.json").read_text(encoding="utf-8"))
-if pred5_bd["mode"] != "full" or any(it["status"] != "unknown" for it in pred5_bd["items"]) or len(pred5_bd["items"]) != 5:
-    sys.exit(f"FAIL AC5c shadow_val accepted tampered selection_digest: {pred5_bd}")
+# Mutant 4: Duplicate (kind, id) / invalid status WITH recomputed valid payload_digest (C19)
+m4 = json.loads(json.dumps(good_j))
+m4["items"][-1]["status"] = "bogus"
+m4["payload_digest"] = compute_payload_digest(m4)
+assert_both_reject("bad_status", m4)
 
-# 5d. External red twin F08: disabling shared-block promotion in test_select.py leaves T2 excluded when T1 is selected!
+# 5d. shadow_val.py fail-open when sibling test_select.py fails to import (SyntaxError) (C21)!
+r5_fo = make_syn_repo("ac5d_shadow_failopen")
+(r5_fo / "tests/lib/test_select.py").write_text("def broken(:\n", encoding="utf-8")
+run(["bash", "tests/shadow.sh", "predict", "--root", str(r5_fo), "--run-id", "fo-1"], r5_fo, needle="SHADOW_PREDICT")
+p_fo = json.loads((r5_fo / ".cascade/shadow/pred-fo-1.json").read_text(encoding="utf-8"))
+if p_fo["mode"] != "full" or p_fo["category"] != "unknown" or len(p_fo["items"]) != 5 or any(it["status"] != "unknown" for it in p_fo["items"]):
+    sys.exit(f"FAIL AC5d shadow_val did not fail open on broken test_select import: {p_fo}")
+
+# 5e. External red twin F08 (C24): unmutated control selects T1+T2; disabling block_members promotion leaves T1 excluded in diff mode!
 tw5_blk = copy_external_lib("tw5_blk")
 ts5 = tw5_blk / "test_select.py"
-ts5_src = ts5.read_text(encoding="utf-8")
-ts5_mut = ts5_src.replace("for gid in block_members:", "for gid in [tid]:")
-if ts5_mut == ts5_src:
-    sys.exit("FAIL AC5d red-twin anchor `for gid in block_members:` not found in test_select.py")
-ts5.write_text(ts5_mut, encoding="utf-8")
-_, out_tw5, _ = run([sys.executable, "-B", str(ts5), "--root", str(r5), "--json"], r5)
-by_tw5 = {(it["kind"], it["id"]): it for it in json.loads(out_tw5)["items"]}
-if by_tw5[("enforcement", "T2")]["status"] != "excluded":
-    sys.exit(f"FAIL AC5d red twin did not leave T2 excluded when block_members promotion disabled: {by_tw5[('enforcement','T2')]}")
-print("PASS  AC5  F07/F08 versioned JSON reconciliation, unified enforcement blocks, orphan rejection & external red twin")
+j5_ctrl = sel_json(r5, script=ts5)
+by5_ctrl = {(it["kind"], it["id"]): it for it in j5_ctrl["items"]}
+if j5_ctrl["mode"] != "diff" or by5_ctrl[("enforcement", "T1")]["status"] != "selected":
+    sys.exit(f"FAIL AC5e unmutated control failed: {by5_ctrl[('enforcement', 'T1')]}")
+mutate_once(ts5, "for gid in block_members:  # shared-block peer promotion", "for gid in ():  # disabled peer promotion", "AC5e")
+j5_mut = sel_json(r5, script=ts5)
+by5_mut = {(it["kind"], it["id"]): it for it in j5_mut["items"]}
+if j5_mut["mode"] != "diff" or by5_mut[("enforcement", "T2")]["status"] != "selected" or by5_mut[("enforcement", "T1")]["status"] != "excluded":
+    sys.exit(f"FAIL AC5e red twin did not leave T1 excluded when block_members promotion disabled: {by5_mut[('enforcement', 'T1')]}")
+print("PASS  AC5  F07/F08 versioned JSON + payload_digest, fixed-point blocks, runnable selective, isolated reconciliation, shadow fail-open + red twin")
 
 
 # =============================================================================
-# AC6: T153 stays OFF, affected.py unchanged since BASELINE_MAIN, D1 & lint clean
+# AC6: T153 stays OFF, affected.py byte-identical to BASELINE_MAIN (raw bytes, C26), D1 check+twin & lint clean
 # =============================================================================
 if (ROOT / "docs/cascade/selective-acceptance.md").exists():
     sys.exit("FAIL AC6 docs/cascade/selective-acceptance.md exists — T153 must remain OFF")
-aff_base = run(["git", "show", f"{BASELINE_MAIN}:tests/lib/affected.py"], ROOT)[1]
-aff_now = (ROOT / "tests/lib/affected.py").read_text(encoding="utf-8")
+cat_p = subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", f"{BASELINE_MAIN}:tests/lib/affected.py"], capture_output=True)
+if cat_p.returncode != 0:
+    sys.exit(f"FAIL AC6 baseline commit {BASELINE_MAIN}:tests/lib/affected.py unavailable in git history")
+aff_base = subprocess.run(["git", "-C", str(ROOT), "show", f"{BASELINE_MAIN}:tests/lib/affected.py"], capture_output=True, check=True).stdout
+aff_now = (ROOT / "tests/lib/affected.py").read_bytes()
 if aff_base != aff_now:
-    sys.exit(f"FAIL AC6 tests/lib/affected.py changed relative to {BASELINE_MAIN}")
-run(["bash", "tests/inv/D1_context_budget.sh", "--grow", "400"], ROOT)
-run(["bash", "tests/lint.sh"], ROOT)
-print("PASS  AC6  T153 OFF, affected.py unchanged, D1 & lint clean")
+    sys.exit(f"FAIL AC6 tests/lib/affected.py raw bytes changed relative to {BASELINE_MAIN}")
+run(["bash", "tests/dsharp_strength.sh"], ROOT, needle="D1")
+run(["bash", "tests/lint.sh"], ROOT, needle="LINT clean")
+print("PASS  AC6  T153 OFF, affected.py byte-identical, D1 check+red twin GREEN & lint clean")
 print("T156 AC all PASS")
 PY

@@ -9,33 +9,33 @@ flowchart LR
   INV["regress.md grows\n(t146/t147/t150-t153/t155)\n& install.sh payload grows"] -->|"no inventory gate;\nselect_deps.json lags"| STALE["Unmapped regress checks &\nmissing installer edges (F01, F02)"]
   DOC["USAGE.md, .gitignore,\ndocs/cascade/*"] -->|"_is_doc() blanket skip;\nnarrow REPO_PATH_RE"| SKIP["Operational docs/config\nclassified docs-only / skipped (F02)"]
   DOT[".claude/hooks/*.py imports;\nmissing or SyntaxError dep"] -->|"lstrip('./') strips dot;\nmissing/SyntaxError -> []"| MISS["Hidden-dir import dropped;\nbroken dep looks excluded (F03)"]
-  REN["git mv mapped -> unmapped;\ngit ls-files failure"] -->|"rename propagates matched;\nls-files rc ignored"| HIDE["Unmapped dest concealed;\nls-files error ignored (F04)"]
-  CAT["src/billing/ + src/auth/\nor src/common/util.py"] -->|"split('/', 1)[0] == 'src'"| ISO["Multi-module & shared code\nmisclassified isolated-product (F05)"]
-  TXT["test_select.py line-oriented stdout;\nindependent enforcement parsers"] -->|"shadow_val/val_escalate ignore\nmissing/malformed items;\nT8/T9, T12/T13 unlinked"| DRIFT["Partial stdout accepted (F07);\nshared blocks & orphans drift (F08)"]
+  REN["git mv mapped -> unmapped;\ngit ls-files / diff -U0 fail"] -->|"rename propagates matched;\ngit rc ignored"| HIDE["Unmapped dest concealed;\ngit scan error ignored (F04)"]
+  CAT["src/billing/ + src/auth/,\nsrc/features/a + b, src/common/"] -->|"split('/', 1)[0] == 'src';\nall tests/* discarded"| ISO["Multi-module, shared code &\ncross-owner tests isolated (F05)"]
+  TXT["test_select.py line-oriented stdout;\nindependent enforcement parsers"] -->|"shadow_val/val_escalate ignore\nmissing/stale items; eager import;\nindented T23/T24 split"| DRIFT["Partial/stale stdout accepted (F07);\nshared blocks & orphans drift (F08)"]
 ```
 
 ### After
 
 ```mermaid
 flowchart LR
-  INV2["test_select.py --check-inventory\n+ tests/lint.sh pack-repo guard"] -->|"exact set equality for\nregress.md & enforcement.sh"| SYNC["Inventory drift fails lint\nimmediately (F01)"]
-  DOC2["Narrow INERT_DOC_FILES = {'LICENSE'}\n+ non-cascade docs/*;\nexpanded REPO_PATH_RE + explicit deps"] -->|"USAGE.md / .gitignore /\ninstall_payload mapped"| EDGE["Operational docs/config trigger\ndependent checks or UNMAPPED (F02)"]
-  DOT2["cand[2:] if cand.startswith('./');\nbase-snapshot fallback for deleted deps;\nmissing/SyntaxError -> unresolved"] -->|"fail closed to unknown"| SAFE["Hidden-dir imports resolved;\nmissing/broken deps -> unknown (F03)"]
-  REN2["Independent coverage per path\n(no rename suppression);\ncheck ls-files return code"] -->|"unmapped dest -> UNMAPPED;\nls-files rc!=0 -> unproven"| HONEST["Both rename endpoints verified;\nworking-tree scan fails closed (F04)"]
-  CAT2["Canonical ownership-aware\nclassify_category (owner key,\nshared segments, Gradle map)"] -->|"src/billing vs src/auth ->\nmulti-module; src/common -> multi-module"| ACCUR["Only true single-owner product\nchanges qualify isolated-product (F05)"]
-  JSON2["Versioned --json + selection_digest;\nstrict reconciliation in shadow_val &\nval_escalate; shared parse_enforcement_inventory"] -->|"bad digest / missing live item /\norphan block -> fail closed"| RECON["All consumers agree on blocks,\nstatuses, and full inventory (F07, F08)"]
+  INV2["test_select.py --check-inventory\n+ tests/lint.sh pack-repo guard\n(independent of governed inputs)"] -->|"exact set equality for\nregress.md & enforcement.sh;\npattern-aware payload check"| SYNC["Inventory drift or missing map\nfails lint immediately (F01)"]
+  DOC2["Narrow INERT_DOC_FILES = {'LICENSE'}\n+ non-cascade docs/*;\nbounded REPO_PATH_RE + explicit deps"] -->|"USAGE.md / .gitignore /\n11 install_payload files mapped"| EDGE["Operational docs/config trigger\ndependent checks or UNMAPPED (F02)"]
+  DOT2["cand[2:] if cand.startswith('./');\nrelative/dotted imports + multi-base\nsnapshot fallback; missing/SyntaxError -> unknown"] -->|"fail closed to unknown;\npreserve deleted-dep edges"| SAFE["Hidden-dir & deleted-dep edges\nresolved; broken deps -> unknown (F03)"]
+  REN2["Independent coverage per path\n(no rename suppression);\ncheck ls-files & diff -U0 rc"] -->|"unmapped dest -> UNMAPPED;\ngit rc!=0 -> unproven"| HONEST["Both rename endpoints verified;\nall git scans fail closed (F04)"]
+  CAT2["Canonical ownership-aware\nclassify_category (dirname owner,\nshared segments, co-located tests,\nGradle owner parity)"] -->|"deep pkgs, shared segments &\ncross-owner tests -> multi-module"| ACCUR["Only true single-owner product\nchanges qualify isolated-product (F05)"]
+  JSON2["Versioned --json + payload_digest;\nstrict context+inventory reconciliation;\nshadow fail-open; col-0 fixed-point\nparse_enforcement_inventory"] -->|"bad digest / stale diff / missing\nitem / orphan block -> fail closed"| RECON["All consumers agree on blocks,\nstatuses, context & inventory\n(F07, F08; receipt digest intact)"]
 ```
 
 ## Benefits and trade-offs
 
 | Benefit | Trade-off |
 |---|---|
-| Eliminates dependency-map staleness permanently (`F01`): `tests/lib/test_select.py --check-inventory` is enforced in `tests/lint.sh` (guarded to pack repos with `install.sh` + `regress.md` + `select_deps.json` so installed product repos stay clean). | Every new `REGRESS:` line or `enforcement.sh` check in the pack must be added to `tests/lib/select_deps.json` in the same slice before `lint.sh` passes. |
-| Closes `USAGE.md`, `.gitignore`, and missing `install.sh` payload blind spots (`F02`) by replacing the blanket `_is_doc()` exemption with narrow `is_inert_doc()` (`LICENSE` and non-`docs/cascade/` files under `docs/`) and expanding `REPO_PATH_RE`. | Changes to root operational docs/configs without a dependency edge now emit `UNMAPPED` (forcing `unknown`/full) instead of being silently ignored. |
-| Fixes `.claude/...` hidden-path import loss (`cand.lstrip("./")` -> prefix strip only) and fails closed to `unknown` on truly missing or `SyntaxError` dependency files while preserving deleted-file edge traversal via base-snapshot fallback (`F03`). | Broken syntax or missing paths in declared dependencies immediately escalate dependent checks to `unknown`. |
-| Evaluates both rename endpoints independently (`F04`) and checks `git ls-files --others` return code in both `test_select.py` and `val_escalate.py`, preventing rename-to-unmapped concealment and silent untracked-file drops. | Explicitly supersedes `t150` AC2c (`tests/ac/t150_dependency_aware_test_selection.sh:277-284`) which previously asserted that renaming mapped `tests/isolated.sh` to unmapped `tests/isolated_renamed.sh` left `T1` excluded. |
-| Replaces naive top-level directory `isolated-product` classification with ownership-aware `classify_category()` (`F05`): `src/billing/` + `src/auth/` and `src/common/` are `multi-module`, while single-owner `src/billing/` + `tests/test_billing.py` (or single-file `src/app.py`) remain `isolated-product`. | Shared helper segments (`common`, `shared`, `core`, `base`, `util`, `utils`, `infra`, `lib`) can no longer earn `isolated-product` eligibility. |
-| Replaces brittle text scraping with versioned `--json` + `selection_digest` reconciliation across `test_select.py`, `shadow_val.py`, and standalone `val_escalate.py` (`F07`), and unifies `enforcement.sh` block parsing across `test_select.py` and `selective.py` (`F08`). | Any truncated, duplicate, bad-digest, or orphan-block output forces fail-closed `full`/`unknown` immediately. |
+| Eliminates dependency-map staleness permanently (`F01`, `C1`, `C9`, `C10`): `tests/lib/test_select.py --check-inventory` is enforced in `tests/lint.sh` whenever the repo is identified as the BDD pack (via `install.sh` pack marker + `tests/ac/`, independent of whether `select_deps.json` or `regress.md` exists so deleting either fails lint). | Every `REGRESS:` line currently in `docs/cascade/regress.md` (including `t155` carried in at `t156` EXECUTE reset; `t156` itself enters when carried out in `t157`) and every `enforcement.sh` check must be registered in `tests/lib/select_deps.json` before `lint.sh` passes. |
+| Closes `USAGE.md`, `.gitignore`, and all 11 missing `install.sh` payload files (`docs/cascade/envelope.md` included) (`F02`, `C11`–`C13`) using narrow `is_inert_doc()`, bounded `REPO_PATH_RE`, and pattern-aware wildcard (`tests/*`) / directory (`tests/lib/`) handling. | Operational docs/configs without a dependency edge now emit `UNMAPPED` (forcing `unknown`/full) instead of being silently skipped; shell-extracted paths are only followed when present in current view or base snapshots so synthetic test fixture strings do not create false unknowns. |
+| Fixes `.claude/...` hidden-path import loss, adds relative (`from . import mod`) and dotted Python import resolution, supports multi-base (`A..B`, `--extra-base`) deleted-dep snapshot fallback, and fails closed to `unknown` on missing declared/relative deps, `SyntaxError`, or git snapshot read errors (`F03`, `C5`, `C6`, `C14`, `C15`). | Broken syntax or missing declared/local-relative dependencies immediately escalate dependent checks to `unknown`. |
+| Evaluates both rename endpoints independently and checks return codes on both `git ls-files --others` and `_changed_hunks` `git diff -U0` (`F04`, `C7`, `C8`, `C25`). | Explicitly supersedes `t150` AC2c (`tests/ac/t150_dependency_aware_test_selection.sh:283-290`, specifically `:285,288-289`) which previously asserted that renaming mapped `tests/isolated.sh` to unmapped `tests/isolated_renamed.sh` left `T1` excluded. |
+| Replaces naive top-level directory `isolated-product` classification with ownership-aware `classify_category()` across `test_select.py`, `shadow_val.py`, and standalone `val_escalate.py` (`F05`, `C16`), handling deep nesting (`os.path.dirname`), shared segments, co-located vs cross-owner test paths, and Gradle module parity. | Deeply nested multi-directory changes, shared-segment changes, unowned Gradle files, and cross-owner test edits conservatively classify as `multi-module`. |
+| Replaces brittle text scraping with versioned `--json` + `payload_digest` reconciliation bound to live inventory and independently resolved diff context (`F07`, `C17`–`C21`), preserves `val_escalate.py`'s existing receipt `selection_digest` and `shadow_val.py`'s fail-open guarantee, and unifies column-zero `parse_enforcement_inventory` with fixed-point peer/`after` propagation across `test_select.py` and `selective.py` (`F08`, `C4`, `C22`, `C23`). | Any truncated, stale-context, duplicate, bad-digest, or orphan-block output forces fail-closed `full`/`unknown` immediately. |
 
 ## Law discovery
 
@@ -47,31 +47,34 @@ flowchart LR
   "examined": [
     "tests/lib/test_select.py:18",
     "tests/lib/test_select.py:62",
+    "tests/lib/test_select.py:95",
     "tests/lib/test_select.py:143",
     "tests/lib/test_select.py:216",
     "tests/lib/test_select.py:482",
     "tests/lib/select_deps.json:1",
     "tests/lint.sh:1",
+    "tests/lib/shadow_val.py:16",
     "tests/lib/shadow_val.py:98",
     "tests/lib/shadow_val.py:153",
     "tests/lib/val_escalate.py:55",
     "tests/lib/val_escalate.py:113",
+    "tests/lib/val_escalate.py:469",
     "tests/lib/selective.py:267",
-    "tests/ac/t150_dependency_aware_test_selection.sh:277",
+    "tests/ac/t150_dependency_aware_test_selection.sh:283",
     "docs/cascade/laws/context.md:6"
   ],
   "laws": ["D1"],
-  "interaction": "Four cross-slice interactions govern this slice: (1) F04 explicitly supersedes T150 AC2c (tests/ac/t150_dependency_aware_test_selection.sh:277-284), which previously tested the rename-endpoint suppression behavior removed by F04; AC2c is updated to assert T2 is selected AND the unmapped rename destination emits UNMAPPED (making T1 unknown); (2) F01 adds --check-inventory to tests/lint.sh strictly behind a pack-repo guard (install.sh + docs/cascade/regress.md + tests/lib/select_deps.json) so installed product repos (enforcement T16/T23/T35) are unaffected, and registers t146, t147, t150-t153, and t155 (carried into regress.md by goal.sh reset) in select_deps.json; (3) F07/F05 keep val_escalate.py standalone with zero sibling imports (preserving T152's 3s subprocess timeout and external mutants) while reconciling test_select.py --json against both selection_digest and live enforcement/regress inventory; (4) D1 (.claude/hooks/seam.py, docs/cascade/skill-binding.md), tests/lib/affected.py (pinned to cc59ed4), and T153 OFF (docs/cascade/selective-acceptance.md absent) remain untouched.",
+  "interaction": "Four cross-slice interactions govern this slice: (1) F04 explicitly supersedes T150 AC2c (tests/ac/t150_dependency_aware_test_selection.sh:283-290, specifically :285,288-289 while preserving AC2b :273-281 and T2 direct-dependency :286-287); AC2c is updated to assert T2 is selected AND UNMAPPED tests/isolated_renamed.sh turns T1 to unknown; (2) F01 enforces --check-inventory in tests/lint.sh whenever the repo is identified as the BDD pack (install.sh pack marker + tests/ac/, independent of governed inputs) so missing map/regress fails lint while installed product repos are unaffected, registering t146, t147, t150-t153, and t155 (carried into regress.md by goal.sh reset; t156 itself registers when carried out in t157); (3) F07/F05 keep val_escalate.py standalone with zero sibling imports and preserve its receipt selection_digest contract (using payload_digest for selector transport), while guarding shadow_val.py imports/context for fail-open fallback; (4) D1 (.claude/hooks/seam.py, docs/cascade/skill-binding.md), tests/lib/affected.py (byte-identical to cc59ed4), and T153 OFF (docs/cascade/selective-acceptance.md absent) remain untouched.",
   "verdict": "covered",
-  "reason": "D1 (docs/cascade/laws/context.md:6) covers .claude/hooks/seam.py and docs/cascade/skill-binding.md, both untouched. tests/lib/affected.py stays untouched (verified against cc59ed4). The intentional supersession of T150 AC2c's rename-endpoint suppression assertion (closing Codex F04) is recorded explicitly under Decisions and IMP-4fef6274/IMP-9adfb13f; all other changes strictly strengthen completeness, parsing integrity, and fail-closed reconciliation without weakening any Layer 0-2 gate.",
+  "reason": "D1 (docs/cascade/laws/context.md:6) covers .claude/hooks/seam.py and docs/cascade/skill-binding.md, both untouched. tests/lib/affected.py stays byte-identical to cc59ed4. The intentional supersession of T150 AC2c's rename-endpoint suppression assertion (:288-289, closing Codex F04) is recorded explicitly under Decisions and IMP-4fef6274/IMP-9adfb13f; all other changes strictly strengthen completeness, parsing integrity, fail-open resilience, and fail-closed reconciliation without weakening any Layer 0-2 gate.",
   "findings": [],
   "impact": {
-    "digest": "ee498edcb9f2d53ba526caeec109da772f967aca6564c49de730f08b0990e43b",
+    "digest": "5fe80bf6137c6a6da669004534a7f1909fb404dc8e349fa67967dd1caa70bc5f",
     "dispositions": {
       "IMP-070c72cf": {
         "status": "covered",
         "evidence": ["docs/cascade/05b-t143-law-discovery-decisions.md:1", "tests/lint.sh:1"],
-        "reason": "T143 discovery decision checks in tests/lint.sh remain unchanged; lint.sh only adds the pack-repo --check-inventory guard."
+        "reason": "T143 discovery decision checks in tests/lint.sh remain unchanged; lint.sh only adds the pack-repo --check-inventory gate."
       },
       "IMP-a3395866": {
         "status": "covered",
@@ -93,6 +96,11 @@ flowchart LR
         "evidence": ["docs/cascade/05b-t147-law-discovery-nightly.md:1", "tests/lib/select_deps.json:1"],
         "reason": "T147 is registered in select_deps.json (F01) and .github/workflows/nightly.yml is added to install_payload (F02)."
       },
+      "IMP-dfd06c9c": {
+        "status": "covered",
+        "evidence": ["docs/cascade/05b-t148-discovery-exempt-rename.md:1", "tests/lib/select_deps.json:1145"],
+        "reason": "T148 is already registered in select_deps.json and remains green; t156 does not touch discovery.py."
+      },
       "IMP-76e85f01": {
         "status": "covered",
         "evidence": ["docs/cascade/05b-t149-validator-runtime-telemetry.md:1", "tests/lib/select_deps.json:1"],
@@ -100,33 +108,33 @@ flowchart LR
       },
       "IMP-4fef6274": {
         "status": "covered",
-        "evidence": ["docs/cascade/05b-t150-dependency-aware-test-selection.md:1", "tests/ac/t150_dependency_aware_test_selection.sh:277"],
-        "reason": "T150 test_select.py keeps its default text output contract and read-only guarantees while adding --json/--check-inventory and closing F01-F05/F07-F08; T150 AC2c is explicitly superseded to assert unmapped rename destinations emit UNMAPPED rather than suppressing them (F04)."
+        "evidence": ["docs/cascade/05b-t150-dependency-aware-test-selection.md:1", "tests/ac/t150_dependency_aware_test_selection.sh:283"],
+        "reason": "T150 test_select.py keeps its default text output contract and read-only guarantees while adding --json/--check-inventory and closing F01-F05/F07-F08; T150 AC2c (:285,288-289) is explicitly superseded to assert unmapped rename destinations emit UNMAPPED rather than suppressing them (F04)."
       },
       "IMP-d0d3cd3b": {
         "status": "covered",
         "evidence": ["docs/cascade/05b-t151-shadow-validation.md:1", "tests/lib/shadow_val.py:153"],
-        "reason": "T151 shadow_val.py switches _run_select to reconcile test_select.py --json (F07) and delegates category classification to test_select.classify_category (F05); t151_shadow_validation.sh runs in the execute goal."
+        "reason": "T151 shadow_val.py guards selector imports/context for fail-open fallback (C21), reconciles test_select.py --json (F07), and delegates category classification to test_select.classify_category (F05); t151_shadow_validation.sh runs in the execute goal."
       },
       "IMP-defd119c": {
         "status": "covered",
         "evidence": ["docs/cascade/05b-t152-validation-escalation.md:1", "tests/lib/val_escalate.py:113"],
-        "reason": "T152 val_escalate.py remains standalone (zero sibling imports, bounded deadline), checks ls-files rc (F04), mirrors ownership-aware classification (F05), and reconciles test_select.py --json (F07); t152_validation_escalation.sh runs in the execute goal."
+        "reason": "T152 val_escalate.py remains standalone (zero sibling imports, bounded deadline), preserves its receipt selection_digest contract (C20), checks ls-files rc (F04), mirrors ownership-aware classification with Gradle/co-located-test parity (F05), and reconciles test_select.py --json (F07); t152_validation_escalation.sh runs in the execute goal."
       },
       "IMP-3837483a": {
         "status": "covered",
         "evidence": ["docs/cascade/05b-t153-selective-acceptance.md:1", "tests/lib/selective.py:267"],
-        "reason": "T153 stays shipped OFF (docs/cascade/selective-acceptance.md absent); selective.py reuses test_select.parse_enforcement_inventory in cmd_build_enforcement (F08) and t153_selective_acceptance.sh runs in the execute goal."
+        "reason": "T153 stays shipped OFF (docs/cascade/selective-acceptance.md absent); selective.py adds build_enforcement_script using test_select.parse_enforcement_inventory (F08) and t153_selective_acceptance.sh runs in the execute goal."
       },
       "IMP-d98a6cc7": {
         "status": "covered",
         "evidence": ["docs/cascade/05b-t155-shadow-escalation-hardening.md:1", "tests/lib/select_deps.json:1"],
-        "reason": "T155's slice_base + --extra-base diff union, negative safety evidence, and standalone val_escalate contracts are preserved intact; t155 is registered in select_deps.json and verified in the execute goal."
+        "reason": "T155's slice_base + --extra-base diff union, negative safety evidence, and standalone val_escalate contracts are preserved intact; t155 (carried into regress.md by goal.sh reset) is registered in select_deps.json and verified in the execute goal."
       },
       "IMP-9adfb13f": {
         "status": "covered",
-        "evidence": ["docs/cascade/regress.md:218", "tests/ac/t150_dependency_aware_test_selection.sh:277"],
-        "reason": "Regress command t150_dependency_aware_test_selection.sh AC2c (:277-284) is aligned with F04's removal of rename-endpoint suppression (asserts T2 selected AND UNMAPPED on tests/isolated_renamed.sh turning T1 unknown); all other AC1-AC6 assertions stay intact and pass in the execute goal."
+        "evidence": ["docs/cascade/regress.md:218", "tests/ac/t150_dependency_aware_test_selection.sh:283"],
+        "reason": "Regress command t150_dependency_aware_test_selection.sh AC2c (:283-290, specifically :285,288-289) is aligned with F04's removal of rename-endpoint suppression while preserving AC2b (:273-281) and T2 direct-dependency (:286-287); all AC1-AC6 assertions pass in the execute goal."
       },
       "UNK-9f35a2ff": {
         "status": "scope_reviewed",
@@ -134,7 +142,7 @@ flowchart LR
       },
       "UNK-abfe1e8f": {
         "status": "scope_reviewed",
-        "reason": "158 trailing advisory text hints above the 100-row cap were truncated; all 12 required direct rows (T143-T153, T155 specs and regress.md:218) were inspected directly."
+        "reason": "135 trailing advisory text hints above the 100-row cap were truncated; all 13 required direct rows (T143-T153, T155 specs and regress.md:218) were inspected directly."
       }
     }
   }
@@ -143,102 +151,105 @@ flowchart LR
 
 ## Decisions
 
-1. **Supersession of `t150` AC2c rename-endpoint suppression (`F04`):** `t150_dependency_aware_test_selection.sh:277-284` previously tested the old behavior where renaming mapped `tests/isolated.sh` -> unmapped `tests/isolated_renamed.sh` propagated `matched_paths` onto the destination and left `T1` `excluded`. Under `F04`, both rename endpoints must be covered independently so a rename into an unmapped destination cannot conceal an unmapped path; AC2c is updated to assert `T2` is `selected` (`direct-dependency`) AND `UNMAPPED tests/isolated_renamed.sh` is emitted (turning `T1` to `unknown`).
-2. **Pack-repo guard on `tests/lint.sh` (`F01`):** Installed product repositories receive `tests/lint.sh` and `tests/lib/select_deps.json` while keeping an empty `docs/cascade/regress.md`. Therefore `tests/lint.sh` runs `python3 -B "$ROOT/tests/lib/test_select.py" --root "$ROOT" --check-inventory` only when `install.sh`, `docs/cascade/regress.md`, and `tests/lib/select_deps.json` all exist in `$ROOT`.
-3. **Standalone `val_escalate.py` preserved (`F05`/`F07`):** Per `t155` C8, `tests/lib/val_escalate.py` keeps zero sibling imports and calls `test_select.py --json` solely via bounded `_run(..., deadline)` subprocess so T152's 3-second timeout test and standalone external mutants remain green. `val_escalate.py` mirrors the small `is_inert_doc`, `_owner_key`, `_classify_category`, and live inventory check locally.
-4. **Nightly advisory lead `lead:shared-file:c21b98c65391` on `tests/lib/test_select.py`:** `bash tests/discovery.sh nightly --min 2 --path tests/lib/test_select.py` surfaced 1 advisory shared-file lead (`2` slices, `0` properties). No new D# law is proposed in this slice because `test_select.py` is currently mid-hardening (`t155`–`t156`, still under Stage 11 Waiver W1, with `T153` OFF); after Option B lands, selector completeness and fail-closed properties will be evaluated for promotion once stabilized.
-5. **Keep `T153` shipped OFF and `tests/lib/affected.py` untouched:** `docs/cascade/selective-acceptance.md` stays absent and `tests/lib/affected.py` stays byte-identical to `cc59ed4`.
+1. **Inventory registration boundary for `t155` vs `t156` (`C1`):** At `EXECUTE 05b t156` start, `bash tests/goal.sh reset` carries `bash tests/ac/t155_shadow_escalation_hardening.sh` into `docs/cascade/regress.md`. Under `F01`'s exact set equality, `tests/lib/select_deps.json` registers every command present in `docs/cascade/regress.md` (`t146`, `t147`, `t150`–`t153`, and `t155`). Because `t156` itself is the active slice (in `goal.md`, not yet in `regress.md`), `t156` is NOT registered in `select_deps.json` yet; `tests/lint.sh --check-inventory` will mechanically require `t156` to be added in `t157` the moment `goal.sh reset` carries `t156` into `regress.md`.
+2. **Supersession of `t150` AC2c rename-endpoint suppression (`F04`, `C25`):** `tests/ac/t150_dependency_aware_test_selection.sh:283-290` previously tested the old behavior where renaming mapped `tests/isolated.sh` -> unmapped `tests/isolated_renamed.sh` propagated `matched_paths` onto the destination and left `T1` `excluded` (`:288-289`). Under `F04`, both rename endpoints must be covered independently; AC2c preserves AC2b (`:273-281`) and `T2`'s direct-dependency assertion (`:286-287`), captures `unm2c` from `parse_select` (`:285`), and asserts `"tests/isolated_renamed.sh" in unm2c` and `T1["status"] == "unknown"` (`:288-289`).
+3. **Pack-repo guard on `tests/lint.sh` (`F01`, `C9`):** Installed product repos copy `tests/lint.sh`, `tests/lib/select_deps.json`, and may own an unrelated root `install.sh`. Therefore `tests/lint.sh` identifies the BDD pack repo independently of governed inputs via `[[ -f "$ROOT/install.sh" && -d "$ROOT/tests/ac" ]] && grep -q 'Wire this pack into a product repo' "$ROOT/install.sh"` and then UNCONDITIONALLY invokes `python3 -B "$ROOT/tests/lib/test_select.py" --root "$ROOT" --check-inventory` — so deleting `select_deps.json` or `regress.md` in the pack repo fails `lint.sh`, while installed product repos skip the pack-inventory check cleanly.
+4. **Standalone `val_escalate.py`, receipt `selection_digest` preservation, and `shadow_val.py` fail-open (`F05`/`F07`, `C20`, `C21`):** `val_escalate.py` keeps zero sibling imports and calls `test_select.py --json` strictly via bounded `_run(..., deadline)` subprocess. Selector transport uses `payload_digest` so `val_escalate.py`'s existing provenance receipt `selection_digest` (commit + worktree_fp + selector_version + selected/excluded IDs, consumed by `selective.py`) stays unchanged. `shadow_val.py` guards `import test_select` and context resolution inside try/except with a local fallback inventory parser so broken/missing selector code always fails open to `mode="full"`, `category="unknown"`, and `unknown` items.
+5. **Nightly advisory lead `lead:shared-file:c21b98c65391` on `tests/lib/test_select.py`:** `bash tests/discovery.sh nightly --min 2 --path tests/lib/test_select.py` surfaced 1 advisory shared-file lead (`2` slices, `0` properties). No new D# law is proposed in this slice because `test_select.py` is mid-hardening under Stage 11 Waiver W1 (`t155`–`t156`, `T153` OFF).
+6. **Keep `T153` shipped OFF and `tests/lib/affected.py` byte-identical to `cc59ed4` (`C26`).**
 
 ## Design
 
-### 1. Exact inventory equality & `--check-inventory` (`F01`, `F08`)
-- `tests/lib/test_select.py` adds `--check-inventory` (returning `0` with `INVENTORY ok ...` on exact match, `1` with explicit `missing` / `extra` / `incomplete` / `enforcement block` diagnostics on stderr otherwise; anchor `return 1 if errs else 0`).
+### 1. Exact inventory equality & `--check-inventory` (`F01`, `F08`, `C1`, `C9`–`C11`)
+- `tests/lib/test_select.py` adds `--check-inventory` (returning `0` with `INVENTORY ok ...` on exact match, `1` with explicit diagnostics on stderr otherwise; anchor `return 1 if errs else 0`).
 - Checks:
-  1. `parse_enforcement_inventory(enf_text)` succeeds with zero structural errors (no orphan `t T#` calls before first header or outside a `# ---- T#` block, no empty header blocks, no duplicate `T#` IDs).
-  2. Exact set equality between live `enforcement.sh` check IDs and `select_deps.json["enforcement"]` keys, every record having `complete is True`.
-  3. Exact set equality between live `docs/cascade/regress.md` `REGRESS:` commands and `select_deps.json["regress"]` keys, every record having `complete is True`.
-  4. Every `install_payload` entry and `shared_groups` member references valid existing paths / enforcement check IDs.
-- `tests/lib/select_deps.json` adds complete records for `t146`, `t147`, `t150`, `t151`, `t152`, `t153`, and `t155` (carried into `docs/cascade/regress.md` at `EXECUTE` start via `goal.sh reset`), adds `["T8", "T9"]` and `["T12", "T13"]` to `shared_groups`, adds missing `install.sh` payload files (`.github/workflows/nightly.yml`, `docs/cascade/mutation-types.md`, `docs/cascade/skill-binding.md`, `.claude/settings.json`, `opencode.jsonc`, `docs/cascade/laws/README.md`, `.github/copilot-instructions.md`, `.cursor/rules/cascade.mdc`, `CLAUDE.md`, `GEMINI.md`), and adds explicit `USAGE.md`/`.gitignore` dependencies (`t145`: `USAGE.md`; `t149`: `USAGE.md`, `.gitignore`; `t150`/`t153`: `USAGE.md` where read/verified).
-- `tests/lint.sh` invokes `python3 -B "$ROOT/tests/lib/test_select.py" --root "$ROOT" --check-inventory` inside `if [[ -f "$ROOT/install.sh" && -f "$ROOT/docs/cascade/regress.md" && -f "$ROOT/tests/lib/select_deps.json" ]]; then`.
+  1. `docs/cascade/regress.md`, `tests/enforcement.sh`, and `tests/lib/select_deps.json` all exist and parse cleanly.
+  2. `parse_enforcement_inventory(enf_text)` succeeds with zero structural errors (`orphan-t-call`, `empty-block`, `duplicate-check`).
+  3. Exact set equality between live `enforcement.sh` check IDs and `select_deps.json["enforcement"]` keys, every record having `complete is True`.
+  4. Exact set equality between live `docs/cascade/regress.md` `REGRESS:` commands and `select_deps.json["regress"]` keys, every record having `complete is True`.
+  5. Pattern-aware validation (`C11`) of `install_payload`: trailing `/` requires an existing directory, trailing `/*` requires an existing parent directory with at least one file, literal path requires an existing file.
+  6. Every `shared_groups` member references a valid live enforcement check ID.
+- `tests/lib/select_deps.json` registers `t146`, `t147`, `t150`, `t151`, `t152`, `t153`, and `t155` (carried into `regress.md` by `goal.sh reset`), adds `["T8", "T9"]` and `["T12", "T13"]` to `shared_groups`, adds all 11 missing `install.sh` payload files (`docs/cascade/envelope.md`, `.github/workflows/nightly.yml`, `docs/cascade/mutation-types.md`, `docs/cascade/skill-binding.md`, `.claude/settings.json`, `opencode.jsonc`, `docs/cascade/laws/README.md`, `.github/copilot-instructions.md`, `.cursor/rules/cascade.mdc`, `CLAUDE.md`, `GEMINI.md`), and adds explicit `USAGE.md`/`.gitignore` dependencies (`t145`: `USAGE.md`; `t149`: `USAGE.md`, `.gitignore`; `t150`/`t153`: `USAGE.md` where read/verified).
+- `tests/lint.sh` runs `--check-inventory` unconditionally whenever `[[ -f "$ROOT/install.sh" && -d "$ROOT/tests/ac" ]] && grep -q 'Wire this pack into a product repo' "$ROOT/install.sh"`.
 
-### 2. Narrow inert docs & expanded path extraction (`F02`)
+### 2. Narrow inert docs & bounded path extraction (`F02`, `C11`–`C13`)
 - Replace blanket `DOC_FILES` / `_is_doc()` in `tests/lib/test_select.py` (and mirrored in `val_escalate.py`) with:
   - `INERT_DOC_FILES = {"LICENSE"}` (red-twin anchor)
   - `is_inert_doc(path: str) -> bool`: returns `True` ONLY for `path in INERT_DOC_FILES` or `(path.startswith("docs/") and not path.startswith("docs/cascade/"))`.
-  - Operational files (`USAGE.md`, `.gitignore`, `README.md`, `AGENTS.md`, `CONTROL-LINE.md`, `CLAUDE.md`, `GEMINI.md`, `CHANGELOG.md`, `docs/cascade/*`, `.cascade/*`) are NOT inert docs.
-- Expand `REPO_PATH_RE` in `tests/lib/test_select.py` to also capture `docs/cascade/[A-Za-z0-9_./-]+`, `.github/[A-Za-z0-9_./-]+`, `.claude/settings\.json`, `.cursor/rules/[A-Za-z0-9_./-]+`, `opencode\.jsonc`, `USAGE\.md`, `\.gitignore`, `AGENTS\.md`, `CONTROL-LINE\.md`, `CLAUDE\.md`, `GEMINI\.md`.
+- Expand `REPO_PATH_RE` with clean path boundaries `(?<![A-Za-z0-9_./-])...(?![A-Za-z0-9_./-])` to capture doc/config/workflow paths (`docs/cascade/...`, `.github/...`, `.claude/settings.json`, `.cursor/rules/...`, `opencode.jsonc`, `USAGE.md`, `.gitignore`, `AGENTS.md`, `CONTROL-LINE.md`, `CLAUDE.md`, `GEMINI.md`).
+- Shell-extracted `REPO_PATH_RE` edges are only added when the extracted path exists in `view` OR any `base_view` (`C12`), preventing synthetic fixture strings inside test scripts from generating false `missing:` unknowns while keeping real repo files and deleted repo files tracked.
+- `_follow_deps` treats both trailing `/` and trailing `/*` as pattern dependencies (`if cur.endswith(("/", "/*")): continue`) so wildcards like `tests/*` in `install_payload` never trigger false missing-file errors (`C11`).
 
-### 3. Hidden-path imports, base-snapshot fallback & missing/unparseable deps (`F03`)
-- In `_script_edges()` of `tests/lib/test_select.py`:
-  - Fix `cand = cand.lstrip("./")` -> `cand = cand[2:] if cand.startswith("./") else cand` (red-twin anchor) so `.claude/hooks/*.py` relative imports keep their leading dot.
-  - Accept optional `base_view: _RepoView | None` (resolved from the diff base commit when `rev is None`). When `view.read_text(rel)` is `None`:
-    - If `base_view is not None` and `base_view.read_text(rel) is not None`, read from `base_view` so deleted files still expose their pre-deletion transitive edges (`t150` AC2b).
-    - Otherwise (absent in both worktree and base snapshot), append `f"missing:{rel}"` to `unresolved` so dependent checks fail closed to `unknown` (`reason_type=unproven-scope`).
-  - On Python `SyntaxError` in `ast.parse(text)`, append `f"syntax-error:{rel}"` to `unresolved` instead of silently returning `[]`.
-  - Note: when resolving a file read from `base_view`, also check `base_view.file_exists(cand)` for candidate imports so deleted-directory/module imports still resolve.
+### 3. Hidden-path imports, relative/dotted imports, multi-base fallback & missing/unparseable deps (`F03`, `C5`, `C6`, `C14`, `C15`)
+- In `_RepoView`: track read errors (`read_error` flag when a file is in `_tree_files` but `git show` fails, distinguishing real git read failure from genuine deletion, `C15`).
+- In `_collect_diff`: return `base_revs: list[str]` (`[a]` for `A..B`, `[base]` or `[base, extra_base]` for worktree diff) so `_follow_deps` and `_script_edges` receive `base_views = [_RepoView(root, r) for r in base_revs]` (`C15`).
+- In `_script_edges(view, rel, install_payload, base_views, declared=False)`:
+  - Fix `cand = cand.lstrip("./")` -> `cand = cand[2:] if cand.startswith("./") else cand` (red-twin anchor) so `.claude/hooks/*.py` keeps its leading dot.
+  - Read `rel` from `view`; if `None`, check each `bv` in `base_views` in order (deleted-file snapshot fallback!). If `read_error` occurred -> append `f"read-error:{rel}"`. If absent in ALL views and `declared` is `True` -> append `f"missing:{rel}"` to `unresolved`.
+  - For `.py` files:
+    - On `SyntaxError` in `ast.parse(text)`, append `f"syntax-error:{rel}"` to `unresolved` (never silently `[]`).
+    - Handle `ast.Import`, `ast.ImportFrom` with `node.module` (both dotted `a/b.py` and top-level `a.py`), AND `ast.ImportFrom` with `node.module is None` (`from . import helper_h`, `C14`), resolving `node.level` relative to `os.path.dirname(rel)`.
+    - Check candidate existence across `[view, *base_views]` so a surviving consumer importing a deleted local helper STILL traverses the deleted helper's base-snapshot edges (`C5`, `C14`).
+    - For explicit local relative imports (`node.level > 0`), if NO candidate exists in any view, append `f"missing:{cand}"` to `unresolved` (`C14`).
+- Precedence (`C6`): if a check already matched a changed direct/indirect dependency it is `selected` (runs); if no changed dependency matched AND `unresolved` is non-empty (syntax error, missing declared/relative dep, read error, unresolved dynamic target), the check MUST be `unknown` (`reason_type=unproven-scope`).
 
-### 4. Independent rename endpoints & `git ls-files` return-code guard (`F04`)
-- Remove the rename-propagation loop (`for old_p, new_p in renames: ...`) from `tests/lib/test_select.py` so both `old_p` and `new_p` must be covered independently.
+### 4. Independent rename endpoints & git return-code guards (`F04`, `C7`, `C8`)
+- Remove the rename-propagation loop from `tests/lib/test_select.py` so both `old_p` and `new_p` must be covered independently.
 - Check `u.returncode != 0` on `git ls-files --others --exclude-standard -z` in both `tests/lib/test_select.py` (`_collect_diff`) and `tests/lib/val_escalate.py` (`_diff_paths`), returning unproven `"git ls-files failed"`.
+- Change `_changed_hunks(root, diff_args, rel) -> tuple[set[int], str]`: on non-zero `git diff -U0`, return `(set(), f"git diff hunks failed for {rel}")` and propagate `unproven` out of `_collect_diff` for both primary and `extra_base` scans (`C8`).
 
-### 5. Ownership-aware `isolated-product` classification (`F05`)
-- Add `SHARED_SEGMENTS = {"common", "shared", "core", "base", "util", "utils", "infra", "lib"}` and `_owner_key(path: str) -> str` (red-twin anchor) in `tests/lib/test_select.py` (and mirrored in `tests/lib/val_escalate.py`):
-  - For paths with `>= 3` slash-separated parts (`src/billing/ledger.py`), `_owner_key` returns `f"{parts[0]}/{parts[1]}"` (`src/billing`); for 2-part paths (`src/app.py`), returns `parts[0]` (`src`); for root files, returns the filename.
-- Add `classify_category(root: str, changed: set[str], unproven: str) -> str` in `tests/lib/test_select.py` (called by `shadow_val.py`, mirrored in `val_escalate.py`):
+### 5. Ownership-aware `isolated-product` classification with cross-consumer parity (`F05`, `C16`)
+- Add `SHARED_SEGMENTS = {"common", "shared", "core", "base", "util", "utils", "infra", "lib"}` and `_owner_key(path: str) -> str` (red-twin anchor: `return os.path.dirname(path) if path.count("/") >= 2 else (path.split("/", 1)[0] if "/" in path else path)`):
+  - `src/billing/ledger.py` -> `src/billing`
+  - `src/features/billing/a.py` vs `src/features/auth/b.py` -> `src/features/billing` vs `src/features/auth` (`multi-module`!)
+  - `src/app.py` -> `src` (preserves single-file fixtures in `t151`–`t155`)
+- Add `classify_category(root: str, changed: set[str], unproven: str) -> str` in `tests/lib/test_select.py` (delegated by `shadow_val.py`, mirrored identically in standalone `val_escalate.py`):
   1. `unproven` or empty `changed` -> `"unknown"`.
   2. Any path matching `SHARED_PREFIXES` or `SHARED_EXACT` -> `"shared-infra"`.
   3. All paths satisfy `is_inert_doc(p)` -> `"docs-only"`.
   4. Non-inert paths all under `("tests/", "evals/")` -> `"tests-only"`.
-  5. Separate product paths (`not p.startswith(("tests/", "evals/"))`) from co-located test paths (`p.startswith(("tests/", "evals/"))`):
-     - If any product path starts with `("docs/cascade/", ".cascade/")` or is a root operational/config file (no `/`, e.g., `USAGE.md`, `.gitignore`, `README.md`, `AGENTS.md`) or contains any path segment in `SHARED_SEGMENTS` -> `"multi-module"`.
-     - If `settings.gradle` or `settings.gradle.kts` exists in `root` (Gradle repo), use `affected.module_map`/`affected.owner` (in `test_select.py`; or Gradle module prefix in `val_escalate.py`) to compute owners; otherwise compute `{_owner_key(p) for p in prod_paths}`.
-     - Return `"isolated-product"` iff `len(owners) == 1`, else `"multi-module"`.
+  5. Partition non-inert paths into `prod_paths` and `test_paths` (`p.startswith(("tests/", "evals/"))`):
+     - If any `prod_path` starts with `("docs/cascade/", ".cascade/")`, is a root file (`"/" not in p`), or has any directory segment in `SHARED_SEGMENTS` -> `"multi-module"`.
+     - **Gradle repos** (`settings.gradle` or `settings.gradle.kts` exists in `root`): map each `prod_path` (and `test_path`) via `affected.module_map`/`affected.owner` (in `test_select.py`; via the same `settings.gradle` module lookup in `val_escalate.py`). If any path has unresolved owner (`None`) -> `"multi-module"`. Return `"isolated-product"` iff `len(owners) == 1`, else `"multi-module"`.
+     - **Non-Gradle repos**: compute `prod_owners = {_owner_key(p) for p in prod_paths}`. If `len(prod_owners) != 1` -> `"multi-module"`. For each `tp` in `test_paths`, verify `tp` is co-located with that single owner (its path segments or filename tokens match the owner leaf or product file stems, e.g. `src/billing/ledger.py` allows `tests/test_billing.py` or `tests/billing/...` while rejecting `tests/test_auth.py` -> `"multi-module"`).
 
-### 6. Versioned `--json` output & strict reconciliation (`F07`)
-- `tests/lib/test_select.py` adds `--json` emitting a deterministic JSON object:
-  - `version`: `1`
-  - `base`: `base_label`
-  - `changed`: sorted list of changed paths
-  - `category`: `classify_category(root, changed, unproven)`
-  - `mode`: `"diff"` or `"full"`
-  - `unproven`: string reason (empty when `"diff"`)
-  - `unmapped`: sorted list of unmapped paths
-  - `enforcement_blocks`: list of `{"header_line": int, "start": int, "end": int, "checks": [tid, ...]}`
-  - `items`: list of `{"id", "kind", "status", "reason_type", "source", "reason"}`
-  - `summary`: `{"total", "selected", "excluded", "unknown", "effective"}`
-  - `selection_digest`: SHA-256 hex of canonical JSON (`sort_keys=True, separators=(",", ":")`) over `{version, base, mode, category, changed, unmapped, items}`.
-- Both `shadow_val.py` (`_run_select`) and `val_escalate.py` (`_run_selector`) invoke `test_select.py --json` and strictly verify:
-  1. `version == 1`, `mode in ("diff", "full")`, valid `summary` counts matching `items`.
-  2. Every item has valid `kind in ("enforcement", "regress")`, valid `status in ("selected", "excluded", "unknown")`, non-empty `id`, and unique `(kind, id)`.
-  3. Recomputed `selection_digest` matches `obj["selection_digest"]`.
-  4. The set of `(kind, id)` in `items` exactly matches the live inventory parsed from `tests/enforcement.sh` and `docs/cascade/regress.md` (no missing/truncated or extra fabricated items).
-  - On any mismatch, parse error, non-zero exit, or timeout: `val_escalate.py` emits `unproven-scope` (`decision="full"`); `shadow_val.py` falls back to `mode="full"`, `category="unknown"`, and marks every live inventory item `unknown`.
+### 6. Versioned `--json` + `payload_digest` & strict context/inventory reconciliation (`F07`, `C17`–`C21`)
+- `tests/lib/test_select.py --json` emits:
+  - `version`: `1`, `base`, `changed` (sorted list), `category`, `mode` (`"diff"` or `"full"`), `unproven` (`""` when `"diff"`, non-empty when `"full"`), `unmapped` (sorted list), `enforcement_blocks` (list of `{"header_line", "start", "end", "checks"}`), `items` (list of `{"id", "kind", "status", "reason_type", "source", "reason"}`), `summary` (`{"total", "selected", "excluded", "unknown", "effective"}`), and `payload_digest` (SHA-256 hex of canonical JSON over all 10 semantic fields).
+- Both `shadow_val.py` and standalone `val_escalate.py` invoke `test_select.py --json` and strictly verify:
+  1. `version == 1`, `mode in ("diff", "full")`, `(mode == "full") == bool(unproven)`, valid types for `changed`/`unmapped`/`enforcement_blocks`/`items`/`summary`.
+  2. Recomputed `payload_digest == obj["payload_digest"]`.
+  3. Every item has valid `kind in ("enforcement", "regress")`, valid `status in ("selected", "excluded", "unknown")`, non-empty `id`/`reason_type`/`source`, unique `(kind, id)`, and `summary` matches exact counts.
+  4. `{(it["kind"], it["id"]) for it in items}` equals the live inventory from `tests/enforcement.sh` + `docs/cascade/regress.md`, and `enforcement_blocks` matches live block structure (`C19`).
+  5. Context binding (`C17`): `set(obj["changed"]) == expected_changed` and `obj["category"] == expected_category` (and `obj["base"]` matches expected base prefix when non-empty).
+- `val_escalate.py` keeps its existing provenance receipt `selection_digest` (`val_escalate.py:469-471`) untouched (`C20`).
+- `shadow_val.py` wraps `import test_select` and context resolution in `try/except` with a self-contained fallback inventory parser so broken imports, context errors, malformed JSON, or timeouts always fail open to `mode="full"`, `category="unknown"`, and `unknown` items (`C21`).
 
-### 7. Unified enforcement block inventory (`F08`)
-- Add `parse_enforcement_inventory(text: str | None) -> tuple[int, list[dict], list[dict], list[str]]` in `tests/lib/test_select.py`:
-  - Returns `(header_end, checks, blocks, errors)`.
-  - Each `# ---- T#...` header starts a block ending at the next `# ---- T#` header or `if [[ "$fail" -ne 0 ]]` footer.
-  - Detects and records errors for: any `t T#` call before the first header or after the footer (`orphan-t-call`), any header block with zero `t T#` calls (`empty-block`), and any duplicate `T#` ID (`duplicate-check`).
-  - Automatically links all `T#` IDs inside the same block as shared-block peers (`block_members`): in `test_select.py`, after initial check evaluation, if any member of a block is `selected` or `unknown`, promote all peer `excluded` checks in that block to `selected` (`reason_type=direct-dependency`, `reason=shared enforcement block with <peer>`) via loop anchor `for gid in block_members:` (red-twin anchor).
-  - If `errors` is non-empty, `test_select.py` fails closed to `mode="full"` (all checks `unknown`, `unproven=errors[0]`).
-- `tests/lib/selective.py` `cmd_build_enforcement` imports `test_select.parse_enforcement_inventory` and fails closed (returns `1`) if `errors` is non-empty or `blocks` is empty, emitting `NOT_RUN` only when every check in a block is in `exc_set`.
+### 7. Unified column-zero enforcement block inventory & fixed-point propagation (`F08`, `C4`, `C22`, `C23`)
+- `parse_enforcement_inventory(text: str | None) -> tuple[int, list[dict], list[dict], list[str]]` in `tests/lib/test_select.py`:
+  - Matches block headers strictly at **column 0** (`re.match(r"^# ---- T\d+", line)`), keeping indented subheaders (like `T23`/`T24` inside `tests/enforcement.sh:400-453`'s conditional) inside their enclosing block (`C22`).
+  - Treats `if [[ "$fail" -ne 0 ]]` footer as optional (when absent, last block runs to EOF, preserving `t150`'s synthetic fixture, `C22`).
+  - Reports errors for: any `t T#` call before the first column-0 header or on/after footer (`orphan-t-call`), any column-0 header block with zero `t T#` calls (`empty-block`), and any duplicate `T#` ID (`duplicate-check`).
+  - In `test_select.py`, after initial check evaluation, propagates selection/unknown to a **fixed point** across both shared block peers (`for gid in block_members:  # shared-block peer promotion`, red-twin anchor) AND `after` ordering dependencies (`C23`).
+  - Any structural error fails closed to `mode="full"` (`unproven=errors[0]`, all checks `unknown`).
+- `tests/lib/selective.py` adds `build_enforcement_script(text: str, exc_set: set[str]) -> tuple[str, list[str]]` reusing `test_select.parse_enforcement_inventory` and called by `cmd_build_enforcement` (failing closed with return code `1` if `errors` is non-empty or `blocks` is empty, and emitting `NOT_RUN` for a block only when ALL checks in that column-0 block are in `exc_set`, keeping partial blocks syntactically intact, `C4`, `C22`).
 
 ## Acceptance criteria
 
-- **AC1 (`F01`)**: Live pack passes `test_select.py --check-inventory`; `select_deps.json` contains complete entries for `t146`, `t147`, `t150`, `t151`, `t152`, `t153` (and `t155` on execute); missing or extra stale entries fail `--check-inventory`; regress drift fails real `bash tests/lint.sh` on a pack clone; external red twin disabling `--check-inventory` failure passes silently on drifted inventory.
-- **AC2 (`F02`)**: `select_deps.json` `install_payload` includes `.github/workflows/nightly.yml`, `docs/cascade/mutation-types.md`, `docs/cascade/skill-binding.md`, `.claude/settings.json`, `opencode.jsonc`; editing `USAGE.md` selects `t145` & `t149` (never `docs-only`); editing `.gitignore` selects `t149` (never `docs-only`); unmapped `USAGE.md` emits `UNMAPPED` (`excluded=0`); external red twin adding `USAGE.md` to `INERT_DOC_FILES` suppresses `UNMAPPED`.
-- **AC3 (`F03`)**: Editing `.claude/hooks/helper_h.py` selects `T3` via `indirect-dependency` from `.claude/hooks/consumer_h.py`; `SyntaxError` in transitive dep marks `T3` `unknown`; truly missing dep marks `T3` `unknown`; deleted intermediate dep falls back to base snapshot and keeps `T3` `selected`; external red twin restoring `cand.lstrip("./")` breaks `.claude/hooks/` indirect resolution.
-- **AC4 (`F04`, `F05`)**: Renaming mapped `src/billing/ledger.py` -> unmapped `src/unmapped_dest/ledger.py` emits `UNMAPPED` on destination (`excluded=0`); `src/billing/` + `src/auth/` -> `multi-module`; `src/common/util.py` -> not `isolated-product`; `src/billing/` + `tests/test_billing.py` -> `isolated-product`; `docs/cascade/goal.md` -> not `docs-only`; `docs/notes/readme.md` -> `docs-only`; `git ls-files` exit 128 fails closed in both `test_select.py` and `val_escalate.py`; external red twin reverting `_owner_key` to `path.split("/", 1)[0]` misclassifies `src/billing/` + `src/auth/` as `isolated-product`.
-- **AC5 (`F07`, `F08`)**: `--json` exposes versioned schema (`version=1`, `selection_digest`, `enforcement_blocks`, `items`, `summary`); shared block `# ---- T1 / T2` selects `T2` when `T1`'s dep changes while `T3` stays `excluded`; orphan `t T99` outside header block fails closed in both `test_select.py` and `selective.py build-enforcement`; both valid-digest partial JSON (missing live items) AND tampered-digest full JSON are rejected by both `val_escalate.py` (`unproven-scope`) and `shadow_val.py` (`mode=full`, all 5 `unknown`); external red twin disabling `block_members` promotion leaves `T2` `excluded`.
-- **AC6**: `docs/cascade/selective-acceptance.md` remains absent (`T153` OFF), `tests/lib/affected.py` matches `cc59ed4`, `D1` is green, and `bash tests/lint.sh` is clean.
+- **AC1 (`F01`)**: Live pack passes `--check-inventory` with complete entries for `t146`, `t147`, `t150`–`t153`, and `t155`; 7 isolated single-defect inventory mutations (missing/extra regress, missing/extra enforcement, incomplete record, invalid shared group, invalid payload path) each fail `--check-inventory`; isolated pack clone fails `bash tests/lint.sh` on regress drift AND on deleted `select_deps.json`, while a product repo with its own `install.sh` passes `lint.sh`; external red twin (with passing control) fails to reject drifted inventory when exit check removed.
+- **AC2 (`F02`)**: `install_payload` contains all 11 newly required shipped files (including `docs/cascade/envelope.md`); isolated pack clone selects `t145`/`t149` on `USAGE.md`, `t149` on `.gitignore`, and `T34` on `.github/workflows/nightly.yml` (never `docs-only`); wildcard `tests/*` payload and synthetic shell fixture paths keep unrelated check `T3` `excluded` while real `USAGE.md` shell reference selects `T3`; unmapped `USAGE.md` emits `UNMAPPED` (`excluded=0`); external red twin (with control) falsely classifies `USAGE.md` as `docs-only`.
+- **AC3 (`F03`)**: Relative `from . import helper_h` in `.claude/hooks/consumer_h.py` selects `T3` via `indirect-dependency`; `SyntaxError` in unchanged transitive dep (pinned `--base HEAD`) marks `T3` `unknown`; missing declared dep AND broken relative import mark `T3` `unknown`; surviving `entry_del.py` -> deleted `mid_del.py` -> modified `leaf_only.py` keeps `leaf_only.py` mapped (`T3` selected, `T1` excluded) in BOTH worktree and `A..B` range; external red twin (with control) restoring `cand.lstrip("./")` drops `.claude/hooks/` edge into `unmapped`.
+- **AC4 (`F04`, `F05`)**: Rename mapped -> unmapped emits `UNMAPPED` on destination (`excluded=0`); cross-consumer parity across `test_select`, `shadow_val`, and `val_escalate` on `src/billing + src/auth`, `src/features/billing + src/features/auth`, `src/common/util.py`, `src/billing + tests/test_billing.py`, `src/billing + tests/test_auth.py`, `docs/cascade/goal.md`, `docs/notes/readme.md`, and synthetic Gradle repo; `git ls-files` exit 128 fails closed independently in `test_select` AND `val_escalate._diff_paths`; `git diff -U0` exit 128 fails closed in `test_select`; external red twin (with control) reverting `_owner_key` misclassifies `src/billing + src/auth` as `isolated-product`.
+- **AC5 (`F07`, `F08`)**: `--json` verifies all 11 fields + recomputed `payload_digest` + backward block-peer & `after` fixed-point propagation (`T2 -> T1 -> T3`); `selective.build_enforcement_script` handles indented conditional subheaders with valid `bash -n` & execution for partial and complete-block exclusions, and rejects orphan `t`-calls in both `selective` and `test_select`; isolated single-property reconciliation harness (verified passing control first + preserved receipt `selection_digest`) rejects missing live item (valid digest), tampered digest, stale `changed` context (valid digest), and invalid item status in BOTH `val_escalate` and `shadow_val`; `shadow_val` fails open when sibling `test_select.py` has a `SyntaxError`; external red twin (with control) disabling `block_members` promotion leaves `T1` excluded in `diff` mode.
+- **AC6**: `docs/cascade/selective-acceptance.md` absent (`T153` OFF), `tests/lib/affected.py` raw bytes identical to `cc59ed4` (distinguishing missing history), `bash tests/dsharp_strength.sh` (D1 check + red twin) green, and `bash tests/lint.sh` clean.
 
 ## Kill map
 
 | AC | What it kills | Oracle location |
 |---|---|---|
-| AC1 | Missing/stale `select_deps.json` inventory records, missing `--check-inventory` exit-code failure (external red twin), missing `lint.sh` inventory gate | `tests/ac/t156_selector_completeness_hardening.sh:148-202` |
-| AC2 | Missing `install_payload` shipped files, unmapped `USAGE.md`/`.gitignore`, blanket `docs-only` exemption for operational docs (external red twin on `INERT_DOC_FILES`) | `tests/ac/t156_selector_completeness_hardening.sh:206-266` |
-| AC3 | Leading-dot stripping on `.claude/...` imports (external red twin on `cand.lstrip("./")`), silent empty edges on `SyntaxError` or truly missing dep, missing base-snapshot fallback on deleted dep | `tests/ac/t156_selector_completeness_hardening.sh:270-333` |
-| AC4 | Rename-to-unmapped destination concealment, ignored `git ls-files` non-zero rc in `test_select.py` and `val_escalate.py`, naive top-level-dir `isolated-product` classification (external red twin on `_owner_key`), shared-segment or operational-doc misclassification | `tests/ac/t156_selector_completeness_hardening.sh:337-423` |
-| AC5 | Missing `--json` fields / `selection_digest`, unlinked multi-check enforcement blocks (external red twin on `for gid in block_members:`), accepted orphan `t`-calls in `test_select.py`/`selective.py`, accepted partial-inventory or tampered-digest selector JSON in `val_escalate.py` and `shadow_val.py` | `tests/ac/t156_selector_completeness_hardening.sh:427-527` |
-| AC6 | Accidental `T153` activation (`selective-acceptance.md`), unintended `affected.py` edits, `D1` context budget regressions, `lint.sh` failures | `tests/ac/t156_selector_completeness_hardening.sh:531-541` |
+| AC1 | Missing/stale/incomplete `select_deps.json` inventory records (7 isolated defects), missing `--check-inventory` exit failure (external red twin), missing/fragile `lint.sh` pack-repo gate (drift, deleted map, product-repo false positive) | `tests/ac/t156_selector_completeness_hardening.sh:212-317` |
+| AC2 | Missing 11 `install_payload` shipped files (incl. `envelope.md`), unmapped `USAGE.md`/`.gitignore`/`nightly.yml`, wildcard `tests/*` or fixture-path false unknowns, blanket `docs-only` exemption (external red twin) | `tests/ac/t156_selector_completeness_hardening.sh:321-410` |
+| AC3 | Leading-dot stripping on `.claude/...` relative imports (external red twin), silent empty edges on `SyntaxError`, missing declared or local relative deps, missing multi-base deleted-dep edge traversal (worktree & `A..B`) | `tests/ac/t156_selector_completeness_hardening.sh:414-494` |
+| AC4 | Rename-to-unmapped destination concealment, ignored `git ls-files` (independent in `test_select` & `val_escalate._diff_paths`) and `git diff -U0` hunk errors, naive top-level-dir `isolated-product` (external red twin), deep nesting, shared segments, cross-owner tests, Gradle & consumer category drift | `tests/ac/t156_selector_completeness_hardening.sh:498-631` |
+| AC5 | Missing `--json` fields / `payload_digest`, missing fixed-point block+`after` propagation (external red twin), indented-subheader shell corruption or accepted orphan `t`-calls in `test_select`/`selective`, accepted missing-item/bad-digest/stale-context/bad-status selector JSON in `val_escalate` & `shadow_val`, receipt `selection_digest` regression, `shadow_val` broken-import crash | `tests/ac/t156_selector_completeness_hardening.sh:635-789` |
+| AC6 | Accidental `T153` activation (`selective-acceptance.md`), raw-byte `affected.py` drift from `cc59ed4`, `D1` check/red-twin regressions, `lint.sh` failures | `tests/ac/t156_selector_completeness_hardening.sh:793-806` |

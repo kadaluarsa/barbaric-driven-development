@@ -215,7 +215,7 @@ def _read_jsonl(path: Path) -> list[dict]:
     return out
 
 
-def _parse_evidence_lines(lines: list[str], seen_ids: set[str], errors: list[str], tag: str, flag_dup: bool = True) -> list[dict]:
+def _parse_evidence_lines(lines: list[str], seen_ids: set[str], errors: list[str], tag: str) -> list[dict]:
     rows: list[dict] = []
     for ln in lines:
         try:
@@ -228,8 +228,7 @@ def _parse_evidence_lines(lines: list[str], seen_ids: set[str], errors: list[str
             continue
         oid = obj["observation_id"]
         if oid in seen_ids:
-            if flag_dup:
-                errors.append(f"duplicate-observation-id:{oid}")
+            errors.append(f"duplicate-observation-id:{oid}")
             continue
         seen_ids.add(oid)
         rows.append(obj)
@@ -250,11 +249,10 @@ def _read_evidence_checked(root: str) -> tuple[list[dict], list[dict], list[str]
         errors.append("missing-working-tree-evidence")
     elif wt_path.is_file():
         wt_lines = [ln for ln in wt_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
-        prefix_ok = wt_lines[: len(head_lines)] == head_lines
-        if not prefix_ok:
+        if wt_lines[: len(head_lines)] != head_lines:
             errors.append("rewritten-working-tree-evidence")
-        extra_lines = wt_lines[len(head_lines):] if prefix_ok else wt_lines
-        wt_extra = _parse_evidence_lines(extra_lines, seen_ids, errors, "working-tree", flag_dup=prefix_ok)
+        else:
+            wt_extra = _parse_evidence_lines(wt_lines[len(head_lines):], seen_ids, errors, "working-tree")
     return head_rows, wt_extra, errors
 
 

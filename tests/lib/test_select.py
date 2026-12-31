@@ -158,10 +158,7 @@ def _collect_diff(root: str, base_arg: str, diff_range: str, extra_base: str = "
         _, _, ep, er, ee, erg, eerr = _collect_diff(root, extra_base, "")
         if eerr:
             return base_label, rev, set(), [], set(), set(), eerr
-        paths |= ep
-        renames.extend(er)
-        enf_lines |= ee
-        reg_lines |= erg
+        paths, renames, enf_lines, reg_lines = paths | ep, renames + er, enf_lines | ee, reg_lines | erg
     return base_label, rev, paths, renames, enf_lines, reg_lines, ""
 
 

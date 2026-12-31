@@ -186,9 +186,9 @@
   rows instead of appending, tripping T151's pre-commit append-only guard.
 - t156-selector-completeness-hardening: [bug-fix] Hardening slice 2 of 4 closing Stage 11 Waiver W1 (`F01`–`F05`,
   `F07`–`F08`, T150 `R2`–`R4`). Close dependency-map, classification, and enforcement-inventory blind spots:
-  (a) register `t146`, `t147`, `t150`, `t151`, `t152`, and `t153` (and `t155`/`t156`) in
-  `tests/lib/select_deps.json` and enforce exact inventory equality between `docs/cascade/regress.md` and
-  `select_deps.json` in `tests/lint.sh` / CI (`F01`); (b) map `USAGE.md`, `.gitignore`, and missing `install.sh`
+  (a) register `t146`, `t147`, `t150`, `t151`, `t152`, `t153`, and `t155` (carried out at execute reset; `t156`
+  registers at its own carry-out in `t157`) in `tests/lib/select_deps.json` and enforce exact inventory equality
+  between `docs/cascade/regress.md` and `select_deps.json` in `tests/lint.sh` / CI (`F01`); (b) map `USAGE.md`, `.gitignore`, and missing `install.sh`
   payload files (`nightly.yml`, `mutation-types.md`, `skill-binding.md`, `.claude/settings.json`,
   `opencode.jsonc`), and remove blanket documentation exemptions so tests validating docs/config are selected
   (`F02`); (c) fix `cand.lstrip("./")` breaking `.claude/...` hidden paths, resolve deleted-file edges against

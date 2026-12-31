@@ -698,7 +698,7 @@ run(["git", "add", long_reg_script, "docs/cascade/regress.md", "tests/lib/select
 run(["git", "commit", "-qm", "add >200-char regress cmd"], r5d, env={"CASCADE_HUMAN": "1"})
 ver5d = run(["bash", "tests/shadow.sh", "selector-version", "--root", str(r5d)], r5d)[1].strip()
 head5d = run(["git", "rev-parse", "HEAD"], r5d)[1].strip()
-write_evidence(r5d, make_10_slices("l5d", "isolated-product", ver5d, head5d), commit_msg="ev 5d")
+write_evidence(r5d, make_10_slices("iso", "isolated-product", CUR_VER, INIT_SHA) + make_10_slices("l5d", "isolated-product", ver5d, head5d), commit_msg="ev 5d")
 (r5d / "docs/cascade/hop-state.md").write_text("# Hop\n\nCURRENT_HOP: EXECUTE\nCURRENT_STAGE: 06\nCURRENT_SLICE: s-long\n", encoding="utf-8")
 (r5d / "docs/cascade/plans/06-s-long.md").write_text("# Plan\n\n## In scope this execute\n\n- `src/app.py`\n", encoding="utf-8")
 run(["git", "add", "docs/cascade/hop-state.md", "docs/cascade/plans/06-s-long.md"], r5d)

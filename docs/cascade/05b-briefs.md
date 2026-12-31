@@ -264,6 +264,9 @@
   `tests/ac/t101_goal_verdict_cache.sh:257` so `..` (`.cascade/`) mtime rollovers across minute boundaries stop
   flaking CI. Done when frozen oracle proves every gap fails on a red twin and passes after the fix, T153 stays
   OFF, and `t149`–`t153`, `mutants.sh`, `lint.sh`, `D1`, and `enforcement.sh` stay green.
+  Send-back 1 (EXECUTE -> GENERATE, 2026-12-31): fixed 1 fixture line in AC5d of
+  `tests/ac/t155_shadow_escalation_hardening.sh:696` where `write_evidence` overwrote `BASE`'s 10 committed
+  rows instead of appending, tripping T151's pre-commit append-only guard.
 - t156-selector-completeness-hardening: [bug-fix] Hardening slice 2 of 4 closing Stage 11 Waiver W1 (`F01`–`F05`,
   `F07`–`F08`, T150 `R2`–`R4`). Close dependency-map, classification, and enforcement-inventory blind spots:
   (a) register `t146`, `t147`, `t150`, `t151`, `t152`, and `t153` (and `t155`/`t156`) in

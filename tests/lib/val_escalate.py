@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T152. Canonical read-only advisory validation escalation decision function."""
+"""T152/T155. Canonical standalone read-only advisory validation escalation decision function."""
 from __future__ import annotations
 
 import argparse
@@ -35,6 +35,44 @@ STRIP_ENV = ("CASCADE_HOPSTATE", "CASCADE_ENVELOPE", "CASCADE_GATE_HOP", "CASCAD
 EV_REL = "docs/cascade/shadow-evidence.jsonl"
 EV_KEYS = ("observation_id", "category", "source", "selector_version", "commit", "misses")
 PATH_RE = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+")
+MIN_EVIDENCE_SLICES = 10
+
+
+def _canonical_check_id(val: str) -> str:
+    s = re.sub(r"[\t\r\n]+", " ", val).strip()
+    if len(s) > 200:
+        return f"{s[:176]}#sha256:{hashlib.sha256(s.encode('utf-8')).hexdigest()[:16]}"
+    return s or "-"
+
+
+def _is_nonneg_int(val: object) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val >= 0
+
+
+def _valid_negative_evidence(obj: dict) -> bool:
+    misses = obj.get("misses", [])
+    qfs = obj.get("quarantined_failures", [])
+    if not isinstance(misses, list) or not isinstance(qfs, list) or (not misses and not qfs):
+        return False
+    for m in misses:
+        if (
+            not isinstance(m, dict)
+            or not isinstance(m.get("miss_id"), str) or not m["miss_id"].strip()
+            or m.get("kind") not in ("enforcement", "regress")
+            or not isinstance(m.get("id"), str) or not m["id"].strip()
+            or not _is_nonneg_int(m.get("dur_ms"))
+        ):
+            return False
+    for q in qfs:
+        if (
+            not isinstance(q, dict)
+            or q.get("kind") not in ("enforcement", "regress")
+            or not isinstance(q.get("id"), str) or not q["id"].strip()
+            or not isinstance(q.get("reason"), str) or not q["reason"].strip()
+            or not _is_nonneg_int(q.get("dur_ms"))
+        ):
+            return False
+    return True
 
 
 def _run(cmd: list[str], cwd: str, deadline: float) -> subprocess.CompletedProcess:
@@ -108,8 +146,12 @@ def _diff_paths(root: str, base_sha: str, deadline: float) -> tuple[set[str], st
     return paths, ""
 
 
-def _run_selector(root: str, base_sha: str, deadline: float) -> tuple[bool, bool, str, list[str], list[dict]]:
-    cmd = [sys.executable, "-B", str(Path(root) / "tests/lib/test_select.py"), "--root", root] + (["--base", base_sha] if base_sha else [])
+def _run_selector(root: str, base_sha: str, extra_base: str, deadline: float) -> tuple[bool, bool, str, list[str], list[dict]]:
+    cmd = [sys.executable, "-B", str(Path(root) / "tests/lib/test_select.py"), "--root", root]
+    if base_sha:
+        cmd.extend(["--base", base_sha])
+    if extra_base:
+        cmd.extend(["--extra-base", extra_base])
     try:
         p = _run(cmd, root, deadline)
     except subprocess.TimeoutExpired:
@@ -136,6 +178,7 @@ def _run_selector(root: str, base_sha: str, deadline: float) -> tuple[bool, bool
 
 def _parse_evidence_text(text: str) -> tuple[list[dict], bool]:
     rows: list[dict] = []
+    seen_ids: set[str] = set()
     for ln in text.splitlines():
         if not ln.strip():
             continue
@@ -143,8 +186,14 @@ def _parse_evidence_text(text: str) -> tuple[list[dict], bool]:
             obj = json.loads(ln)
         except ValueError:
             return [], True
-        if not isinstance(obj, dict) or obj.get("valid") is not True or any(k not in obj for k in EV_KEYS):
+        if not isinstance(obj, dict) or any(k not in obj for k in EV_KEYS):
             return [], True
+        if not (obj.get("valid") is True or (obj.get("valid") is False and _valid_negative_evidence(obj))):
+            return [], True
+        oid = obj.get("observation_id")
+        if not isinstance(oid, str) or not oid.strip() or oid in seen_ids:
+            return [], True
+        seen_ids.add(oid)
         rows.append(obj)
     return rows, False
 
@@ -154,8 +203,18 @@ def _load_evidence(root: str, deadline: float) -> tuple[list[dict], str, bool]:
     head_text = hp.stdout if hp.returncode == 0 else ""
     ev_digest = hashlib.sha256(head_text.encode("utf-8")).hexdigest() if head_text else ""
     head_rows, head_corrupt = _parse_evidence_text(head_text)
+    head_lines = [ln for ln in head_text.splitlines() if ln.strip()]
     wt_path = Path(root) / EV_REL
-    wt_corrupt = _parse_evidence_text(wt_path.read_text(encoding="utf-8", errors="replace"))[1] if wt_path.is_file() else False
+    wt_corrupt = False
+    if head_lines and not wt_path.is_file():
+        wt_corrupt = True
+    elif wt_path.is_file():
+        wt_text = wt_path.read_text(encoding="utf-8", errors="replace")
+        wt_lines = [ln for ln in wt_text.splitlines() if ln.strip()]
+        if wt_lines[: len(head_lines)] != head_lines:
+            wt_corrupt = True
+        if _parse_evidence_text(wt_text)[1]:
+            wt_corrupt = True
     return head_rows, ev_digest, (head_corrupt or wt_corrupt)
 
 
@@ -205,29 +264,74 @@ def _check_law_ci_install(changed: set[str]) -> list[tuple[str, str]]:
     return [("law-ci-install-changed", f"law, envelope, regress, CI, or install files changed: {', '.join(hits[:5])}")] if hits else []
 
 
-def _check_category_open_miss(category: str, open_misses: list[dict]) -> list[tuple[str, str]]:
+def _check_category_open_miss(category: str, open_misses: list[dict], quarantined: list[dict] | None = None) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
     hits = [m for m in open_misses if m.get("category") == category]
-    return [("category-open-miss", f"open miss(es) for {category}: {', '.join(m['check'] for m in hits[:5])}")] if hits else []
+    if hits:
+        out.append(("category-open-miss", f"open miss(es) for {category}: {', '.join(m['check'] for m in hits[:5])}"))
+    qhits = [q for q in (quarantined or []) if q.get("category") == category or category == "unknown"]
+    if qhits:
+        out.append(("quarantined-failure", f"quarantined failure(s) for {category}: {', '.join(q['id'] for q in qhits[:5])}"))
+    return out
 
 
-def _check_evidence_current(category: str, cur_ver: str, head_obs: list[dict], corrupt_ev: bool) -> list[tuple[str, str]]:
+def _obs_selected_hits_consistent(r: dict) -> bool:
+    hits = int(r.get("hits", 0))
+    if hits <= 0:
+        return False
+    fcs = r.get("failed_checks")
+    if not isinstance(fcs, list):
+        return False
+    sel_fails = sum(1 for fc in fcs if isinstance(fc, dict) and fc.get("predicted_status") == "selected")
+    return sel_fails >= hits
+
+
+def _check_evidence_current(
+    category: str,
+    cur_ver: str,
+    head_obs: list[dict],
+    corrupt_ev: bool,
+    expected_kinds: set[str] | None = None,
+) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     if corrupt_ev:
         out.append(("corrupt-evidence", f"corrupt or invalid JSONL in {EV_REL}"))
     if corrupt_ev or cur_ver == "unknown":
         out.append(("evidence-stale-or-absent", "evidence corrupt or selector_version unknown"))
         return out
-    matching = [
-        r for r in head_obs
-        if r.get("category") == category and r.get("source") == "real" and r.get("selector_version") == cur_ver
-        and not r.get("green_run", False) and (int(r.get("hits", 0)) + len(r.get("misses", []))) > 0
-    ]
-    if not matching:
-        out.append(("evidence-stale-or-absent", f"no committed real failing evidence for {category} at selector_version {cur_ver}"))
+    req_kinds = set(expected_kinds or set())
+    distinct_slices: set[str] = set()
+    for r in head_obs:
+        if (
+            r.get("valid") is not True
+            or r.get("category") != category
+            or r.get("source") != "real"
+            or r.get("selector_version") != cur_ver
+            or r.get("green_run", False)
+            or not _obs_selected_hits_consistent(r)
+            or int(r.get("excluded_count", 0)) <= 0
+            or r.get("all_selected") is not False
+        ):
+            continue
+        obs_kinds = set(r.get("kinds", []))
+        if req_kinds and not req_kinds.issubset(obs_kinds):
+            continue
+        hist_exp = r.get("expected_kinds")
+        if isinstance(hist_exp, list) and hist_exp and not set(hist_exp).issubset(obs_kinds):
+            continue
+        sl = r.get("slice", "")
+        if isinstance(sl, str) and sl.strip() and sl != "-":
+            distinct_slices.add(sl.strip())
+    if len(distinct_slices) < MIN_EVIDENCE_SLICES:
+        out.append((
+            "evidence-stale-or-absent",
+            f"need >= {MIN_EVIDENCE_SLICES} distinct real slices with full coverage, exclusions, and selected hits "
+            f"for {category} at selector_version {cur_ver} (have {len(distinct_slices)})",
+        ))
     return out
 
 
-def _live_failures(root: str, commit: str, fp: str, sel_ids: set[str]) -> list[dict]:
+def _live_failures(root: str, commit: str, fp: str, sel_ids: set[str], sel_canon: dict[str, str]) -> list[dict]:
     tel = Path(root) / ".cascade/telemetry.tsv"
     if not tel.is_file():
         return []
@@ -235,26 +339,36 @@ def _live_failures(root: str, commit: str, fp: str, sel_ids: set[str]) -> list[d
     cur = [r for r in rows if r[2] in ("enforcement", "regress") and r[3] == commit and r[4] == fp]
     if not cur:
         return []
-    latest_run = cur[-1][1]
-    run_rows = [r for r in cur if r[1] == latest_run]
-    failed = [r for r in run_rows if r[9] not in ("run", "setup") and r[7] == "fail" and r[6] in sel_ids]
-    parent_id = run_rows[0][10]
-    run_start_s = min(int(r[0]) for r in run_rows) / 1000.0 - 1.0
-    loop_logs = sorted((Path(root) / ".cascade/loop").glob("*.log")) if parent_id != "-" else []
+    by_run: dict[str, list[list[str]]] = {}
+    for r in cur:
+        by_run.setdefault(r[1], []).append(r)
     out: list[dict] = []
-    for r in failed:
-        cid = r[6]
-        found_paths: list[str] = []
-        for lp in loop_logs:
-            if lp.stat().st_mtime < run_start_s:
+    seen_fail: set[tuple[str, str]] = set()
+    for run_rows in by_run.values():
+        parent_id = run_rows[0][10]
+        run_start_s = min(int(r[0]) for r in run_rows) / 1000.0 - 1.0
+        loop_logs = sorted((Path(root) / ".cascade/loop").glob("*.log")) if parent_id != "-" else []
+        for r in run_rows:
+            if r[9] in ("run", "setup") or r[7] != "fail":
                 continue
-            txt = lp.read_text(encoding="utf-8", errors="replace")
-            if f"FAIL  {cid}" not in txt:
+            raw_cid = sel_canon.get(r[6], r[6])
+            if raw_cid not in sel_ids and r[6] not in sel_canon:
                 continue
-            for m in PATH_RE.findall(txt):
-                if (Path(root) / m).is_file():
-                    found_paths.append(m)
-        out.append({"id": cid, "kind": r[2], "failure_paths": sorted(set(found_paths))})
+            key = (r[2], raw_cid)
+            if key in seen_fail:
+                continue
+            seen_fail.add(key)
+            found_paths: list[str] = []
+            for lp in loop_logs:
+                if lp.stat().st_mtime < run_start_s:
+                    continue
+                txt = lp.read_text(encoding="utf-8", errors="replace")
+                if f"FAIL  {raw_cid}" not in txt and f"FAIL  {r[6]}" not in txt:
+                    continue
+                for m in PATH_RE.findall(txt):
+                    if (Path(root) / m).is_file():
+                        found_paths.append(m)
+            out.append({"id": raw_cid, "kind": r[2], "failure_paths": sorted(set(found_paths))})
     return out
 
 
@@ -269,6 +383,7 @@ def _check_out_of_scope_failure(
     fp: str,
 ) -> list[tuple[str, str]]:
     sel_ids = {it["id"] for it in items if it["status"] in ("selected", "unknown")}
+    sel_canon = {_canonical_check_id(s): s for s in sel_ids}
     failures: list[dict] = list(failed_checks or [])
     if failures_json:
         try:
@@ -278,17 +393,20 @@ def _check_out_of_scope_failure(
             failures.extend(loaded)
         except (OSError, ValueError) as exc:
             return [("out-of-scope-failure", f"unreadable failures JSON: {exc}"), ("internal-error", f"failures JSON error: {exc}")]
-    failures.extend(_live_failures(root, commit, fp, sel_ids))
+    failures.extend(_live_failures(root, commit, fp, sel_ids, sel_canon))
     allowed = planned | changed
     for f in failures:
-        if not isinstance(f, dict) or f.get("id") not in sel_ids:
+        if not isinstance(f, dict):
+            continue
+        fid = f.get("id")
+        if fid not in sel_ids and fid not in sel_canon:
             continue
         fpaths = f.get("failure_paths")
         if not isinstance(fpaths, list) or not fpaths:
-            return [("out-of-scope-failure", f"selected check {f.get('id')} failed with no attributable in-scope path")]
+            return [("out-of-scope-failure", f"selected check {fid} failed with no attributable in-scope path")]
         outside = [p for p in fpaths if isinstance(p, str) and p not in allowed]
         if outside:
-            return [("out-of-scope-failure", f"selected check {f.get('id')} failed outside planned/diff scope: {', '.join(outside[:5])}")]
+            return [("out-of-scope-failure", f"selected check {fid} failed outside planned/diff scope: {', '.join(outside[:5])}")]
     return []
 
 
@@ -317,9 +435,9 @@ def decide(
 
     st = {
         "commit": "-", "fp": "-", "slice_base": "", "hop_base": "", "unproven": "",
-        "changed": set(), "sel_ok": False, "sel_timeout": False, "sel_mode": "full",
+        "changed": set(), "planned": set(), "sel_ok": False, "sel_timeout": False, "sel_mode": "full",
         "unmapped": [], "items": [], "category": "unknown", "cur_ver": "unknown",
-        "head_obs": [], "ev_digest": "", "corrupt_ev": False, "open_misses": [],
+        "head_obs": [], "ev_digest": "", "corrupt_ev": False, "open_misses": [], "quarantined": [],
     }
 
     try:
@@ -331,7 +449,7 @@ def decide(
             st["changed"], st["unproven"] = (st["changed"] | ch), (st["unproven"] or err)
         st["category"] = _classify_category(st["changed"], st["unproven"])
         st["planned"] = _planned_paths(root, st["slice_base"], deadline)
-        st["sel_ok"], st["sel_timeout"], st["sel_mode"], st["unmapped"], st["items"] = _run_selector(root, st["slice_base"], deadline)
+        st["sel_ok"], st["sel_timeout"], st["sel_mode"], st["unmapped"], st["items"] = _run_selector(root, st["slice_base"], base, deadline)
     except subprocess.TimeoutExpired:
         st["sel_timeout"] = True
         add([("evaluation-timeout", "evaluation exceeded timeout deadline")])
@@ -352,11 +470,17 @@ def decide(
             add([("internal-error", f"shadow_val.py exited non-zero (ver={vp.returncode}, rep={rp.returncode})")])
         else:
             st["cur_ver"] = vp.stdout.strip() or "unknown"
-            st["open_misses"] = list(json.loads(rp.stdout).get("open_misses", []))
+            rep_obj = json.loads(rp.stdout)
+            st["open_misses"] = list(rep_obj.get("open_misses", []))
+            st["quarantined"] = list(rep_obj.get("quarantined_failures", []))
+            if rep_obj.get("evidence_corrupt"):
+                st["corrupt_ev"] = True
     except subprocess.TimeoutExpired:
         add([("evaluation-timeout", "shadow_val.py exceeded evaluation deadline")])
     except (Exception, SystemExit) as exc:  # noqa: BLE001
         add([("internal-error", f"shadow_val.py failed: {exc}")])
+
+    expected_kinds = {it["kind"] for it in st["items"]}
 
     # Seven independent single-line condition dispatches (C10 red-twin interface; never short-circuit)
     try:
@@ -364,8 +488,8 @@ def decide(
         add(_check_selector_changed(st["changed"]))
         add(_check_unproven_scope(st["unproven"], st["sel_ok"], st["sel_mode"], st["unmapped"], st["items"], st["sel_timeout"]))
         add(_check_law_ci_install(st["changed"]))
-        add(_check_category_open_miss(st["category"], st["open_misses"]))
-        add(_check_evidence_current(st["category"], st["cur_ver"], st["head_obs"], st["corrupt_ev"]))
+        add(_check_category_open_miss(st["category"], st["open_misses"], st["quarantined"]))
+        add(_check_evidence_current(st["category"], st["cur_ver"], st["head_obs"], st["corrupt_ev"], expected_kinds))
         add(_check_out_of_scope_failure(root, st["changed"], st["planned"], st["items"], failed_checks, failures_json, st["commit"], st["fp"]))
     except (Exception, SystemExit) as exc:  # noqa: BLE001
         add([("internal-error", f"condition check failed: {exc}")])

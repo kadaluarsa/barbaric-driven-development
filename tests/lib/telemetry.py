@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import os
 import re
 import sys
@@ -18,6 +19,14 @@ REL_LOCK = os.path.join(".cascade", "telemetry.lock")
 
 def clean(val: str) -> str:
     s = re.sub(r"[\t\r\n]+", " ", val).strip()[:200]
+    return s or "-"
+
+
+def canonical_check_id(val: str) -> str:
+    s = re.sub(r"[\t\r\n]+", " ", val).strip()
+    if len(s) > 200:
+        digest = hashlib.sha256(s.encode("utf-8")).hexdigest()[:16]
+        return f"{s[:176]}#sha256:{digest}"
     return s or "-"
 
 
@@ -77,7 +86,7 @@ def _row(run_id: str, kind: str, commit: str, fp: str, slice_: str,
          check_id: str, result: str, dur_ms: int, mode: str, parent: str) -> str:
     return "\t".join([
         str(now_ms()), clean(run_id), clean(kind), clean(commit), clean(fp),
-        clean(slice_), clean(check_id), clean(result), str(max(0, dur_ms)),
+        clean(slice_), canonical_check_id(check_id), clean(result), str(max(0, dur_ms)),
         clean(mode), clean(parent),
     ])
 

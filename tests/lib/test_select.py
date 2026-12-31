@@ -103,7 +103,32 @@ def _changed_hunks(root: str, diff_args: list[str], rel: str) -> set[int]:
     return changed
 
 
-def _collect_diff(root: str, base_arg: str, diff_range: str) -> tuple[str, str | None, set[str], list[tuple[str, str]], set[int], set[int], str]:
+def _diff_from_args(root: str, diff_args: list[str]) -> tuple[set[str], list[tuple[str, str]], set[int], set[int], str]:
+    p = _git(root, "diff", "--name-status", "-M", "-z", *diff_args)
+    if p.returncode != 0:
+        return set(), [], set(), set(), "git diff failed"
+    toks = [t.decode("utf-8", errors="surrogateescape") for t in p.stdout.split(b"\0") if t]
+    paths: set[str] = set()
+    renames: list[tuple[str, str]] = []
+    i = 0
+    while i < len(toks):
+        st = toks[i]
+        if st.startswith(("R", "C")) and i + 2 < len(toks):
+            paths.add(toks[i + 1])
+            paths.add(toks[i + 2])
+            renames.append((toks[i + 1], toks[i + 2]))
+            i += 3
+        elif i + 1 < len(toks):
+            paths.add(toks[i + 1])
+            i += 2
+        else:
+            break
+    enf_lines = _changed_hunks(root, diff_args, "tests/enforcement.sh") if "tests/enforcement.sh" in paths else set()
+    reg_lines = _changed_hunks(root, diff_args, "docs/cascade/regress.md") if "docs/cascade/regress.md" in paths else set()
+    return paths, renames, enf_lines, reg_lines, ""
+
+
+def _collect_diff(root: str, base_arg: str, diff_range: str, extra_base: str = "") -> tuple[str, str | None, set[str], list[tuple[str, str]], set[int], set[int], str]:
     if diff_range:
         if ".." not in diff_range:
             return "-", None, set(), [], set(), set(), "invalid diff range"
@@ -128,33 +153,55 @@ def _collect_diff(root: str, base_arg: str, diff_range: str) -> tuple[str, str |
         rev = None
         base_label = base[:12]
 
-    p = _git(root, "diff", "--name-status", "-M", "-z", *diff_args)
-    if p.returncode != 0:
-        return base_label, rev, set(), [], set(), set(), "git diff failed"
-    toks = [t.decode("utf-8", errors="surrogateescape") for t in p.stdout.split(b"\0") if t]
-    paths: set[str] = set()
-    renames: list[tuple[str, str]] = []
-    i = 0
-    while i < len(toks):
-        st = toks[i]
-        if st.startswith(("R", "C")) and i + 2 < len(toks):
-            paths.add(toks[i + 1])
-            paths.add(toks[i + 2])
-            renames.append((toks[i + 1], toks[i + 2]))
-            i += 3
-        elif i + 1 < len(toks):
-            paths.add(toks[i + 1])
-            i += 2
-        else:
-            break
+    paths, renames, enf_lines, reg_lines, err = _diff_from_args(root, diff_args)
+    if err:
+        return base_label, rev, set(), [], set(), set(), err
+    if extra_base and rev is None:
+        if _git(root, "rev-parse", "--verify", f"{extra_base}^{{commit}}").returncode != 0:
+            return base_label, rev, set(), [], set(), set(), "invalid extra base commit"
+        ep, er, ee, erg, eerr = _diff_from_args(root, [extra_base])
+        if eerr:
+            return base_label, rev, set(), [], set(), set(), eerr
+        paths |= ep
+        renames.extend(er)
+        enf_lines |= ee
+        reg_lines |= erg
     if rev is None:
         u = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
         for raw in u.stdout.split(b"\0"):
             if raw:
                 paths.add(raw.decode("utf-8", errors="surrogateescape"))
-    enf_lines = _changed_hunks(root, diff_args, "tests/enforcement.sh") if "tests/enforcement.sh" in paths else set()
-    reg_lines = _changed_hunks(root, diff_args, "docs/cascade/regress.md") if "docs/cascade/regress.md" in paths else set()
     return base_label, rev, paths, renames, enf_lines, reg_lines, ""
+
+
+def resolve_diff_context(root: str, base_arg: str = "", diff_range: str = "", use_slice_base: bool = False) -> dict:
+    """Resolve one canonical diff context (slice_base + optional extra_base union) for shadow/selection."""
+    sb, swhy = affected.slice_base(root)
+    hb, hwhy = affected.hop_base(root)
+    primary = sb if use_slice_base else (base_arg or hb)
+    extra = base_arg if (use_slice_base and base_arg) else ""
+    if use_slice_base and not primary:
+        return {
+            "slice_base": "",
+            "hop_base": hb or "",
+            "primary_base": "",
+            "extra_base": extra,
+            "base_label": "-",
+            "changed": set(),
+            "renames": [],
+            "unproven": swhy or hwhy or "no open slice base",
+        }
+    base_label, _, changed, renames, _, _, unproven = _collect_diff(root, primary, diff_range, extra)
+    return {
+        "slice_base": sb or "",
+        "hop_base": hb or "",
+        "primary_base": primary,
+        "extra_base": extra,
+        "base_label": base_label,
+        "changed": changed,
+        "renames": renames,
+        "unproven": unproven,
+    }
 
 
 def _script_edges(view: _RepoView, rel: str, install_payload: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
@@ -295,11 +342,12 @@ def main(argv: list[str]) -> None:
     ap.add_argument("default_root", nargs="?", default=".")
     ap.add_argument("--root", dest="root", default="")
     ap.add_argument("--base", default="")
+    ap.add_argument("--extra-base", dest="extra_base", default="")
     ap.add_argument("--diff-range", dest="diff_range", default="")
     ns = ap.parse_args(argv)
     root = os.path.abspath(ns.root if ns.root else ns.default_root)
 
-    base_label, rev, changed, renames, enf_lines, reg_lines, unproven = _collect_diff(root, ns.base, ns.diff_range)
+    base_label, rev, changed, renames, enf_lines, reg_lines, unproven = _collect_diff(root, ns.base, ns.diff_range, ns.extra_base)
     view = _RepoView(root, rev)
     header_end, enf_checks = _parse_enforcement(view.read_text("tests/enforcement.sh"))
     reg_items = _parse_regress(view.read_text("docs/cascade/regress.md"))

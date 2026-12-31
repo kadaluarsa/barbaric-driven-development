@@ -402,9 +402,10 @@ def decide(
 
     st = {
         "commit": "-", "fp": "-", "slice_base": "", "hop_base": "", "unproven": "",
-        "changed": set(), "planned": set(), "sel_ok": False, "sel_timeout": False, "sel_mode": "full",
+        "changed": set(), "sel_ok": False, "sel_timeout": False, "sel_mode": "full",
         "unmapped": [], "items": [], "category": "unknown", "cur_ver": "unknown",
-        "head_obs": [], "ev_digest": "", "corrupt_ev": False, "open_misses": [], "quarantined": [],
+        "head_obs": [], "ev_digest": "", "corrupt_ev": False, "open_misses": [],
+        "planned": set(), "quarantined": [],
     }
 
     try:

@@ -58,39 +58,30 @@ def _sha(text: str) -> str:
 
 def _canonical_check_id(val: str) -> str:
     s = re.sub(r"[\t\r\n]+", " ", val).strip()
-    if len(s) > 200:
-        return f"{s[:176]}#sha256:{hashlib.sha256(s.encode('utf-8')).hexdigest()[:16]}"
-    return s or "-"
+    return f"{s[:176]}#sha256:{hashlib.sha256(s.encode('utf-8')).hexdigest()[:16]}" if len(s) > 200 else (s or "-")
 
 
 def _is_nonneg_int(val: object) -> bool:
     return isinstance(val, int) and not isinstance(val, bool) and val >= 0
 
 
-def _valid_negative_evidence(obj: dict) -> bool:
-    misses = obj.get("misses", [])
-    qfs = obj.get("quarantined_failures", [])
-    if not isinstance(misses, list) or not isinstance(qfs, list) or (not misses and not qfs):
+def _check_entry(entry: object, str_keys: tuple[str, ...]) -> bool:
+    if not isinstance(entry, dict):
         return False
-    for m in misses:
-        if (
-            not isinstance(m, dict)
-            or not isinstance(m.get("miss_id"), str) or not m["miss_id"].strip()
-            or m.get("kind") not in ("enforcement", "regress")
-            or not isinstance(m.get("id"), str) or not m["id"].strip()
-            or not _is_nonneg_int(m.get("dur_ms"))
-        ):
-            return False
-    for q in qfs:
-        if (
-            not isinstance(q, dict)
-            or q.get("kind") not in ("enforcement", "regress")
-            or not isinstance(q.get("id"), str) or not q["id"].strip()
-            or not isinstance(q.get("reason"), str) or not q["reason"].strip()
-            or not _is_nonneg_int(q.get("dur_ms"))
-        ):
-            return False
-    return True
+    if entry.get("kind") not in ("enforcement", "regress"):
+        return False
+    if not _is_nonneg_int(entry.get("dur_ms")):
+        return False
+    return all(isinstance(entry.get(k), str) and entry[k].strip() for k in str_keys)
+
+
+def _valid_negative_evidence(obj: dict) -> bool:
+    misses, qfs = obj.get("misses", []), obj.get("quarantined_failures", [])
+    if not isinstance(misses, list) or not isinstance(qfs, list):
+        return False
+    if not misses and not qfs:
+        return False
+    return all(_check_entry(m, ("miss_id", "id")) for m in misses) and all(_check_entry(q, ("id", "reason")) for q in qfs)
 
 
 def _valid_evidence_row(obj: object) -> bool:
@@ -429,9 +420,9 @@ def cmd_compare(argv: list[str]) -> int:
         if r["mode"] in ("run", "setup"):
             continue
         k = r["kind"]
-        cid = _canonical_check_id(r["check_id"])
+        cid = r["check_id"]
         if r["mode"] == "in-goal":
-            norm = _canonical_check_id(" ".join(r["check_id"].split()))
+            norm = _canonical_check_id(" ".join(cid.split()))
             if norm in parent_pass_dur:
                 res, dur = "pass", parent_pass_dur[norm]
             else:
@@ -443,11 +434,10 @@ def cmd_compare(argv: list[str]) -> int:
         else:
             res, dur = r["result"], r["dur_ms"]
         prev = obs_by_kind.setdefault(k, {}).get(cid)
-        if prev is None:
-            obs_by_kind[k][cid] = (res, dur)
-        else:
-            eff_res = "fail" if ("fail" in (prev[0], res)) else res
-            obs_by_kind[k][cid] = (eff_res, prev[1] + dur)
+        obs_by_kind[k][cid] = (
+            "fail" if (res == "fail" or (prev is not None and prev[0] == "fail")) else res,
+            (prev[1] if prev is not None else 0) + dur,
+        )
 
     covered_kinds = sorted({r["kind"] for r in matched})
     if not covered_kinds:

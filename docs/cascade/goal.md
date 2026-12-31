@@ -23,7 +23,7 @@ VALIDATOR: bash tests/ac/t152_validation_escalation.sh
 VALIDATOR: bash tests/ac/t153_selective_acceptance.sh
 VALIDATOR: bash tests/mutants.sh
 VALIDATOR: bash tests/lint.sh # standing
-VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400 # standing
+VALIDATOR: bash tests/inv/D1_context_budget.sh --grow 400
 VALIDATOR: bash tests/enforcement.sh # standing
 ```
 

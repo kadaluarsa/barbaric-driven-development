@@ -40,39 +40,30 @@ MIN_EVIDENCE_SLICES = 10
 
 def _canonical_check_id(val: str) -> str:
     s = re.sub(r"[\t\r\n]+", " ", val).strip()
-    if len(s) > 200:
-        return f"{s[:176]}#sha256:{hashlib.sha256(s.encode('utf-8')).hexdigest()[:16]}"
-    return s or "-"
+    return f"{s[:176]}#sha256:{hashlib.sha256(s.encode('utf-8')).hexdigest()[:16]}" if len(s) > 200 else (s or "-")
 
 
 def _is_nonneg_int(val: object) -> bool:
     return isinstance(val, int) and not isinstance(val, bool) and val >= 0
 
 
-def _valid_negative_evidence(obj: dict) -> bool:
-    misses = obj.get("misses", [])
-    qfs = obj.get("quarantined_failures", [])
-    if not isinstance(misses, list) or not isinstance(qfs, list) or (not misses and not qfs):
+def _check_entry(entry: object, str_keys: tuple[str, ...]) -> bool:
+    if not isinstance(entry, dict):
         return False
-    for m in misses:
-        if (
-            not isinstance(m, dict)
-            or not isinstance(m.get("miss_id"), str) or not m["miss_id"].strip()
-            or m.get("kind") not in ("enforcement", "regress")
-            or not isinstance(m.get("id"), str) or not m["id"].strip()
-            or not _is_nonneg_int(m.get("dur_ms"))
-        ):
-            return False
-    for q in qfs:
-        if (
-            not isinstance(q, dict)
-            or q.get("kind") not in ("enforcement", "regress")
-            or not isinstance(q.get("id"), str) or not q["id"].strip()
-            or not isinstance(q.get("reason"), str) or not q["reason"].strip()
-            or not _is_nonneg_int(q.get("dur_ms"))
-        ):
-            return False
-    return True
+    if entry.get("kind") not in ("enforcement", "regress"):
+        return False
+    if not _is_nonneg_int(entry.get("dur_ms")):
+        return False
+    return all(isinstance(entry.get(k), str) and entry[k].strip() for k in str_keys)
+
+
+def _valid_negative_evidence(obj: dict) -> bool:
+    misses, qfs = obj.get("misses", []), obj.get("quarantined_failures", [])
+    if not isinstance(misses, list) or not isinstance(qfs, list):
+        return False
+    if not misses and not qfs:
+        return False
+    return all(_check_entry(m, ("miss_id", "id")) for m in misses) and all(_check_entry(q, ("id", "reason")) for q in qfs)
 
 
 def _run(cmd: list[str], cwd: str, deadline: float) -> subprocess.CompletedProcess:
@@ -291,7 +282,7 @@ def _check_evidence_current(
     cur_ver: str,
     head_obs: list[dict],
     corrupt_ev: bool,
-    expected_kinds: set[str] | None = None,
+    expected_kinds: set[str],
 ) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     if corrupt_ev:
@@ -299,7 +290,6 @@ def _check_evidence_current(
     if corrupt_ev or cur_ver == "unknown":
         out.append(("evidence-stale-or-absent", "evidence corrupt or selector_version unknown"))
         return out
-    req_kinds = set(expected_kinds or set())
     distinct_slices: set[str] = set()
     for r in head_obs:
         if (
@@ -314,7 +304,7 @@ def _check_evidence_current(
         ):
             continue
         obs_kinds = set(r.get("kinds", []))
-        if req_kinds and not req_kinds.issubset(obs_kinds):
+        if expected_kinds and not expected_kinds.issubset(obs_kinds):
             continue
         hist_exp = r.get("expected_kinds")
         if isinstance(hist_exp, list) and hist_exp and not set(hist_exp).issubset(obs_kinds):

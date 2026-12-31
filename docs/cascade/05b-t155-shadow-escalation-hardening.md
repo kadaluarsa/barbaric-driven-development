@@ -64,7 +64,7 @@ flowchart LR
   "reason": "D1 (docs/cascade/laws/context.md:6) covers .claude/hooks/seam.py and docs/cascade/skill-binding.md, both untouched. tests/lib/affected.py stays untouched (verified against cc59ed4). The intentional supersession of T151's valid-only promote/verify-committed rule (strictly for schema-validated negative-evidence rows to close Codex F09) is recorded explicitly under Decisions and IMP-d0d3cd3b; all other changes strictly strengthen safety, immutability, eligibility, and failure preservation without weakening any Layer 0-2 gate.",
   "findings": [],
   "impact": {
-    "digest": "bcc205b59b101dec925df3d83143710a2487f575ed0f70cbb58af4c394c294ed",
+    "digest": "8c7a5226ec17930493307b5d51b48f0e2f0800302e3c036a0115a820927a0c42",
     "dispositions": {
       "IMP-76e85f01": {
         "status": "covered",

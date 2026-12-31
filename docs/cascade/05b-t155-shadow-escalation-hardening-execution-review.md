@@ -10,8 +10,8 @@
   "base": "20830672df892c55891ef749ee21dca130cb72ba",
   "design_digest": "17f307e06b3562ec39f69f37597de25648f7c092ef7f0f9b9d0ac018aae79b37",
   "inputs_digest": "e4d8eadb0bef7846072b017733dac91fccc5801e2ede3a101e137978a3616e88",
-  "diff_digest": "061523cc947119c74357d98ae721c5765ea28021093c28353cc0462c9b4f33dc",
-  "impact_digest": "03dd402a37d3752a28298b6e838c1fdc7f5af64b1dde2b7a04e98a053b3710eb",
+  "diff_digest": "fd76c06425d44fc340b1b9a42676dfa017a8762e39712b9ea567c96c19ca359b",
+  "impact_digest": "2b3882445d5687dc014d679c54f12416ae0a6fb4fdeefbd74ab0bafa38f31410",
   "examined": [
     "tests/lib/telemetry.py:25",
     "tests/lib/test_select.py:106",

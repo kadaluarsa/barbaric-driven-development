@@ -155,25 +155,13 @@ def _collect_diff(root: str, base_arg: str, diff_range: str, extra_base: str = "
     enf_lines = _changed_hunks(root, diff_args, "tests/enforcement.sh") if "tests/enforcement.sh" in paths else set()
     reg_lines = _changed_hunks(root, diff_args, "docs/cascade/regress.md") if "docs/cascade/regress.md" in paths else set()
     if extra_base and rev is None:
-        if _git(root, "rev-parse", "--verify", f"{extra_base}^{{commit}}").returncode != 0:
-            return base_label, rev, set(), [], set(), set(), "invalid extra base commit"
-        ep = _git(root, "diff", "--name-status", "-M", "-z", extra_base)
-        if ep.returncode != 0:
-            return base_label, rev, set(), [], set(), set(), "git diff failed"
-        etoks = [t.decode("utf-8", errors="surrogateescape") for t in ep.stdout.split(b"\0") if t]
-        j = 0
-        while j < len(etoks):
-            if etoks[j].startswith(("R", "C")) and j + 2 < len(etoks):
-                paths.update((etoks[j + 1], etoks[j + 2]))
-                renames.append((etoks[j + 1], etoks[j + 2]))
-                j += 3
-            else:
-                paths.add(etoks[j + 1])
-                j += 2
-        if "tests/enforcement.sh" in paths:
-            enf_lines |= _changed_hunks(root, [extra_base], "tests/enforcement.sh")
-        if "docs/cascade/regress.md" in paths:
-            reg_lines |= _changed_hunks(root, [extra_base], "docs/cascade/regress.md")
+        _, _, ep, er, ee, erg, eerr = _collect_diff(root, extra_base, "")
+        if eerr:
+            return base_label, rev, set(), [], set(), set(), eerr
+        paths |= ep
+        renames.extend(er)
+        enf_lines |= ee
+        reg_lines |= erg
     return base_label, rev, paths, renames, enf_lines, reg_lines, ""
 
 

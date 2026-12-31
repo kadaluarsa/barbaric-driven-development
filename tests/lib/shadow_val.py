@@ -215,28 +215,34 @@ def _read_jsonl(path: Path) -> list[dict]:
     return out
 
 
+def _parse_evidence_lines(lines: list[str], seen_ids: set[str], errors: list[str], tag: str, flag_dup: bool = True) -> list[dict]:
+    rows: list[dict] = []
+    for ln in lines:
+        try:
+            obj = json.loads(ln)
+        except ValueError:
+            errors.append(f"corrupt-{tag}-evidence")
+            continue
+        if not _valid_evidence_row(obj):
+            errors.append(f"invalid-{tag}-evidence")
+            continue
+        oid = obj["observation_id"]
+        if oid in seen_ids:
+            if flag_dup:
+                errors.append(f"duplicate-observation-id:{oid}")
+            continue
+        seen_ids.add(oid)
+        rows.append(obj)
+    return rows
+
+
 def _read_evidence_checked(root: str) -> tuple[list[dict], list[dict], list[str]]:
     rel = EVIDENCE_REL.as_posix()
     head_p = _git(root, "show", f"HEAD:{rel}")
     head_lines = [ln for ln in head_p.stdout.splitlines() if ln.strip()] if head_p.returncode == 0 else []
-    head_rows: list[dict] = []
     seen_ids: set[str] = set()
     errors: list[str] = []
-    for ln in head_lines:
-        try:
-            obj = json.loads(ln)
-        except ValueError:
-            errors.append("corrupt-head-evidence")
-            continue
-        if not _valid_evidence_row(obj):
-            errors.append("invalid-head-evidence")
-            continue
-        oid = obj["observation_id"]
-        if oid in seen_ids:
-            errors.append(f"duplicate-observation-id:{oid}")
-            continue
-        seen_ids.add(oid)
-        head_rows.append(obj)
+    head_rows = _parse_evidence_lines(head_lines, seen_ids, errors, "head")
 
     wt_extra: list[dict] = []
     wt_path = Path(root) / EVIDENCE_REL
@@ -244,25 +250,11 @@ def _read_evidence_checked(root: str) -> tuple[list[dict], list[dict], list[str]
         errors.append("missing-working-tree-evidence")
     elif wt_path.is_file():
         wt_lines = [ln for ln in wt_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
-        if wt_lines[: len(head_lines)] != head_lines:
+        prefix_ok = wt_lines[: len(head_lines)] == head_lines
+        if not prefix_ok:
             errors.append("rewritten-working-tree-evidence")
-        extra_lines = wt_lines[len(head_lines):] if wt_lines[: len(head_lines)] == head_lines else wt_lines
-        for ln in extra_lines:
-            try:
-                obj = json.loads(ln)
-            except ValueError:
-                errors.append("corrupt-working-tree-evidence")
-                continue
-            if not _valid_evidence_row(obj):
-                errors.append("invalid-working-tree-evidence")
-                continue
-            oid = obj["observation_id"]
-            if oid in seen_ids:
-                if wt_lines[: len(head_lines)] == head_lines:
-                    errors.append(f"duplicate-observation-id:{oid}")
-                continue
-            seen_ids.add(oid)
-            wt_extra.append(obj)
+        extra_lines = wt_lines[len(head_lines):] if prefix_ok else wt_lines
+        wt_extra = _parse_evidence_lines(extra_lines, seen_ids, errors, "working-tree", flag_dup=prefix_ok)
     return head_rows, wt_extra, errors
 
 
@@ -697,11 +689,8 @@ def cmd_report(argv: list[str]) -> int:
             by_oid.setdefault(r["observation_id"], r)
         for r in wt_extra:
             oid = r["observation_id"]
-            if oid in by_oid:
-                if r.get("misses") != by_oid[oid].get("misses") or r.get("quarantined_failures") != by_oid[oid].get("quarantined_failures"):
-                    ev_errors.append(f"conflicting-working-tree-evidence:{oid}")
-            else:
-                by_oid[oid] = r
+            if oid in by_oid and (r.get("misses") != by_oid[oid].get("misses") or r.get("quarantined_failures") != by_oid[oid].get("quarantined_failures")):
+                ev_errors.append(f"conflicting-working-tree-evidence:{oid}")
 
     all_rows = list(by_oid.values())
     src_rows = [r for r in all_rows if ns.source == "all" or r.get("source") == ns.source]

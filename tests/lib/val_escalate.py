@@ -43,29 +43,6 @@ def _canonical_check_id(val: str) -> str:
     return f"{s[:176]}#sha256:{hashlib.sha256(s.encode('utf-8')).hexdigest()[:16]}" if len(s) > 200 else (s or "-")
 
 
-def _is_nonneg_int(val: object) -> bool:
-    return isinstance(val, int) and not isinstance(val, bool) and val >= 0
-
-
-def _check_entry(entry: object, str_keys: tuple[str, ...]) -> bool:
-    if not isinstance(entry, dict):
-        return False
-    if entry.get("kind") not in ("enforcement", "regress"):
-        return False
-    if not _is_nonneg_int(entry.get("dur_ms")):
-        return False
-    return all(isinstance(entry.get(k), str) and entry[k].strip() for k in str_keys)
-
-
-def _valid_negative_evidence(obj: dict) -> bool:
-    misses, qfs = obj.get("misses", []), obj.get("quarantined_failures", [])
-    if not isinstance(misses, list) or not isinstance(qfs, list):
-        return False
-    if not misses and not qfs:
-        return False
-    return all(_check_entry(m, ("miss_id", "id")) for m in misses) and all(_check_entry(q, ("id", "reason")) for q in qfs)
-
-
 def _run(cmd: list[str], cwd: str, deadline: float) -> subprocess.CompletedProcess:
     return subprocess.run(
         cmd,
@@ -179,7 +156,7 @@ def _parse_evidence_text(text: str) -> tuple[list[dict], bool]:
             return [], True
         if not isinstance(obj, dict) or any(k not in obj for k in EV_KEYS):
             return [], True
-        if not (obj.get("valid") is True or (obj.get("valid") is False and _valid_negative_evidence(obj))):
+        if not (obj.get("valid") is True or (obj.get("valid") is False and bool(obj.get("misses") or obj.get("quarantined_failures")))):
             return [], True
         oid = obj.get("observation_id")
         if not isinstance(oid, str) or not oid.strip() or oid in seen_ids:

@@ -54,13 +54,13 @@ def _canonical_check_id(val: str) -> str:
     return f"{s[:176]}#sha256:{hashlib.sha256(s.encode('utf-8')).hexdigest()[:16]}" if len(s) > 200 else (s or "-")
 
 
-def _run(cmd: list[str], cwd: str, deadline: float) -> subprocess.CompletedProcess:
+def _run(cmd: list[str], cwd: str, deadline: float, *, text: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(
         cmd,
         cwd=cwd,
         env={k: v for k, v in os.environ.items() if k not in STRIP_ENV},
         capture_output=True,
-        text=True,
+        text=text,
         timeout=max(0.05, deadline - time.monotonic()),
     )
 
@@ -184,10 +184,11 @@ def _compute_diff_fp(root: str, primary_base: str, extra_base: str, deadline: fl
         return "", ""
     h = hashlib.sha256()
     for b in [b for b in (primary_base, extra_base) if b]:
-        p = _git(root, deadline, "diff", "--no-ext-diff", b)
+        # Fingerprint Git's raw bytes, including CRLF and non-UTF-8 content.
+        p = _run(["git", "-C", root, "diff", "--no-ext-diff", b], root, deadline, text=False)
         if p.returncode != 0:
             return "", "git diff failed"
-        h.update(b"\0" + p.stdout.encode("utf-8", errors="replace"))
+        h.update(b"\0" + p.stdout)
     u = _git(root, deadline, "ls-files", "--others", "--exclude-standard", "-z")
     if u.returncode != 0:
         return "", "git ls-files failed"

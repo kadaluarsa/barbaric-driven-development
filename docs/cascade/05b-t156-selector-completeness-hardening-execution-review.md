@@ -10,9 +10,10 @@
   "base": "8f634f933847492991ec89920a02ffd5ec0dc282",
   "design_digest": "4315b7200a16b4c8cb537830014cb59022182f9687e63199680b131036918380",
   "inputs_digest": "e4d8eadb0bef7846072b017733dac91fccc5801e2ede3a101e137978a3616e88",
-  "diff_digest": "607f1fc52312d34b67705915cdb5f0b011a8cb0a615753efa36268fba13bfa59",
-  "impact_digest": "ff98447e67f802a7ff8df6e72800558509ea5e08c6d350d31a77e2bce2bab842",
+  "diff_digest": "745f78e20f533f04a6818e199b73d2760b79cd8af2a8805e6ebe1fdd29bb4cf2",
+  "impact_digest": "9c66005e2d7ccc980b996b6726911ba771a107596f6fd9ec88dcb34cf3976042",
   "examined": [
+    "docs/cascade/05b-t156-selector-completeness-hardening-switch-review.md:9",
     "tests/lib/test_select.py:18",
     "tests/lib/test_select.py:85",
     "tests/lib/test_select.py:165",
@@ -23,10 +24,10 @@
     "tests/lib/select_deps.json:33",
     "tests/lib/select_deps.json:1120",
     "tests/lint.sh:136",
-    "tests/lib/shadow_val.py:16",
-    "tests/lib/shadow_val.py:155",
-    "tests/lib/val_escalate.py:33",
-    "tests/lib/val_escalate.py:180",
+    "tests/lib/shadow_val.py:18",
+    "tests/lib/shadow_val.py:156",
+    "tests/lib/val_escalate.py:31",
+    "tests/lib/val_escalate.py:107",
     "tests/lib/val_escalate.py:230",
     "tests/lib/selective.py:264",
     "tests/ac/t150_dependency_aware_test_selection.sh:283",
@@ -38,6 +39,11 @@
   "reason": "D1 stays GREEN (<= +400). Every planned file implements F01-F05 and F07-F08 cleanly with HOP_BOOKKEEPING preserving t151-t155 EXECUTE hops, first-block ownership preserving t155 MINI_ENF, and zero Layer 0-2 weakening.",
   "findings": [],
   "dispositions": {
+    "IMP-65a40559": {
+      "status": "covered",
+      "evidence": ["docs/cascade/05b-t156-selector-completeness-hardening-switch-review.md:9"],
+      "reason": "The builder change requires this separate t90 review. Its two findings address inventory validation and raw diff byte parity within F01 and F07."
+    },
     "IMP-f3c4655b": {
       "status": "covered",
       "evidence": ["tests/ac/t150_dependency_aware_test_selection.sh:283"],
@@ -55,7 +61,7 @@
     },
     "IMP-9f46743a": {
       "status": "covered",
-      "evidence": ["tests/lib/shadow_val.py:16", "tests/lib/shadow_val.py:155"],
+      "evidence": ["tests/lib/shadow_val.py:18", "tests/lib/shadow_val.py:156"],
       "reason": "Guarded test_select import and context resolution with self-contained _fallback_inventory() for fail-open fallback, reconciled test_select.py --json (payload_digest, diff_fp, context, live blocks/inventory), and delegated classify_category to test_select."
     },
     "IMP-2c22605d": {
@@ -65,7 +71,7 @@
     },
     "IMP-e0e52bec": {
       "status": "covered",
-      "evidence": ["tests/lib/val_escalate.py:33", "tests/lib/val_escalate.py:180", "tests/lib/val_escalate.py:230"],
+      "evidence": ["tests/lib/val_escalate.py:31", "tests/lib/val_escalate.py:107", "tests/lib/val_escalate.py:230"],
       "reason": "Kept val_escalate.py 100% standalone; added ls-files rc check in _diff_paths (F04), mirrored narrow inert-doc + ownership-aware _classify_category with Gradle/co-located-test parity (F05), and strictly reconciled test_select.py --json (payload_digest, diff_fp, context, live blocks/inventory) while projecting legacy 5-field items to preserve receipt selection_digest (F07)."
     },
     "IMP-7f529e6b": {

@@ -231,7 +231,7 @@ def compute_diff_fp(root: str, diff_args: list[str], extra_base: str = "", rev: 
         p = _git(root, "diff", "--no-ext-diff", *args)
         if p.returncode != 0:
             return "", "git diff failed"
-        h.update(b"\0" + p.stdout.decode("utf-8", errors="replace").encode("utf-8"))
+        h.update(b"\0" + p.stdout)
     h.update(b"".join(
         b"\0UNT\0" + rel.encode("utf-8", errors="replace") + b"\0" + ((Path(root) / rel).read_bytes() if (Path(root) / rel).is_file() else b"")
         for rel in (sorted(untracked) if (rev is None and untracked) else ())
@@ -555,7 +555,7 @@ def _check_inventory(root: str) -> int:
                         errs.append(f"missing install_payload dir: {item}")
                 elif not (Path(root) / item).is_file():
                     errs.append(f"missing install_payload file: {item}")
-        elif cfg is not None:
+        elif not errs:
             errs.append("malformed select_deps.json schema")
     if errs:
         for e in errs:

@@ -280,13 +280,13 @@ with tempfile.TemporaryDirectory() as tmp:
     run("git", "reset", "-q", "HEAD", "--", "tests/lib/helper_b.sh", cwd=syn)
     run("git", "checkout", "--", "tests/lib/helper_b.sh", cwd=syn)
 
-    # 2c: Renamed isolated script selects T2 via old_p
+    # 2c: Renamed isolated script selects T2 via old_p AND emits UNMAPPED on unmapped dest (T156 F04)
     run("git", "mv", "tests/isolated.sh", "tests/isolated_renamed.sh", cwd=syn)
-    _, it2c, _, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
+    _, it2c, unm2c, _ = parse_select(run("bash", "tests/select.sh", "--root", str(syn), cwd=syn))
     if it2c[("enforcement", "T2")]["status"] != "selected" or it2c[("enforcement", "T2")]["reason_type"] != "direct-dependency":
         sys.exit(f"FAIL AC2c renamed script did not select T2 via direct-dependency: {it2c[('enforcement', 'T2')]}")
-    if it2c[("enforcement", "T1")]["status"] != "excluded":
-        sys.exit(f"FAIL AC2c renamed isolated.sh wrongly selected T1: {it2c[('enforcement', 'T1')]}")
+    if "tests/isolated_renamed.sh" not in unm2c or it2c[("enforcement", "T1")]["status"] != "unknown":
+        sys.exit(f"FAIL AC2c unmapped rename destination did not emit UNMAPPED / turn T1 unknown: unmapped={unm2c} T1={it2c[('enforcement', 'T1')]}")
     run("git", "mv", "tests/isolated_renamed.sh", "tests/isolated.sh", cwd=syn)
 
     # 2d: Editing T2's own block -> changed-check for T2, T1 excluded

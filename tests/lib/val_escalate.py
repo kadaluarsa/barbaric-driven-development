@@ -28,7 +28,14 @@ LAW_CI_EXACT = {
     "docs/cascade/envelope.md", "docs/cascade/regress.md", "AGENTS.md",
     "install.sh", "tests/dsharp_strength.sh", "tests/retirements.sh", "tests/pr_laws.sh",
 }
-DOC_FILES = {".gitignore", "README.md", "CHANGELOG.md", "USAGE.md", "AGENTS.md", "CLAUDE.md", "CONTROL-LINE.md", "LICENSE"}
+INERT_DOC_FILES = {"LICENSE"}
+HOP_BOOKKEEPING = {
+    "docs/cascade/goal.md",
+    "docs/cascade/hop-state.md",
+    "docs/cascade/shadow-evidence.jsonl",
+    "docs/cascade/shadow-resolutions.md",
+}
+SHARED_SEGMENTS = {"common", "shared", "core", "base", "util", "utils", "infra", "lib"}
 CAT_SHARED_PREFIXES = (".githooks/", ".claude/hooks/", "tests/lib/", ".github/", "docs/cascade/laws/")
 CAT_SHARED_EXACT = {"tests/loop.sh", "tests/enforcement.sh", "tests/regress.sh", "tests/barbar.sh", "install.sh", "docs/cascade/envelope.md"}
 STRIP_ENV = ("CASCADE_HOPSTATE", "CASCADE_ENVELOPE", "CASCADE_GATE_HOP", "CASCADE_GATE_ROOT")
@@ -36,6 +43,10 @@ EV_REL = "docs/cascade/shadow-evidence.jsonl"
 EV_KEYS = ("observation_id", "category", "source", "selector_version", "commit", "misses")
 PATH_RE = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+")
 MIN_EVIDENCE_SLICES = 10
+PAYLOAD_DIGEST_KEYS = (
+    "version", "base", "diff_fp", "mode", "unproven", "category",
+    "changed", "unmapped", "enforcement_blocks", "items", "summary",
+)
 
 
 def _canonical_check_id(val: str) -> str:
@@ -58,18 +69,70 @@ def _git(root: str, deadline: float, *args: str) -> subprocess.CompletedProcess:
     return _run(["git", "-C", root, *args], root, deadline)
 
 
-def _classify_category(changed: set[str], unproven: str) -> str:
+def _is_inert_doc(path: str) -> bool:
+    return path in INERT_DOC_FILES or (path.startswith("docs/") and not path.startswith("docs/cascade/"))
+
+
+def _owner_key(path: str) -> str:
+    return os.path.dirname(path) if path.count("/") >= 2 else (path.split("/", 1)[0] if "/" in path else path)
+
+
+def _gradle_modules(root: str) -> dict[str, str]:
+    mods: dict[str, str] = {}
+    for name in ("settings.gradle.kts", "settings.gradle"):
+        p = Path(root) / name
+        if p.is_file():
+            txt = p.read_text(encoding="utf-8", errors="replace")
+            for m in re.finditer(r'["\'](:[A-Za-z0-9_:-]+)["\']', txt):
+                mod = m.group(1)
+                mods[mod] = mod.lstrip(":").replace(":", "/")
+            break
+    return mods
+
+
+def _gradle_owner(path: str, mods: dict[str, str]) -> str | None:
+    best: tuple[int, str] | None = None
+    for mod, mdir in mods.items():
+        if path == mdir or path.startswith(mdir + "/"):
+            if best is None or len(mdir) > best[0]:
+                best = (len(mdir), mod)
+    return best[1] if best else None
+
+
+def _classify_category(root: str, changed: set[str], unproven: str) -> str:
     if unproven or not changed:
         return "unknown"
     if any(p.startswith(CAT_SHARED_PREFIXES) or p in CAT_SHARED_EXACT for p in changed):
         return "shared-infra"
-    non_doc = [p for p in changed if not (p.startswith(("docs/", ".cascade/")) or p in DOC_FILES)]
-    return (
-        "docs-only" if not non_doc
-        else "tests-only" if all(p.startswith(("tests/", "evals/")) for p in non_doc)
-        else "isolated-product" if len({p.split("/", 1)[0] for p in non_doc}) == 1
-        else "multi-module"
-    )
+    non_doc = [p for p in changed if not _is_inert_doc(p)]
+    if not non_doc:
+        return "docs-only"
+    eff = [p for p in non_doc if p not in HOP_BOOKKEEPING] or non_doc
+    if all(p.startswith(("tests/", "evals/")) for p in eff):
+        return "tests-only"
+    prod = [p for p in eff if not p.startswith(("tests/", "evals/"))]
+    tests = [p for p in eff if p.startswith(("tests/", "evals/"))]
+    if any(p.startswith(("docs/cascade/", ".cascade/")) or "/" not in p or any(s in SHARED_SEGMENTS for s in p.split("/")[:-1]) for p in prod):
+        return "multi-module"
+    if (Path(root) / "settings.gradle").is_file() or (Path(root) / "settings.gradle.kts").is_file():
+        mods = _gradle_modules(root)
+        owners: set[str] = set()
+        for p in eff:
+            ow = _gradle_owner(p, mods)
+            if ow is None:
+                return "multi-module"
+            owners.add(ow)
+        return "isolated-product" if len(owners) == 1 else "multi-module"
+    prod_owners = {_owner_key(p) for p in prod}
+    if len(prod_owners) != 1:
+        return "multi-module"
+    if tests:
+        leaf = next(iter(prod_owners)).split("/")[-1]
+        allowed = {t.lower() for t in ({leaf} | {Path(p).stem for p in prod}) if len(t) >= 2}
+        for tp in tests:
+            if not (set(re.split(r"[/._-]+", tp.lower())) & allowed):
+                return "multi-module"
+    return "isolated-product"
 
 
 def _resolve_bases(root: str, deadline: float) -> tuple[str, str, str]:
@@ -110,12 +173,109 @@ def _diff_paths(root: str, base_sha: str, deadline: float) -> tuple[set[str], st
             paths.add(toks[i + 1])
             i += 2
     u = _git(root, deadline, "ls-files", "--others", "--exclude-standard", "-z")
+    if u.returncode != 0:
+        return set(), "git ls-files failed"
     paths.update(t for t in u.stdout.split("\0") if t)
     return paths, ""
 
 
-def _run_selector(root: str, base_sha: str, extra_base: str, deadline: float) -> tuple[bool, bool, str, list[str], list[dict]]:
-    cmd = [sys.executable, "-B", str(Path(root) / "tests/lib/test_select.py"), "--root", root]
+def _compute_diff_fp(root: str, primary_base: str, extra_base: str, deadline: float) -> tuple[str, str]:
+    if not primary_base:
+        return "", ""
+    h = hashlib.sha256()
+    for b in [b for b in (primary_base, extra_base) if b]:
+        p = _git(root, deadline, "diff", "--no-ext-diff", b)
+        if p.returncode != 0:
+            return "", "git diff failed"
+        h.update(b"\0" + p.stdout.encode("utf-8", errors="replace"))
+    u = _git(root, deadline, "ls-files", "--others", "--exclude-standard", "-z")
+    if u.returncode != 0:
+        return "", "git ls-files failed"
+    h.update(b"".join(
+        b"\0UNT\0" + rel.encode("utf-8", errors="replace") + b"\0" + ((Path(root) / rel).read_bytes() if (Path(root) / rel).is_file() else b"")
+        for rel in sorted(t for t in u.stdout.split("\0") if t)
+    ))
+    return h.hexdigest(), ""
+
+
+def _live_inventory(root: str) -> tuple[set[tuple[str, str]], list[dict], bool]:
+    enf_p, reg_p = Path(root) / "tests/enforcement.sh", Path(root) / "docs/cascade/regress.md"
+    enf_txt = enf_p.read_text(encoding="utf-8", errors="replace") if enf_p.is_file() else ""
+    reg_txt = reg_p.read_text(encoding="utf-8", errors="replace") if reg_p.is_file() else ""
+    lines = enf_txt.splitlines()
+    hdrs = [i + 1 for i, l in enumerate(lines) if re.match(r"^# ---- T\d+", l)]
+    foot = next((i + 1 for i, l in enumerate(lines) if l.startswith('if [[ "$fail" -ne 0 ]]')), len(lines) + 1)
+    t_calls = [(i + 1, m.group(1)) for i, l in enumerate(lines) for m in [re.match(r"^\s*t\s+(T\d+)\s+", l)] if m]
+    blocks: list[dict] = []
+    owned: set[str] = set()
+    for bi, st in enumerate(hdrs):
+        en = (hdrs[bi + 1] - 1) if bi + 1 < len(hdrs) else (foot - 1)
+        mems = [tid for tln, tid in t_calls if st <= tln <= en and tid not in owned and not owned.add(tid)]
+        blocks.append({"header_line": st, "start": st, "end": en, "checks": mems})
+    bad = bool(t_calls and not hdrs) or any(hdrs and (tln < hdrs[0] or tln >= foot) for tln, _ in t_calls) or any(not b["checks"] for b in blocks)
+    keys = {("enforcement", tid) for tid in owned}
+    for ln in reg_txt.splitlines():
+        if ln.startswith("REGRESS:") and ln[8:].strip():
+            keys.add(("regress", ln[8:].strip()))
+    return keys, blocks, bad
+
+
+def _reconcile_selector_json(
+    root: str,
+    obj: object,
+    base_sha: str,
+    changed: set[str],
+    category: str,
+    diff_fp: str,
+) -> tuple[bool, str, list[str], list[dict]]:
+    if not isinstance(obj, dict) or obj.get("version") != 1:
+        return False, "full", [], []
+    mode, unproven = obj.get("mode"), obj.get("unproven")
+    if mode not in ("diff", "full") or not isinstance(unproven, str) or (mode == "full") != bool(unproven):
+        return False, "full", [], []
+    if not all(isinstance(obj.get(k), list) for k in ("changed", "unmapped", "enforcement_blocks", "items")) or not isinstance(obj.get("summary"), dict):
+        return False, "full", [], []
+    if any(k not in obj for k in PAYLOAD_DIGEST_KEYS):
+        return False, "full", [], []
+    want_dig = hashlib.sha256(json.dumps({k: obj[k] for k in PAYLOAD_DIGEST_KEYS}, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    if obj.get("payload_digest") != want_dig:
+        return False, "full", [], []
+    if mode == "diff":
+        if obj.get("category") != category or set(obj["changed"]) != changed or obj.get("diff_fp") != diff_fp:
+            return False, "full", [], []
+        if base_sha and obj.get("base") != base_sha[:12]:
+            return False, "full", [], []
+    live_keys, live_blocks, inv_bad = _live_inventory(root)
+    if inv_bad or obj["enforcement_blocks"] != live_blocks:
+        return False, "full", [], []
+    seen: set[tuple[str, str]] = set()
+    items: list[dict] = []
+    counts = {"selected": 0, "excluded": 0, "unknown": 0}
+    for it in obj["items"]:
+        if not isinstance(it, dict) or it.get("kind") not in ("enforcement", "regress") or it.get("status") not in counts:
+            return False, "full", [], []
+        iid, kind, st, rt, src = it.get("id"), it["kind"], it["status"], it.get("reason_type"), it.get("source")
+        if not all(isinstance(v, str) and v for v in (iid, rt, src)) or (kind, iid) in seen:
+            return False, "full", [], []
+        seen.add((kind, iid))
+        counts[st] += 1
+        items.append({"id": iid, "kind": kind, "status": st, "reason_type": rt, "source": src})
+    want_sum = {"total": len(items), "selected": counts["selected"], "excluded": counts["excluded"], "unknown": counts["unknown"], "effective": counts["selected"] + counts["unknown"]}
+    if seen != live_keys or obj["summary"] != want_sum:
+        return False, "full", [], []
+    return True, mode, [str(u) for u in obj["unmapped"]], items
+
+
+def _run_selector(
+    root: str,
+    base_sha: str,
+    extra_base: str,
+    changed: set[str],
+    category: str,
+    diff_fp: str,
+    deadline: float,
+) -> tuple[bool, bool, str, list[str], list[dict]]:
+    cmd = [sys.executable, "-B", str(Path(root) / "tests/lib/test_select.py"), "--root", root, "--json"]
     if base_sha:
         cmd.extend(["--base", base_sha])
     if extra_base:
@@ -126,22 +286,12 @@ def _run_selector(root: str, base_sha: str, extra_base: str, deadline: float) ->
         return False, True, "full", [], []
     if p.returncode != 0:
         return False, False, "full", [], []
-    mode, unmapped, items = "full", [], []
-    for ln in p.stdout.splitlines():
-        if ln.startswith("SELECT "):
-            m = re.search(r"mode=(\S+)", ln)
-            if m:
-                mode = m.group(1)
-        elif ln.startswith("UNMAPPED "):
-            unmapped.append(ln.split(None, 1)[1].strip())
-        elif ln.startswith("ITEM "):
-            m = re.match(
-                r"^ITEM\s+(.+?)\s+kind=(enforcement|regress)\s+status=(selected|excluded|unknown)\s+reason_type=(\S+)\s+source=(\S+)\s+reason=",
-                ln,
-            )
-            if m:
-                items.append({"id": m.group(1), "kind": m.group(2), "status": m.group(3), "reason_type": m.group(4), "source": m.group(5)})
-    return True, False, mode, unmapped, items
+    try:
+        obj = json.loads(p.stdout)
+    except ValueError:
+        return False, False, "full", [], []
+    ok, mode, unmapped, items = _reconcile_selector_json(root, obj, base_sha, changed, category, diff_fp)
+    return ok, False, mode, unmapped, items
 
 
 def _parse_evidence_text(text: str) -> tuple[list[dict], bool]:
@@ -415,9 +565,14 @@ def decide(
         for b in [b for b in (st["slice_base"], base) if b]:
             ch, err = _diff_paths(root, b, deadline)
             st["changed"], st["unproven"] = (st["changed"] | ch), (st["unproven"] or err)
-        st["category"] = _classify_category(st["changed"], st["unproven"])
+        st["category"] = _classify_category(root, st["changed"], st["unproven"])
         st["planned"] = _planned_paths(root, st["slice_base"], deadline)
-        st["sel_ok"], st["sel_timeout"], st["sel_mode"], st["unmapped"], st["items"] = _run_selector(root, st["slice_base"], base, deadline)
+        diff_fp = ""
+        if not st["unproven"]:
+            diff_fp, st["unproven"] = _compute_diff_fp(root, st["slice_base"], base, deadline)
+        st["sel_ok"], st["sel_timeout"], st["sel_mode"], st["unmapped"], st["items"] = _run_selector(
+            root, st["slice_base"], base, st["changed"], st["category"], diff_fp, deadline
+        )
     except subprocess.TimeoutExpired:
         st["sel_timeout"] = True
         add([("evaluation-timeout", "evaluation exceeded timeout deadline")])

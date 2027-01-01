@@ -231,3 +231,6 @@ REGRESS: bash tests/ac/t147_law_discovery_nightly.sh
 
 ### t153-selective-acceptance
 REGRESS: bash tests/ac/t153_selective_acceptance.sh
+
+### t155-shadow-escalation-hardening
+REGRESS: bash tests/ac/t155_shadow_escalation_hardening.sh

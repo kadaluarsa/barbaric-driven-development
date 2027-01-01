@@ -15,7 +15,10 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import edit_tags  # noqa: E402
-import test_select  # noqa: E402
+try:
+    import test_select  # noqa: E402
+except Exception:  # noqa: BLE001
+    test_select = None  # type: ignore[assignment]
 
 CLOSURE_FILES = (
     "tests/lib/affected.py",
@@ -100,18 +103,10 @@ def selector_version(root: str) -> str:
     return h.hexdigest()[:16]
 
 
-def classify_category(changed: set[str], unproven: str) -> str:
-    if unproven or not changed:
+def classify_category(root: str, changed: set[str], unproven: str) -> str:
+    if test_select is None:
         return "unknown"
-    if any(p.startswith(SHARED_PREFIXES) or p in SHARED_EXACT for p in changed):
-        return "shared-infra"
-    non_doc = [p for p in changed if not test_select._is_doc(p)]
-    if not non_doc:
-        return "docs-only"
-    if all(p.startswith(("tests/", "evals/")) for p in non_doc):
-        return "tests-only"
-    dirs = {p.split("/", 1)[0] for p in non_doc}
-    return "isolated-product" if len(dirs) == 1 else "multi-module"
+    return test_select.classify_category(root, changed, unproven)
 
 
 def _worktree_fp(root: str) -> str:
@@ -158,51 +153,82 @@ def _read_telemetry(root: str) -> list[dict]:
     return rows
 
 
-def _run_select(root: str, base_arg: str) -> tuple[str, str, str, list[dict], str, str]:
-    ctx = test_select.resolve_diff_context(root, base_arg=base_arg, use_slice_base=True)
-    base_label = ctx["base_label"]
-    slice_base = ctx["slice_base"]
-    hop_base = ctx["hop_base"]
-    category = classify_category(ctx["changed"], ctx["unproven"])
-    cmd = [sys.executable, "-B", str(Path(root) / "tests/lib/test_select.py"), "--root", root]
-    if ctx["primary_base"]:
-        cmd.extend(["--base", ctx["primary_base"]])
-    if ctx["extra_base"]:
-        cmd.extend(["--extra-base", ctx["extra_base"]])
+def _fallback_inventory(root: str) -> list[dict]:
+    enf_p, reg_p = Path(root) / "tests/enforcement.sh", Path(root) / "docs/cascade/regress.md"
+    enf_txt = enf_p.read_text(encoding="utf-8", errors="replace") if enf_p.is_file() else ""
+    reg_txt = reg_p.read_text(encoding="utf-8", errors="replace") if reg_p.is_file() else ""
     items: list[dict] = []
-    mode = "full"
+    seen_e: set[str] = set()
+    for i, ln in enumerate(enf_txt.splitlines(), 1):
+        m = re.match(r"^\s*t\s+(T\d+)\s+", ln)
+        if m and m.group(1) not in seen_e:
+            seen_e.add(m.group(1))
+            items.append({"id": m.group(1), "kind": "enforcement", "status": "unknown", "reason_type": "unproven-scope", "source": f"tests/enforcement.sh:{i}"})
+    for i, ln in enumerate(reg_txt.splitlines(), 1):
+        if ln.startswith("REGRESS:") and ln[8:].strip():
+            items.append({"id": ln[8:].strip(), "kind": "regress", "status": "unknown", "reason_type": "unproven-scope", "source": f"docs/cascade/regress.md:{i}"})
+    return items
+
+
+def _reconcile_select_json(root: str, obj: object, base_label: str, changed: set[str], category: str, diff_fp: str) -> tuple[bool, str, list[dict]]:
+    if not isinstance(obj, dict) or obj.get("version") != 1:
+        return False, "full", []
+    mode, unproven = obj.get("mode"), obj.get("unproven")
+    if mode not in ("diff", "full") or not isinstance(unproven, str) or (mode == "full") != bool(unproven):
+        return False, "full", []
+    if not isinstance(obj.get("changed"), list) or not isinstance(obj.get("unmapped"), list):
+        return False, "full", []
+    if not isinstance(obj.get("items"), list) or not isinstance(obj.get("enforcement_blocks"), list) or not isinstance(obj.get("summary"), dict):
+        return False, "full", []
+    if obj.get("payload_digest") != test_select.compute_payload_digest(obj):
+        return False, "full", []
+    if obj.get("category") != category or set(obj["changed"]) != changed or obj.get("diff_fp") != diff_fp:
+        return False, "full", []
+    if base_label and obj.get("base") != base_label:
+        return False, "full", []
+    view = test_select._RepoView(root, None)
+    _, enf_checks, live_blocks, enf_errs = test_select.parse_enforcement_inventory(view.read_text("tests/enforcement.sh"))
+    reg_items = test_select._parse_regress(view.read_text("docs/cascade/regress.md"))
+    if enf_errs or obj["enforcement_blocks"] != live_blocks:
+        return False, "full", []
+    live_keys = {("enforcement", c["id"]) for c in enf_checks} | {("regress", r["id"]) for r in reg_items}
+    seen: set[tuple[str, str]] = set()
+    items: list[dict] = []
+    counts = {"selected": 0, "excluded": 0, "unknown": 0}
+    for it in obj["items"]:
+        if not isinstance(it, dict) or it.get("kind") not in ("enforcement", "regress") or it.get("status") not in counts:
+            return False, "full", []
+        iid, kind, st, rt, src = it.get("id"), it["kind"], it["status"], it.get("reason_type"), it.get("source")
+        if not all(isinstance(v, str) and v for v in (iid, rt, src)) or (kind, iid) in seen:
+            return False, "full", []
+        seen.add((kind, iid))
+        counts[st] += 1
+        items.append({"id": iid, "kind": kind, "status": st, "reason_type": rt, "source": src})
+    want_sum = {"total": len(items), "selected": counts["selected"], "excluded": counts["excluded"], "unknown": counts["unknown"], "effective": counts["selected"] + counts["unknown"]}
+    if seen != live_keys or obj["summary"] != want_sum:
+        return False, "full", []
+    return True, ("targeted" if mode == "diff" else mode), items
+
+
+def _run_select(root: str, base_arg: str) -> tuple[str, str, str, list[dict], str, str]:
+    base_label, slice_base, hop_base = "-", "", ""
     try:
+        if test_select is None:
+            raise RuntimeError("test_select unavailable")
+        ctx = test_select.resolve_diff_context(root, base_arg=base_arg, use_slice_base=True)
+        base_label, slice_base, hop_base = ctx["base_label"], ctx["slice_base"], ctx["hop_base"]
+        category = classify_category(root, ctx["changed"], ctx["unproven"])
+        cmd = [sys.executable, "-B", str(Path(root) / "tests/lib/test_select.py"), "--root", root, "--json"] + (
+            ["--base", ctx["primary_base"]] if ctx["primary_base"] else []
+        ) + (["--extra-base", ctx["extra_base"]] if ctx["extra_base"] else [])
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
         if p.returncode == 0:
-            for ln in p.stdout.splitlines():
-                if ln.startswith("SELECT "):
-                    m = re.search(r"mode=(\S+)", ln)
-                    if m:
-                        mode = "targeted" if m.group(1) == "diff" else m.group(1)
-                elif ln.startswith("ITEM "):
-                    m = re.match(
-                        r"^ITEM\s+(.+?)\s+kind=(enforcement|regress)\s+status=(selected|excluded|unknown)\s+reason_type=(\S+)\s+source=(\S+)\s+reason=",
-                        ln,
-                    )
-                    if m:
-                        items.append({
-                            "id": m.group(1),
-                            "kind": m.group(2),
-                            "status": m.group(3),
-                            "reason_type": m.group(4),
-                            "source": m.group(5),
-                        })
-            return base_label, mode, category, items, slice_base, hop_base
-    except (OSError, subprocess.TimeoutExpired):
+            ok, mode, items = _reconcile_select_json(root, json.loads(p.stdout), base_label, ctx["changed"], category, ctx["diff_fp"])
+            if ok:
+                return base_label, mode, category, items, slice_base, hop_base
+    except (Exception, SystemExit):  # noqa: BLE001
         pass
-    view = test_select._RepoView(root, None)
-    _, enf_checks = test_select._parse_enforcement(view.read_text("tests/enforcement.sh"))
-    reg_items = test_select._parse_regress(view.read_text("docs/cascade/regress.md"))
-    return base_label, "full", "unknown", [
-        {"id": x["id"], "kind": k, "status": "unknown", "reason_type": "unproven-scope", "source": f"{src}:{x['line']}"}
-        for k, src, seq in (("enforcement", "tests/enforcement.sh", enf_checks), ("regress", "docs/cascade/regress.md", reg_items))
-        for x in seq
-    ], slice_base, hop_base
+    return base_label, "full", "unknown", _fallback_inventory(root), slice_base, hop_base
 
 
 def _read_jsonl(path: Path) -> list[dict]:

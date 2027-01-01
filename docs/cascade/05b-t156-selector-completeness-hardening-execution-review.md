@@ -28,7 +28,7 @@
     "tests/lib/val_escalate.py:33",
     "tests/lib/val_escalate.py:180",
     "tests/lib/val_escalate.py:230",
-    "tests/lib/selective.py:263",
+    "tests/lib/selective.py:264",
     "tests/ac/t150_dependency_aware_test_selection.sh:283",
     "docs/cascade/laws/context.md:6"
   ],
@@ -50,7 +50,7 @@
     },
     "IMP-6015d08e": {
       "status": "covered",
-      "evidence": ["tests/lib/selective.py:263"],
+      "evidence": ["tests/lib/selective.py:264"],
       "reason": "Added build_enforcement_script() reusing test_select.parse_enforcement_inventory() and wired cmd_build_enforcement() to fail closed on orphan/empty block inventory errors while keeping indented conditional subheaders syntactically intact."
     },
     "IMP-9f46743a": {

@@ -201,6 +201,10 @@
   prediction (`test_select.py`) and execution (`selective.py` / `enforcement.sh`) (`F08`). Done when frozen
   oracle proves each false-skip fails on a red twin and escalates/selects accurately after the fix, `affected.py`
   stays untouched, T153 stays OFF, and `t150`–`t153`, `mutants.sh`, `lint.sh`, `D1`, and `enforcement.sh` pass.
+  Send-back 1 (EXECUTE -> GENERATE, 2027-01-01): fixed AC5b in
+  `tests/ac/t156_selector_completeness_hardening.sh:753,756` to run generated enforcement scripts with
+  `_BDD_SEL_ROOT` in a separate `TMP/enf_run_root` directory instead of `r5`, preventing untracked `.sent_pair`
+  from polluting `r5` before the AC5e red twin.
 - t157-selective-provenance-suspension: [bug-fix] Hardening slice 3 of 4 closing Stage 11 Waiver W1 (`F13`, `F14`,
   `F16`, `F21`, T153 `R1`–`R2`, Stage 10 `hop_guard.py:301`). Harden selective-acceptance provenance, hooks,
   receipts, and suspension durability while keeping T153 shipped OFF: (a) verify the originating activation commit

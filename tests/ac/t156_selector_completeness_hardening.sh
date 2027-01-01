@@ -749,12 +749,14 @@ br = json.loads(b_out)
 if br["e_part"] or br["e_both"] or not br["e_bad"] or not any("orphan" in x.lower() for x in br["e_bad"]):
     sys.exit(f"FAIL AC5b selective.build_enforcement_script errors mismatch: {br}")
 # Verify BOTH generated scripts pass bash -n and execute cleanly (partial keeps T1+T2 intact; complete skips both with NOT_RUN)!
+enf_run = TMP / "enf_run_root"
+enf_run.mkdir(parents=True, exist_ok=True)
 for psh in (TMP / "enf_part.sh", TMP / "enf_both.sh"):
     run(["bash", "-n", str(psh)], r5)
-_, p_run, _ = run(["bash", str(TMP / "enf_part.sh")], r5, env={"_BDD_SEL_ROOT": str(r5)})
+_, p_run, _ = run(["bash", str(TMP / "enf_part.sh")], r5, env={"_BDD_SEL_ROOT": str(enf_run)})
 if "PASS  T1" not in p_run or "PASS  T2" not in p_run:
     sys.exit(f"FAIL AC5b partial-block exclusion broke conditional T1/T2 execution:\n{p_run}")
-_, b_run, _ = run(["bash", str(TMP / "enf_both.sh")], r5, env={"_BDD_SEL_ROOT": str(r5)})
+_, b_run, _ = run(["bash", str(TMP / "enf_both.sh")], r5, env={"_BDD_SEL_ROOT": str(enf_run)})
 if "NOT_RUN  T1" not in b_run or "NOT_RUN  T2" not in b_run or "PASS  T3" not in b_run:
     sys.exit(f"FAIL AC5b complete-block exclusion did not emit NOT_RUN for T1/T2 + PASS T3:\n{b_run}")
 

@@ -1,5 +1,5 @@
 # t156-selector-completeness-hardening frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
 # fails-before-fix: yes
-a3266e269f6e7c4aa81451b8d98b0dc11ac3a390175caea96a3468099207e7df  tests/ac/t156_selector_completeness_hardening.sh
+f553acd30e1120c7e0c856ee0904c363a3e247dd4c805f07a986e60cac1ff58b  tests/ac/t156_selector_completeness_hardening.sh
 run: bash tests/ac/t156_selector_completeness_hardening.sh
 run: bash tests/mutants.sh

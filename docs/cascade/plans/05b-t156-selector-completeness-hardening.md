@@ -19,6 +19,14 @@ Close Stage 11 Waiver W1 hardening slice 2 (`F01`–`F05`, `F07`–`F08`, T150 `
 - `tests/lib/affected.py`, `tests/inv/*`, `docs/cascade/laws/*`, `.claude/hooks/seam.py`, `docs/cascade/skill-binding.md`, `docs/cascade/selective-acceptance.md` (must remain absent — `T153` stays OFF).
 - `F13`, `F14`, `F16`, `F21`, `hop_guard.py:301` (`t157`), and `F17`–`F20` (`t158`).
 
+## Send-back 2 continuation
+
+Send-back `076a2ec` changes the frozen oracle only. The product code in the tree already passes the revised oracle.
+
+- Do not change product code for survivors `0704a104` and `0905e6b6`. AC5f and AC5g of the oracle now detect them.
+- On `EXECUTE`, run `bash tests/mutants.sh` again. It must report both ids as `KILLED`.
+- If a different mutant survives, stop. Send the slice back to `GENERATE`. Do not edit the oracle on `EXECUTE`.
+
 ## Verification plan
 
 Single verification command on `EXECUTE`: `bash tests/loop.sh` with goal:

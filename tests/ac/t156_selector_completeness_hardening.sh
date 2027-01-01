@@ -878,6 +878,148 @@ assert_both_reject("inconsistent_mode", m9)
 assert_both_reject("same_path_replay", good_j)
 (r5_tr / "src/billing/ledger.py").write_text("L = 2\n", encoding="utf-8")
 
+# 5f. Send-back 2, survivor 0905e6b6: a rejected selector payload MUST report ok=False itself.
+#     assert_both_reject cannot see this flag, because mode="full" alone also yields unproven-scope.
+bad_kind, non_dict = json.loads(json.dumps(good_j)), json.loads(json.dumps(good_j))
+bad_kind["items"][-1]["kind"] = "bogus"
+bad_kind["payload_digest"] = compute_payload_digest(bad_kind)
+non_dict["items"][-1] = "not-an-item"
+non_dict["payload_digest"] = compute_payload_digest(non_dict)
+rec_cases = {
+    "control": good_j, "missing_item": m1, "bad_digest": m2, "stale_changed": m3, "bad_status": m4, "dup_id": m5,
+    "bad_summary": m6, "bad_blocks": m7, "stale_category": m8, "inconsistent_mode": m9,
+    "bad_kind": bad_kind, "non_dict_item": non_dict,
+}
+rec_file = TMP / "reconcile_cases.json"
+rec_file.write_text(json.dumps({"good": good_j, "cases": rec_cases}), encoding="utf-8")
+
+
+def reconcile_all(lib: Path) -> dict:
+    _, out, _ = run(
+        [sys.executable, "-B", "-c",
+         "import json, sys\n"
+         "sys.path.insert(0, sys.argv[1])\n"
+         "import val_escalate as ve\n"
+         "d = json.load(open(sys.argv[3], encoding='utf-8'))\n"
+         "g = d['good']\n"
+         "print(json.dumps({k: ve._reconcile_selector_json(sys.argv[2], o, g['base'], set(g['changed']), g['category'], g['diff_fp'])\n"
+         "                  for k, o in d['cases'].items()}))\n",
+         str(lib), str(r5_tr), str(rec_file)],
+        r5_tr,
+    )
+    return json.loads(out)
+
+
+rec_got = reconcile_all(ROOT / "tests/lib")
+if rec_got["control"] != [True, "diff", [], legacy_items]:
+    sys.exit(f"FAIL AC5f control: valid selector JSON was not reconciled as ok=True: {rec_got['control']}")
+for label, got in rec_got.items():
+    if label != "control" and got != [False, "full", [], []]:
+        sys.exit(f"FAIL AC5f({label}) rejected selector JSON must return ok=False, full, no items; got {got}")
+# External red twin: the exact 0905e6b6 mutant reports ok=True for the three invalid-item payloads, and only for them
+tw5f_lib = copy_external_lib("tw5f_lib")
+mutate_once(
+    tw5f_lib / "val_escalate.py",
+    'it.get("status") not in counts:\n            return False, "full", [], []',
+    'it.get("status") not in counts:\n            return True, "full", [], []',
+    "AC5f",
+)
+wrong = {k for k, got in reconcile_all(tw5f_lib).items() if got != rec_got[k]}
+if wrong != {"bad_status", "bad_kind", "non_dict_item"}:
+    sys.exit(f"FAIL AC5f red twin 0905e6b6 was not detected by the invalid-item payloads: {sorted(wrong)}")
+
+# 5g. Send-back 2, survivor 0704a104: the real `selective.sh build-enforcement` command MUST build a runnable script
+#     on a signed, targeted edge (temporary repo only; the pack itself stays OFF, see AC6).
+r5_be = make_syn_repo("ac5g_build_enf")
+hop_be = r5_be / "docs/cascade/hop-state.md"
+hop_be.write_text("CURRENT_HOP: NONE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: none\n", encoding="utf-8")
+sv_be = run([sys.executable, "-B", "tests/lib/shadow_val.py", "selector-version", "--root", str(r5_be)], r5_be)[1].strip()
+head_be = run(["git", "rev-parse", "HEAD"], r5_be)[1].strip()
+ev_be = "".join(
+    json.dumps({
+        "observation_id": f"obs-real-{i:02d}", "run_id": f"loop-seed-{i:02d}",
+        "matched_runs": [f"enf-seed-{i:02d}", f"reg-seed-{i:02d}"], "slice": f"prior-slice-{i:02d}",
+        "commit": head_be, "worktree_fp": "0" * 64, "selector_version": sv_be, "category": "isolated-product",
+        "source": "real", "valid": True, "green_run": False, "kinds": ["enforcement", "regress"],
+        "expected_kinds": ["enforcement", "regress"], "excluded_count": 2,
+        "failed_checks": [{"kind": "enforcement", "id": "T1", "predicted_status": "selected", "reason_type": "direct", "dur_ms": 10}],
+        "hits": 1, "misses": [], "excluded_ms": 1200, "all_selected": False, "recorded_at": "2026-01-01T00:00:00Z",
+    }, sort_keys=True) + "\n"
+    for i in range(1, 11)
+)
+(r5_be / "docs/cascade/shadow-evidence.jsonl").write_text(ev_be, encoding="utf-8")
+gcommit(r5_be, "close hop and commit evidence")
+ev_dig = hashlib.sha256(ev_be.encode("utf-8")).hexdigest()
+sig_be = r5_be / "docs/cascade/selective-acceptance.md"
+sig_be.write_text(
+    f"<EDIT>\nSELECTIVE_ACCEPT: id=SA-1 category=isolated-product evidence_digest={ev_dig} expires=2099-12-31\n</EDIT>\n",
+    encoding="utf-8",
+)
+gcommit(r5_be, "fixture signature")
+hop_be.write_text("CURRENT_HOP: EXECUTE\nCURRENT_STAGE: 05b\nCURRENT_SLICE: s-be\n", encoding="utf-8")
+gcommit(r5_be, "open s-be")
+(r5_be / "src/billing/ledger.py").write_text("L = 2\n", encoding="utf-8")
+
+ev_res = json.loads(run(["bash", "tests/selective.sh", "evaluate", "--root", str(r5_be), "--json"], r5_be)[1])
+if ev_res["mode"] != "targeted" or ev_res["excluded_ids"]["enforcement"] != ["T3"]:
+    sys.exit(f"FAIL AC5g fixture is not a targeted edge that excludes only T3: {ev_res}")
+be_out = TMP / "enf_cli.sh"
+run(["bash", "tests/selective.sh", "build-enforcement", "--root", str(r5_be), "--out", str(be_out)], r5_be)
+if not be_out.is_file() or not os.access(be_out, os.X_OK):
+    sys.exit("FAIL AC5g build-enforcement did not write an executable script")
+be_run = TMP / "enf_cli_root"
+be_run.mkdir()
+_, cli_run, _ = run(["bash", str(be_out)], r5_be, env={"_BDD_SEL_ROOT": str(be_run)})
+if "PASS  T1" not in cli_run or "PASS  T2" not in cli_run or "NOT_RUN  T3" not in cli_run or "PASS  T3" in cli_run:
+    sys.exit(f"FAIL AC5g generated script did not run T1/T2 and skip T3:\n{cli_run}")
+if not (be_run / ".sent_pair").is_file() or (be_run / ".sent_t3").exists():
+    sys.exit("FAIL AC5g generated script ran the wrong blocks (sentinel mismatch)")
+
+# External red twin: the exact 0704a104 mutant (build call deleted) crashes and writes no script; the unmutated copy works
+tw5g_lib = copy_external_lib("tw5g_lib")
+tw5g_cmd = [sys.executable, "-B", str(tw5g_lib / "selective.py"), "build-enforcement", "--root", str(r5_be), "--out"]
+run(tw5g_cmd + [str(TMP / "enf_tw_ctrl.sh")], r5_be)
+if (TMP / "enf_tw_ctrl.sh").read_bytes() != be_out.read_bytes():
+    sys.exit("FAIL AC5g unmutated external copy built a different script")
+mutate_once(
+    tw5g_lib / "selective.py",
+    'script, errors = build_enforcement_script(enf_path.read_text(encoding="utf-8"), set(res["excluded_ids"]["enforcement"]))',
+    "pass",
+    "AC5g",
+)
+_, _, tw5g_err = run(tw5g_cmd + [str(TMP / "enf_tw_mut.sh")], r5_be, ok=False)
+if "NameError" not in tw5g_err or (TMP / "enf_tw_mut.sh").exists():
+    sys.exit(f"FAIL AC5g red twin 0704a104 did not break build-enforcement: {tw5g_err[-300:]}")
+
+# Fail closed: an inventory error (orphan t-call) on a targeted edge writes no script and returns 1
+orphan_out = TMP / "enf_orphan.sh"
+_, orc, _ = run(
+    [sys.executable, "-B", "-c",
+     "import sys\n"
+     "from pathlib import Path\n"
+     "sys.path.insert(0, sys.argv[1])\n"
+     "import selective\n"
+     "p = Path(sys.argv[2]) / 'tests/enforcement.sh'\n"
+     "res = selective.evaluate(sys.argv[2])\n"
+     "assert res['mode'] == 'targeted', res\n"
+     "selective.evaluate = lambda root: res\n"
+     "p.write_text(p.read_text(encoding='utf-8').replace('# ---- T1 / T2', 't T99 1 \"orphan\"\\n# ---- T1 / T2', 1), encoding='utf-8')\n"
+     "print(selective.cmd_build_enforcement(sys.argv[2], sys.argv[3]))\n",
+     str(r5_be / "tests/lib"), str(r5_be), str(orphan_out)],
+    r5_be,
+)
+if orc.strip() != "1" or orphan_out.exists():
+    sys.exit(f"FAIL AC5g build-enforcement accepted an orphan inventory: rc={orc.strip()} wrote={orphan_out.exists()}")
+run(["git", "checkout", "--", "tests/enforcement.sh"], r5_be)
+
+# Fail closed: without the signature the same edge is full, so the command returns non-zero and writes no script
+sig_be.unlink()
+gcommit(r5_be, "revoke fixture signature")
+full_out = TMP / "enf_full.sh"
+run(["bash", "tests/selective.sh", "build-enforcement", "--root", str(r5_be), "--out", str(full_out)], r5_be, ok=False)
+if full_out.exists():
+    sys.exit("FAIL AC5g build-enforcement wrote a script in full mode")
+
 # 5d. shadow_val.py fail-open when sibling test_select.py fails to import (SyntaxError) (C21)!
 r5_fo = make_syn_repo("ac5d_shadow_failopen")
 (r5_fo / "tests/lib/test_select.py").write_text("def broken(:\n", encoding="utf-8")

@@ -205,6 +205,11 @@
   `tests/ac/t156_selector_completeness_hardening.sh:753,756` to run generated enforcement scripts with
   `_BDD_SEL_ROOT` in a separate `TMP/enf_run_root` directory instead of `r5`, preventing untracked `.sent_pair`
   from polluting `r5` before the AC5e red twin.
+  Send-back 2 (EXECUTE -> GENERATE, 2027-01-01, `076a2ec`): two mutants survived the oracle. `0905e6b6`
+  (`tests/lib/val_escalate.py:257`, `False` -> `True`) survived because mode `full` hides a wrong `ok` flag; AC5f now
+  reads the flag directly for 11 rejected payloads. `0704a104` (`tests/lib/selective.py:291`, line deleted) survived
+  because no test ran `selective.sh build-enforcement`; AC5g now runs that command on a signed fixture repo. The
+  send-back changes the oracle only. It needs no product change.
 - t157-selective-provenance-suspension: [bug-fix] Hardening slice 3 of 4 closing Stage 11 Waiver W1 (`F13`, `F14`,
   `F16`, `F21`, T153 `R1`–`R2`, Stage 10 `hop_guard.py:301`). Harden selective-acceptance provenance, hooks,
   receipts, and suspension durability while keeping T153 shipped OFF: (a) verify the originating activation commit

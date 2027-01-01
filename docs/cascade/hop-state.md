@@ -55,3 +55,10 @@ Stage 11 and the merge can never be listed. See USAGE.md §B3.
 | `AUTOPILOT:` | Only advance to the next entry on the list, or take the autopilot send-back edge `EXECUTE X -> GENERATE X` when its computed trigger holds, up to `SENDBACK_AUTO_MAX` (t130). Never skip entries. Never add new ones. |
 | `<EDIT>` block | Never write inside it. If `AUTOPILOT:` is still inside `<EDIT>`, the list is unsigned. |
 | Edge lines | After every hop, print `STITCH NEEDED: ...` and stop. |
+
+## t156 builder handoff
+
+On 2027-01-01 the human approved reopening t156 GENERATE with Agy (Gemini)
+as the sole builder after send-back 076a2ec. Codex recorded the handover
+and diagnosed the halt before this restart. Preserve the GPT review from
+573e4c2 and the cross-model check. Address survivors 0704a104 and 0905e6b6.

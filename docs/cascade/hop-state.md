@@ -62,3 +62,6 @@ On 2027-01-01 the human approved reopening t156 GENERATE with Agy (Gemini)
 as the sole builder after send-back 076a2ec. Codex recorded the handover
 and diagnosed the halt before this restart. Preserve the GPT review from
 573e4c2 and the cross-model check. Address survivors 0704a104 and 0905e6b6.
+
+Agy reached its usage limit before starting. The human reassigned this
+GENERATE attempt to Claude Code on 2027-01-01. The same review applies.

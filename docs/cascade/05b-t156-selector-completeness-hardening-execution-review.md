@@ -8,10 +8,10 @@
   "slice": "t156-selector-completeness-hardening",
   "phase": "execution",
   "base": "8f634f933847492991ec89920a02ffd5ec0dc282",
-  "design_digest": "4315b7200a16b4c8cb537830014cb59022182f9687e63199680b131036918380",
+  "design_digest": "34963494d26362587cfd18a2ff69fca4f2d1b0a8dfc5bedb36794968e4f43ade",
   "inputs_digest": "e4d8eadb0bef7846072b017733dac91fccc5801e2ede3a101e137978a3616e88",
-  "diff_digest": "745f78e20f533f04a6818e199b73d2760b79cd8af2a8805e6ebe1fdd29bb4cf2",
-  "impact_digest": "9c66005e2d7ccc980b996b6726911ba771a107596f6fd9ec88dcb34cf3976042",
+  "diff_digest": "7a06029c22e753b64cfb2cbb9c9b39aa189c8d6896cd5758875ec7d9ad04e89a",
+  "impact_digest": "c40d977f9624208d31411a80f10e5e5b6a6e14eaf7487bc80b1ec00f5e2273a9",
   "examined": [
     "docs/cascade/05b-t156-selector-completeness-hardening-switch-review.md:9",
     "tests/lib/test_select.py:18",
@@ -34,7 +34,7 @@
     "docs/cascade/laws/context.md:6"
   ],
   "laws": ["D1"],
-  "interaction": "All 7 planned code/test paths match docs/cascade/plans/05b-t156-selector-completeness-hardening.md with zero unplanned code drift. D1 (.claude/hooks/seam.py, docs/cascade/skill-binding.md), tests/lib/affected.py (byte-identical to cc59ed4), tests/inv/*, and T153 OFF state (docs/cascade/selective-acceptance.md absent) remain completely untouched. val_escalate.py stays 100% standalone (zero sibling imports, bounded deadline, legacy 5-field item projection preserving receipt selection_digest) and shadow_val.py guards selector imports/context for fail-open fallback.",
+  "interaction": "All 7 planned code/test paths match docs/cascade/plans/05b-t156-selector-completeness-hardening.md with one timing change. The old goal lacked GOAL_SLICE, so reset carried t156 into regress.md on re-entry. F01 requires registering it now instead of waiting for t157. D1 (.claude/hooks/seam.py, docs/cascade/skill-binding.md), tests/lib/affected.py (byte-identical to cc59ed4), tests/inv/*, and T153 OFF state (docs/cascade/selective-acceptance.md absent) remain completely untouched. val_escalate.py stays 100% standalone (zero sibling imports, bounded deadline, legacy 5-field item projection preserving receipt selection_digest) and shadow_val.py guards selector imports/context for fail-open fallback.",
   "verdict": "covered",
   "reason": "D1 stays GREEN (<= +400). Every planned file implements F01-F05 and F07-F08 cleanly with HOP_BOOKKEEPING preserving t151-t155 EXECUTE hops, first-block ownership preserving t155 MINI_ENF, and zero Layer 0-2 weakening.",
   "findings": [],
@@ -51,8 +51,8 @@
     },
     "IMP-61347f17": {
       "status": "covered",
-      "evidence": ["tests/lib/select_deps.json:33", "tests/lib/select_deps.json:1120"],
-      "reason": "Registered all 7 missing regress entries (t146, t147, t150-t153, and carried-out t155), added 11 missing install_payload entries (incl. envelope.md and nightly.yml), added explicit USAGE.md/.gitignore deps, and listed T8/T9 and T12/T13 in shared_groups."
+      "evidence": ["tests/lib/select_deps.json:33", "tests/lib/select_deps.json:1120", "tests/lib/select_deps.json:1258"],
+      "reason": "Registered all 8 missing regress entries (t146, t147, t150-t153, t155 and t156), added 11 missing install_payload entries (incl. envelope.md and nightly.yml), added explicit USAGE.md/.gitignore deps, and listed T8/T9 and T12/T13 in shared_groups."
     },
     "IMP-6015d08e": {
       "status": "covered",

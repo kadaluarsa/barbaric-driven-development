@@ -1254,6 +1254,29 @@
         "tests/lib/val_escalate.py",
         "tests/ac/t101_goal_verdict_cache.sh"
       ]
+    },
+    "bash tests/ac/t156_selector_completeness_hardening.sh": {
+      "complete": true,
+      "entry": "tests/ac/t156_selector_completeness_hardening.sh",
+      "deps": [
+        "tests/ac/t156_selector_completeness_hardening.sh",
+        "tests/lib/",
+        "tests/select.sh",
+        "tests/shadow.sh",
+        "tests/val_escalate.sh",
+        "tests/selective.sh",
+        "tests/dsharp_strength.sh",
+        "tests/lint.sh",
+        "tests/inv/",
+        "tests/enforcement.sh",
+        "docs/cascade/",
+        ".claude/hooks/",
+        ".github/workflows/",
+        "install.sh",
+        "CONTROL-LINE.md",
+        "USAGE.md",
+        ".gitignore"
+      ]
     }
   }
 }

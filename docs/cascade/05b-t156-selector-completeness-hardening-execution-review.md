@@ -10,10 +10,10 @@
   "base": "8f634f933847492991ec89920a02ffd5ec0dc282",
   "design_digest": "34963494d26362587cfd18a2ff69fca4f2d1b0a8dfc5bedb36794968e4f43ade",
   "inputs_digest": "e4d8eadb0bef7846072b017733dac91fccc5801e2ede3a101e137978a3616e88",
-  "diff_digest": "7a06029c22e753b64cfb2cbb9c9b39aa189c8d6896cd5758875ec7d9ad04e89a",
-  "impact_digest": "c40d977f9624208d31411a80f10e5e5b6a6e14eaf7487bc80b1ec00f5e2273a9",
+  "diff_digest": "d4c7683dd66be2cee07655ab4e4a1a51f2e23e5f80545af3d91e80d8e8699742",
+  "impact_digest": "641d19bb646cd51cc2423624f1e840f60dbb4e5fc250397b8703fcfa6f0c3149",
   "examined": [
-    "docs/cascade/05b-t156-selector-completeness-hardening-switch-review.md:9",
+    "docs/cascade/05b-t156-selector-completeness-hardening-switch-review.md:10",
     "tests/lib/test_select.py:18",
     "tests/lib/test_select.py:85",
     "tests/lib/test_select.py:165",
@@ -39,10 +39,15 @@
   "reason": "D1 stays GREEN (<= +400). Every planned file implements F01-F05 and F07-F08 cleanly with HOP_BOOKKEEPING preserving t151-t155 EXECUTE hops, first-block ownership preserving t155 MINI_ENF, and zero Layer 0-2 weakening.",
   "findings": [],
   "dispositions": {
+    "IMP-08f075de": {
+      "status": "covered",
+      "evidence": ["docs/cascade/05b-t156-selector-completeness-hardening-switch-review-9672db4.md:9"],
+      "reason": "The approved archive preserves the original findings on inventory validation and raw diff parity and their dispositions byte for byte from 9672db4."
+    },
     "IMP-65a40559": {
       "status": "covered",
-      "evidence": ["docs/cascade/05b-t156-selector-completeness-hardening-switch-review.md:9"],
-      "reason": "The builder change requires this separate t90 review. Its two findings address inventory validation and raw diff byte parity within F01 and F07."
+      "evidence": ["docs/cascade/05b-t156-selector-completeness-hardening-switch-review.md:10"],
+      "reason": "The new t90 review covers the second send-back. It confirms the timing of F01 registration and preservation of the ten validators, frozen oracle, guards and D1."
     },
     "IMP-f3c4655b": {
       "status": "covered",

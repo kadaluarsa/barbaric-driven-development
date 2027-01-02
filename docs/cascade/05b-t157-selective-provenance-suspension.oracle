@@ -1,0 +1,5 @@
+# t157-selective-provenance-suspension frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+# fails-before-fix: yes
+1aaaf9a5198df1a54bc8ccbdaff40f81fb7ddf88129c879b9c6590c2baaf3865  tests/ac/t157_selective_provenance_suspension.sh
+run: bash tests/ac/t157_selective_provenance_suspension.sh
+run: bash tests/mutants.sh

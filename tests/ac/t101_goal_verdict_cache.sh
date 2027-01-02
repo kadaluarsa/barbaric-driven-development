@@ -254,7 +254,7 @@ ac AC10 "$ok" "\`./gradlew test\` (no module) and a :core line with a shell meta
 ok=1
 loop; loop   # entries fresh
 p0="$(count path)"
-snap() { ( cd "$D/.cascade/goal-verdicts" 2>/dev/null && ls -la . && cat ./* ) 2>/dev/null | shasum -a 256; }
+snap() { ( cd "$D/.cascade/goal-verdicts" 2>/dev/null && ls -lA . && cat ./* ) 2>/dev/null | shasum -a 256; }
 s0="$(snap)"
 ( cd "$D" && git config core.hooksPath .githooks \
   && sed -i.bak 's/^CURRENT_HOP:.*/CURRENT_HOP: GENERATE/; s/^CURRENT_SLICE:.*/CURRENT_SLICE: b/' docs/cascade/hop-state.md && rm -f docs/cascade/hop-state.md.bak \

@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import shadow_val
+import test_select
 import val_escalate
 
 SIG_REL = "docs/cascade/selective-acceptance.md"
@@ -260,35 +261,38 @@ def cmd_verify(root: str, staged: bool, base_rev: str) -> tuple[int, str]:
     return 0, "PASS selective acceptance"
 
 
+def build_enforcement_script(text: str, exc_set: set[str]) -> tuple[str, list[str]]:
+    header_end, _, blocks, errors = test_select.parse_enforcement_inventory(text)
+    if errors or not blocks:
+        return "", errors or ["empty-enforcement-inventory"]
+    lines = text.splitlines(True)
+    pre = "".join(lines[:header_end]).replace(
+        'ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"',
+        'ROOT="${_BDD_SEL_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"',
+        1,
+    )
+    out_lines: list[str] = [pre]
+    for blk in blocks:
+        tids = blk["checks"]
+        if tids and all(tid in exc_set for tid in tids):
+            for tid in tids:
+                out_lines.append(f'echo "NOT_RUN  {tid}  excluded (selective acceptance)"\n')
+        else:
+            out_lines.append("".join(lines[blk["start"] - 1 : blk["end"]]))
+    foot_start = blocks[-1]["end"]
+    return "".join(out_lines + lines[foot_start:]), []
+
+
 def cmd_build_enforcement(root: str, out_path: str) -> int:
     res = evaluate(root)
     if res["mode"] != "targeted":
         return 1
     enf_path = Path(root) / "tests/enforcement.sh"
-    lines = enf_path.read_text(encoding="utf-8").splitlines(True)
-    hdr_idxs = [i for i, l in enumerate(lines) if re.match(r"^# ---- T\d+", l)]
-    foot_idx = next((i for i, l in enumerate(lines) if l.startswith('if [[ "$fail" -ne 0 ]]')), len(lines))
-    if not hdr_idxs:
+    script, errors = build_enforcement_script(enf_path.read_text(encoding="utf-8"), set(res["excluded_ids"]["enforcement"]))
+    if errors:
         return 1
-    exc_set = set(res["excluded_ids"]["enforcement"])
-    out_lines: list[str] = []
-    pre = "".join(lines[: hdr_idxs[0]]).replace(
-        'ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"',
-        'ROOT="${_BDD_SEL_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"',
-        1,
-    )
-    out_lines.append(pre)
-    for bi, start in enumerate(hdr_idxs):
-        end = hdr_idxs[bi + 1] if bi + 1 < len(hdr_idxs) else foot_idx
-        blk = "".join(lines[start:end])
-        tids = re.findall(r"^\s*t\s+(T\d+)\s+", blk, re.M)
-        if tids and all(tid in exc_set for tid in tids):
-            for tid in tids:
-                out_lines.append(f'echo "NOT_RUN  {tid}  excluded (selective acceptance)"\n')
-        else:
-            out_lines.append(blk)
     p = Path(out_path)
-    p.write_text("".join(out_lines + lines[foot_idx:]), encoding="utf-8")
+    p.write_text(script, encoding="utf-8")
     p.chmod(0o755)
     return 0
 

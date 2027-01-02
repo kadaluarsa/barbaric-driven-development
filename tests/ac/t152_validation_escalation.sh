@@ -116,36 +116,42 @@ _enf_finish
 '''
 
 
-def make_obs(oid: str, category: str, sel_ver: str, commit: str, source: str = "real", misses=None, green: bool = False) -> dict:
+def make_obs(oid: str, category: str, sel_ver: str, commit: str, source: str = "real", misses=None, green: bool = False, slice_name: str = "s-prev") -> dict:
     ms = misses or []
     hits = 0 if (green or ms) else 1
+    fc = [{"kind": "enforcement", "id": "T803", "predicted_status": "selected", "reason_type": "direct", "dur_ms": 10}] if hits else []
     return {
         "version": 1,
         "observation_id": oid,
         "run_id": f"run-{oid}",
-        "matched_runs": [f"enf-{oid}"],
+        "matched_runs": [f"enf-{oid}", f"reg-{oid}"],
         "recorded_ms": 1700000000000,
         "commit": commit,
         "worktree_fp": "t2:" + "0" * 40,
-        "slice": "s-prev",
+        "slice": slice_name,
         "category": category,
         "selector_version": sel_ver,
         "source": source,
         "valid": True,
         "invalid_reasons": [],
-        "kinds": ["enforcement"],
-        "total_checks": 3,
-        "selected_count": 1,
+        "kinds": ["enforcement", "regress"],
+        "expected_kinds": ["enforcement", "regress"],
+        "total_checks": 5,
+        "selected_count": 2,
         "unknown_count": 0,
         "excluded_count": 2,
         "all_selected": False,
         "total_ms": 50,
         "excluded_ms": 30,
-        "failed_checks": [],
+        "failed_checks": fc,
         "hits": hits,
         "misses": ms,
         "green_run": green,
     }
+
+
+def make_seed_set(prefix: str, category: str, sel_ver: str, commit: str, **kw) -> list[dict]:
+    return [make_obs(f"{prefix}-{i:02d}", category, sel_ver, commit, slice_name=f"{prefix}-s-{i:02d}", **kw) for i in range(1, 11)]
 
 
 def write_evidence(repo: Path, rows: list[dict], commit_msg: str = "") -> None:
@@ -217,12 +223,13 @@ run(["git", "commit", "-qm", "init"], BASE, env={"CASCADE_HUMAN": "1"})
 INIT_SHA = run(["git", "rev-parse", "HEAD"], BASE)[1].strip()
 CUR_VER = run(["bash", "tests/shadow.sh", "selector-version", "--root", str(BASE)], BASE)[1].strip()
 
-# Seed committed real failing evidence for isolated-product, shared-infra, and tests-only at CUR_VER
-write_evidence(BASE, [
-    make_obs("obs-iso1", "isolated-product", CUR_VER, INIT_SHA),
-    make_obs("obs-shr1", "shared-infra", CUR_VER, INIT_SHA),
-    make_obs("obs-tst1", "tests-only", CUR_VER, INIT_SHA),
-])
+# Seed committed real failing evidence (10 distinct slices per category) at CUR_VER
+BASE_EV_ROWS = (
+    make_seed_set("obs-iso", "isolated-product", CUR_VER, INIT_SHA)
+    + make_seed_set("obs-shr", "shared-infra", CUR_VER, INIT_SHA)
+    + make_seed_set("obs-tst", "tests-only", CUR_VER, INIT_SHA)
+)
+write_evidence(BASE, BASE_EV_ROWS)
 (BASE / "docs/cascade/hop-state.md").write_text(
     "# Hop state\n\nCURRENT_HOP: EXECUTE\nCURRENT_STAGE: 06\nCURRENT_SLICE: s-iso\n",
     encoding="utf-8",
@@ -338,12 +345,7 @@ deps_inc = json.loads((f_c3 / "tests/lib/select_deps.json").read_text(encoding="
 deps_inc["enforcement"]["T802"]["complete"] = False
 (f_c3 / "tests/lib/select_deps.json").write_text(json.dumps(deps_inc) + "\n", encoding="utf-8")
 c3_ver = run(["bash", "tests/shadow.sh", "selector-version", "--root", str(f_c3)], f_c3)[1].strip()
-write_evidence(f_c3, [
-    make_obs("obs-iso1", "isolated-product", CUR_VER, INIT_SHA),
-    make_obs("obs-shr1", "shared-infra", CUR_VER, INIT_SHA),
-    make_obs("obs-tst1", "tests-only", CUR_VER, INIT_SHA),
-    make_obs("obs-c3", "isolated-product", c3_ver, INIT_SHA),
-])
+write_evidence(f_c3, BASE_EV_ROWS + make_seed_set("obs-c3", "isolated-product", c3_ver, INIT_SHA))
 run(["git", "add", "tests/lib/select_deps.json", "docs/cascade/shadow-evidence.jsonl"], f_c3)
 run(["git", "commit", "-qm", "incomplete rec"], f_c3, env={"CASCADE_HUMAN": "1"})
 (f_c3 / "docs/cascade/hop-state.md").write_text("# Hop\n\nCURRENT_HOP: EXECUTE\nCURRENT_STAGE: 06\nCURRENT_SLICE: s-c3\n", encoding="utf-8")
@@ -398,12 +400,7 @@ MISS_ID = "miss-deadbeef0001"
 MISS_OBJ = {"miss_id": MISS_ID, "kind": "enforcement", "id": "T801", "reason_type": "none", "source": "tests/enforcement.sh:1", "dur_ms": 10}
 f_c5 = clone_base("c5_open_miss")
 miss_obs = make_obs("obs-miss1", "isolated-product", CUR_VER, INIT_SHA, misses=[MISS_OBJ])
-write_evidence(f_c5, [
-    make_obs("obs-iso1", "isolated-product", CUR_VER, INIT_SHA),
-    make_obs("obs-shr1", "shared-infra", CUR_VER, INIT_SHA),
-    make_obs("obs-tst1", "tests-only", CUR_VER, INIT_SHA),
-    miss_obs,
-], commit_msg="commit open miss")
+write_evidence(f_c5, BASE_EV_ROWS + [miss_obs], commit_msg="commit open miss")
 (f_c5 / "src/app.py").write_text("APP = 2\n", encoding="utf-8")
 dc5 = esc_json(f_c5)
 if dc5["decision"] != "full" or dc5["reasons"] != ["category-open-miss"]:
@@ -459,7 +456,7 @@ def make_clean_ev_repo(name: str, rows: list[dict] | None, commit_ev: bool = Tru
     return r
 
 shutil.rmtree(f_c6)
-f_c6 = make_clean_ev_repo("c6_stale", [make_obs("obs-old", "isolated-product", "0000000000000000", INIT_SHA)])
+f_c6 = make_clean_ev_repo("c6_stale", make_seed_set("obs-old", "isolated-product", "0000000000000000", INIT_SHA))
 dc6 = esc_json(f_c6)
 if dc6["decision"] != "full" or dc6["reasons"] != ["evidence-stale-or-absent"]:
     sys.exit(f"FAIL AC2 cond6a expected only evidence-stale-or-absent, got {dc6}")
@@ -468,16 +465,16 @@ f_c6b = make_clean_ev_repo("c6_absent", None)
 if "evidence-stale-or-absent" not in esc_json(f_c6b)["reasons"]:
     sys.exit("FAIL AC2 cond6b absent evidence did not trigger evidence-stale-or-absent")
 
-f_c6c = make_clean_ev_repo("c6_seeded", [make_obs("obs-seed", "isolated-product", CUR_VER, INIT_SHA, source="seeded")])
+f_c6c = make_clean_ev_repo("c6_seeded", make_seed_set("obs-seed", "isolated-product", CUR_VER, INIT_SHA, source="seeded"))
 if "evidence-stale-or-absent" not in esc_json(f_c6c)["reasons"]:
     sys.exit("FAIL AC2 cond6c seeded-only evidence did not trigger evidence-stale-or-absent")
 
-f_c6d = make_clean_ev_repo("c6_green", [make_obs("obs-grn", "isolated-product", CUR_VER, INIT_SHA, green=True)])
+f_c6d = make_clean_ev_repo("c6_green", make_seed_set("obs-grn", "isolated-product", CUR_VER, INIT_SHA, green=True))
 if "evidence-stale-or-absent" not in esc_json(f_c6d)["reasons"]:
     sys.exit("FAIL AC2 C3 green-only evidence falsely satisfied evidence-stale-or-absent!")
 
 # C3: Forged uncommitted real failing row in working tree MUST NOT clear evidence-stale-or-absent!
-f_c6e = make_clean_ev_repo("c6_uncommitted_forge", [make_obs("obs-forged", "isolated-product", CUR_VER, INIT_SHA)], commit_ev=False)
+f_c6e = make_clean_ev_repo("c6_uncommitted_forge", make_seed_set("obs-forged", "isolated-product", CUR_VER, INIT_SHA), commit_ev=False)
 if "evidence-stale-or-absent" not in esc_json(f_c6e)["reasons"]:
     sys.exit("FAIL AC2 C3 forged uncommitted evidence row cleared evidence-stale-or-absent!")
 
@@ -531,10 +528,7 @@ print("PASS  AC2  all 7 conditions + C3 HEAD-only/green, C4 unpromoted/lifecycle
 # AC3: Multiple simultaneous conditions all named (zero short-circuiting)
 # =============================================================================
 f_m1 = clone_base("ac3_multi1")
-write_evidence(f_m1, [
-    make_obs("obs-iso1", "isolated-product", CUR_VER, INIT_SHA),
-    make_obs("obs-shr1", "shared-infra", CUR_VER, INIT_SHA),
-    make_obs("obs-tst1", "tests-only", CUR_VER, INIT_SHA),
+write_evidence(f_m1, BASE_EV_ROWS + [
     make_obs("obs-mm", "shared-infra", CUR_VER, INIT_SHA, misses=[{
         "miss_id": "miss-deadbeef0002", "kind": "enforcement", "id": "T801",
         "reason_type": "none", "source": "tests/enforcement.sh:1", "dur_ms": 10,

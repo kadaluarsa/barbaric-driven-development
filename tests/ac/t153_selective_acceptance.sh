@@ -157,25 +157,33 @@ def mk_targeted_repo(name):
     assert gcommit(dst, "init base product", human=True, no_verify=True).returncode == 0
     sv = run(["python3", "-B", "tests/lib/shadow_val.py", "selector-version", "--root", str(dst)], dst).stdout.strip()
     head0 = run(["git", "rev-parse", "HEAD"], dst).stdout.strip()
-    # Exact T151 shadow-evidence.jsonl schema (C1b): uses `all_selected`!
-    ev_row = {
-        "observation_id": "obs-real-1",
-        "run_id": "loop-seed-1",
-        "slice": "prior-slice",
-        "commit": head0,
-        "worktree_fp": "0" * 64,
-        "selector_version": sv,
-        "category": "isolated-product",
-        "source": "real",
-        "valid": True,
-        "green_run": False,
-        "hits": 2,
-        "misses": [],
-        "excluded_ms": 1200,
-        "all_selected": False,
-        "recorded_at": "2026-01-01T00:00:00Z",
-    }
-    ev_text = json.dumps(ev_row, sort_keys=True) + "\n"
+    # Exact T151/T155 shadow-evidence.jsonl schema (10 distinct representative slices with full kinds & selected hits)
+    ev_rows = [
+        {
+            "observation_id": f"obs-real-{i:02d}",
+            "run_id": f"loop-seed-{i:02d}",
+            "matched_runs": [f"enf-seed-{i:02d}", f"reg-seed-{i:02d}"],
+            "slice": f"prior-slice-{i:02d}",
+            "commit": head0,
+            "worktree_fp": "0" * 64,
+            "selector_version": sv,
+            "category": "isolated-product",
+            "source": "real",
+            "valid": True,
+            "green_run": False,
+            "kinds": ["enforcement", "regress"],
+            "expected_kinds": ["enforcement", "regress"],
+            "excluded_count": 2,
+            "failed_checks": [{"kind": "enforcement", "id": "T901", "predicted_status": "selected", "reason_type": "direct", "dur_ms": 10}],
+            "hits": 1,
+            "misses": [],
+            "excluded_ms": 1200,
+            "all_selected": False,
+            "recorded_at": "2026-01-01T00:00:00Z",
+        }
+        for i in range(1, 11)
+    ]
+    ev_text = "".join(json.dumps(r, sort_keys=True) + "\n" for r in ev_rows)
     wfile(dst, "docs/cascade/shadow-evidence.jsonl", ev_text)
     assert gcommit(dst, "commit shadow evidence", human=True, no_verify=True).returncode == 0
     ev_digest = hashlib.sha256(ev_text.encode("utf-8")).hexdigest()

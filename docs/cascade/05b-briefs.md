@@ -145,37 +145,6 @@
   `bash tests/inv/D1_context_budget.sh --grow 400` stays green. The frozen oracle fails on the tree before the slice.
   Out of scope: automatic signing, an LLM step, a gate that reads patterns, prompt-hook changes beyond the existing
   lesson recall (D1).
-- t143-law-discovery-decisions: [feature] Level 1, after t142. Read [t143](law-discovery-spec.md#t143).
-  Project pending proposals from committed reviews and human-owned append-only decisions. Bind each resolution
-  to the exact property, risk and evidence. Done when a duplicate retains both sources, a forged or stale
-  approval fails, a signed decision resolves only its finding, and a decline cannot override a law. Advisory
-  findings remain visible without blocking. Preserve decisions across repeated /barbar init runs.
-  Send-back 2026-12-27: fix two test-script bugs in frozen oracle tests/ac/t143_discovery_decisions.sh (duplicate
-  digest keyword TypeError at line 266; CI reorder check using 1-decision base_after_d1 instead of save_tip).
-- t144-law-discovery-impact: [feature] Level 2, after t143. Read [t144](law-discovery-spec.md#t144).
-  Trace planned paths and module dependencies to existing features, law shards, decisions, regressions and
-  pending proposals. Require a disposition for direct and dependency matches. Done when a retry plan reaches
-  the ledger and cancellation evidence, an omitted match fails, text hints stay advisory and incomplete maps
-  require explicit scope review. Preserve the existing full fallback and support non-Gradle projects.
-- t145-law-discovery-execution: [feature] Level 2, after t144. Read [t145](law-discovery-spec.md#t145).
-  Reconcile planned risks with the final implementation at EXECUTE acceptance. Bind a separate review to the
-  actual diff and decision inputs. Done when an undisclosed new interaction, stale review or critical finding
-  blocks acceptance even with a passing loop, an unchanged scope can pass with evidence and an oracle change
-  requires send-back. Test manual and automatic edges, renames, deletions and same-file behavior changes.
-- t146-law-discovery-history: [feature] Level 3, after t145. Read [t146](law-discovery-spec.md#t146).
-  Produce a deterministic offline report of recurring product risks across distinct completed slices. Link
-  reviews, regression evidence, send-backs and survivor references. Separate explicit properties from hints.
-  Done when retries count once, two slices qualify, unrelated properties stay separate, new evidence reopens
-  a dismissed lead and shallow history is marked incomplete. No writes, model calls or new gate.
-- t147-law-discovery-nightly: [feature] Level 3, after t146. Read [t147](law-discovery-spec.md#t147).
-  Deliver a separate read-only nightly summary and artifact, plus a local review path for agents to turn
-  supported leads into t143 proposals. Measure review, promotion, decline, age and recurrence. Done when
-  failure, missing history and zero findings are distinguishable, repeated runs avoid duplicates, untrusted
-  text is safe, offline installs work and the existing nightly law proof and D1 budget remain intact.
-  Send-back 1 (EXECUTE -> GENERATE, 1321a09): fixed two fixture bugs in
-  `tests/ac/t147_law_discovery_nightly.sh` — `write_decisions` wrote pipe-delimited `DECISION:` lines
-  instead of T143 JSON (`discovery.py:290`), and AC2 `R_MAL` packed 81 findings into one `## Law discovery`
-  block exceeding T142's 16 KiB parser cap (`discovery.py:182`) instead of splitting across 4 slice pairs.
 - opus-5-6-alignment-and-cold-resume: [feature] requested 2026-12-28. Align the BDD plugin with Claude Opus 5.6
   (`claude-opus-5-6`, 1M context, always-on adaptive thinking, `output_config.effort` in `low|medium|high|xhigh|max`)
   and close the cold-resume gap after power/internet interruptions or returning weeks later. (1) Extend `preserve.py`
@@ -194,55 +163,80 @@
   orientation passes on open hops and `NONE` (silent outside cascade repos), `tests/effort.sh` resolves Opus 5.6
   profiles and rejects red-twin invalid/downgraded mappings, conductor docs reflect Opus 5.6 single-model calibration
   and checkpointing without weakening Layer 0/1 gates or D1 budget, and T85, T90, T93, and `bash tests/barbar.sh` pass.
-- t149-validator-runtime-telemetry: [feature] After t145. Read [t149](selective-validation-spec.md#t149).
-  Record the time and result of each goal validator and each enforcement check in a bounded local file, with a
-  read-only report. Done when a slow check sorts first, an interrupted run is marked incomplete, an unwritable
-  directory leaves the verdict the same and the rows agree with the total time. No gate reads telemetry.
-  Send-back 1 (EXECUTE -> GENERATE, 925fe45): fixed two frozen-oracle fixture bugs in
-  `tests/ac/t149_validator_runtime_telemetry.sh` — AC1 embedded `SECRET_OUT_TOKEN`/`SECRET_FAIL_OUT` inside the
-  validator command strings while asserting those tokens do not appear in `.cascade/telemetry.tsv`, and AC2 used a
-  hand-rolled `gradlew` stub lacking `<testcase>` XML and `-I` init-script output for `gradle_runner.py`/`test_count.py`.
-- t148-discovery-exempt-rename: [bug-fix] After t145 (follow-up to T145 switch review finding R2).
-  In `tests/lib/discovery.py:1070-1079`, `_changed_entries` drops any git diff entry whose destination path `p`
-  matches `rev_path`, `EXEC_EXEMPT`, `EXEC_EXEMPT_PREFIX`, or an unchanged `gen_arts` path without checking `old_p`,
-  so renaming (`R*`) a non-exempt tracked source file into an exempt path (such as `docs/cascade/goal.md`,
-  `docs/cascade/05b-<slug>-execution-review.md`, or `.cascade/...`) hides the source file's deletion from
-  `diff_digest`, `path-deleted`, and impact scanning. Fix `_changed_entries` so a rename (`st.startswith("R")`) from
-  a non-exempt `old_p` into an exempt `p` (or unchanged send-back `gen_arts` when `old_p` existed at `open_snap`)
-  emits `("D", old_p, "")` instead of being dropped, while non-rename exempt edits (defensively including `C*`) and
-  exempt-to-exempt renames remain skipped. Done when a frozen oracle proves `git mv` of a tracked non-exempt source
-  file into `EXEC_EXEMPT`, `EXEC_EXEMPT_PREFIX`, and `rev_path` emits `path-deleted` for `old_p` in `impact --diff`,
-  updates `diff_digest`, and makes `review-exec` (worktree, `--head`, and staged `--edge`) block acceptance until
-  dispositioned (with a red twin confirming the pre-fix `_changed_entries` silently drops it), while copies keeping
-  the source intact and exempt-to-exempt renames across all three exempt kinds stay ignored, and
-  `t145_discovery_execution.sh`, `mutants.sh`, `D1`, `lint.sh`, and `enforcement.sh` stay green.
-- t150-dependency-aware-test-selection: [feature] After t149. Read [t150](selective-validation-spec.md#t150).
-  Print each enforcement check and regression line as selected, excluded or unknown for the hop diff, with a typed
-  reason. Reuse the t66 hop base and the t144/t145 rows. Done when the t142 replay selects T68 and T69 for the correct
-  cause or reports unknown, indirect helpers are followed and affected-law output is unchanged. Runs no checks.
-  Send-back 1 (EXECUTE -> GENERATE, b857f96): fixed one fixture setup line in AC4f of
-  `tests/ac/t150_dependency_aware_test_selection.sh` where `git_commit(syn, "commit 2 for shallow clone")` failed with
-  `nothing to commit` after restoring `hop-state.md` to its already-committed `EXECUTE` text.
-- t151-shadow-validation: [feature] After t150. Read [t151](selective-validation-spec.md#t151).
-  Save each prediction before a full run, compare it with the results and record each missed failure. Done when an
-  excluded failure records a miss, a late or stale prediction is refused, green runs report no evidence, retries
-  count as one slice, and only a committed, human-signed record closes a miss. The full run decides every verdict.
-- t152-validation-escalation: [feature] After t151. Read [t152](selective-validation-spec.md#t152).
-  Return targeted or full with all reasons. Done when shared enforcement files, selector or dependency-record changes,
-  unknown scope, law/envelope/CI/install changes, open misses, stale or absent evidence, selected checks failing
-  outside planned scope, and any error or timeout each return full, and no flag, environment variable, or local file
-  can make the result narrower. Advisory only.
-  Send-back 1 (EXECUTE -> GENERATE, 4f9403f): seeded dummy `install.sh` in `BASE` of
-  `tests/ac/t152_validation_escalation.sh` because `install.sh --no-plugin` does not copy `install.sh` into installed
-  product repos, causing `FileNotFoundError` in AC2 `f_c4`, AC3 `f_m1`, and AC4 `f_cr`.
-- t153-selective-acceptance: [feature] After t146 and t147. Read [t153](selective-validation-spec.md#t153).
-  Let a slice edge use selected checks for a category that a human signed. Ship it off: the AUTOPILOT list allows the
-  build and does not activate it. Done when no signature means an unchanged loop, a forged or expired signature gives
-  a full run, a missed failure suspends the category and merge, CI and nightly runs stay full.
-  Send-back 1 (EXECUTE -> GENERATE, 5d79642): fixed 2 fixture lines in AC2 step 2b of
-  `tests/ac/t153_selective_acceptance.sh` — unlinked `docs/cascade/selective-acceptance.md` after step 2a's
-  `git reset` so `hop_guard.py` sees the new write, and passed `"permission_mode": "default"` so interactive
-  `ask` + `HUMAN SIGNATURE NEEDED` is exercised.
-  Send-back 2 (EXECUTE -> GENERATE, c1fcff7): popped inherited `BDD_MUTANT_RUN` in `run()` of
-  `tests/ac/t153_selective_acceptance.sh` so AC3's inner `bash tests/mutants.sh --list` fixture check runs
-  instead of exiting `MUTANTS n/a — inside a mutant run` when `tests/mutants.sh` invokes the oracle.
+- t155-shadow-escalation-hardening: [bug-fix] Hardening slice 1 of 4 closing Stage 11 Waiver W1 (`F06`, `F09`,
+  `F10`, `F11`, `F15`, Stage 10 `shadow_val.py:541`, plus `t101` AC9 clock-boundary flake). Fix five safety gaps
+  in telemetry, shadow validation, and escalation: (a) separate negative safety evidence from positive eligibility
+  in `tests/lib/shadow_val.py` so every attributable excluded failure is recorded and surfaces in `open_misses`
+  even when the observation is incomplete/invalid (`valid=False`), and quarantine ambiguous incomplete failures
+  instead of dropping them (`F09`); (b) read `HEAD:docs/cascade/shadow-evidence.jsonl` as the immutable safety
+  minimum in `shadow_val.py:cmd_report`, reject rewritten/divergent/missing/duplicate `observation_id` rows
+  instead of overwriting in `by_oid`, and union local `.cascade/shadow/observations.jsonl` additively (`F11`);
+  (c) unify diff-context resolution (`slice_base` vs `hop_base`, plus explicit `--base`) across `shadow_val.py`,
+  `test_select.py`, and `val_escalate.py` (`F06`); (d) tighten positive eligibility in `shadow_val.py` and
+  `val_escalate.py` so `unknown` failures never increment `hits`, observations require complete expected suite
+  coverage and demonstrated exclusions to qualify, and category eligibility enforces a minimum distinct-slice bar
+  (default 10 representative slices, keeping prior T151–T153 fixtures aligned) (`F10`); (e) hash long telemetry
+  check IDs (>200 chars) into canonical IDs in `tests/lib/telemetry.py` and preserve earlier failures across
+  attempts/runs for the same execution context (`F15`); (f) fix `ls -la .` -> `ls -lA .` in
+  `tests/ac/t101_goal_verdict_cache.sh:257` so `..` (`.cascade/`) mtime rollovers across minute boundaries stop
+  flaking CI. Done when frozen oracle proves every gap fails on a red twin and passes after the fix, T153 stays
+  OFF, and `t149`–`t153`, `mutants.sh`, `lint.sh`, `D1`, and `enforcement.sh` stay green.
+  Send-back 1 (EXECUTE -> GENERATE, 2026-12-31): fixed 1 fixture line in AC5d of
+  `tests/ac/t155_shadow_escalation_hardening.sh:696` where `write_evidence` overwrote `BASE`'s 10 committed
+  rows instead of appending, tripping T151's pre-commit append-only guard.
+- t156-selector-completeness-hardening: [bug-fix] Hardening slice 2 of 4 closing Stage 11 Waiver W1 (`F01`–`F05`,
+  `F07`–`F08`, T150 `R2`–`R4`). Close dependency-map, classification, and enforcement-inventory blind spots:
+  (a) register `t146`, `t147`, `t150`, `t151`, `t152`, `t153`, and `t155` (carried out at execute reset; `t156`
+  registers at its own carry-out in `t157`) in `tests/lib/select_deps.json` and enforce exact inventory equality
+  between `docs/cascade/regress.md` and `select_deps.json` in `tests/lint.sh` / CI (`F01`); (b) map `USAGE.md`, `.gitignore`, and missing `install.sh`
+  payload files (`nightly.yml`, `mutation-types.md`, `skill-binding.md`, `.claude/settings.json`,
+  `opencode.jsonc`), and remove blanket documentation exemptions so tests validating docs/config are selected
+  (`F02`); (c) fix `cand.lstrip("./")` breaking `.claude/...` hidden paths, resolve deleted-file edges against
+  base snapshots, and propagate missing/unparseable dependency files as `unknown` instead of empty edges (`F03`);
+  (d) require independent coverage of BOTH rename endpoints and treat non-zero `git ls-files --others` or diff
+  errors as full escalation (`F04`); (e) replace the level-1 directory heuristic for `isolated-product` with
+  shared ownership-aware classification that never treats operational `docs/cascade/*` or `.gitignore` as inert
+  docs (`F05`); (f) emit versioned JSON from `test_select.py` reconciled for exact inventory/totals/digest by
+  `val_escalate.py` and `shadow_val.py` (`F07`), and share one parsed enforcement block/group inventory between
+  prediction (`test_select.py`) and execution (`selective.py` / `enforcement.sh`) (`F08`). Done when frozen
+  oracle proves each false-skip fails on a red twin and escalates/selects accurately after the fix, `affected.py`
+  stays untouched, T153 stays OFF, and `t150`–`t153`, `mutants.sh`, `lint.sh`, `D1`, and `enforcement.sh` pass.
+  Send-back 1 (EXECUTE -> GENERATE, 2027-01-01): fixed AC5b in
+  `tests/ac/t156_selector_completeness_hardening.sh:753,756` to run generated enforcement scripts with
+  `_BDD_SEL_ROOT` in a separate `TMP/enf_run_root` directory instead of `r5`, preventing untracked `.sent_pair`
+  from polluting `r5` before the AC5e red twin.
+  Send-back 2 (EXECUTE -> GENERATE, 2027-01-01, `076a2ec`): two mutants survived the oracle. `0905e6b6`
+  (`tests/lib/val_escalate.py:257`, `False` -> `True`) survived because mode `full` hides a wrong `ok` flag; AC5f now
+  reads the flag directly for 11 rejected payloads. `0704a104` (`tests/lib/selective.py:291`, line deleted) survived
+  because no test ran `selective.sh build-enforcement`; AC5g now runs that command on a signed fixture repo. The
+  send-back changes the oracle only. It needs no product change.
+- t157-selective-provenance-suspension: [bug-fix] Hardening slice 3 of 4 closing Stage 11 Waiver W1 (`F13`, `F14`,
+  `F16`, `F21`, T153 `R1`–`R2`, Stage 10 `hop_guard.py:301`). Harden selective-acceptance provenance, hooks,
+  receipts, and suspension durability while keeping T153 shipped OFF: (a) verify the originating activation commit
+  for EVERY effective `SELECTIVE_ACCEPT:` entry in `tests/lib/selective.py` (never just `git log -n 1`, so later
+  cosmetic edits cannot hide an invalid activation) and bind provenance to exact signature content, category,
+  evidence digest, and expiry (`F16`); (b) fail closed in `.githooks/pre-commit` when `selective.py` is missing or
+  `git diff --cached` errors (`R1`/`R2`), and add `docs/cascade/shadow-resolutions.md` and
+  `docs/cascade/selective-acceptance.md` (plus `shadow-evidence.jsonl`) to `codex_patch_deny` in
+  `.claude/hooks/hop_guard.py:301`; (c) re-validate targeted loop receipts at `.claude/hooks/stop_guard.py` and
+  acceptance edges for matching signature, category, selection digest, initial+final tree fingerprint, expiry, and
+  unsuspended status (`F21`); (d) persist commit-bound selection manifests/history that require write success
+  before issuing a targeted receipt, reconcile multi-slice unmerged queues by git ancestry, and preserve
+  historical exclusions across signature rotations (`SA-1` -> `SA-2`) (`F13`); (e) tie `selective.sh
+  report-ci-miss` to actual failed check IDs and selection manifests instead of flagging every signed category on
+  unrelated CI setup failures (`F14`). Done when frozen oracle proves each bypass/loss fails on a red twin and
+  is blocked after the fix, `docs/cascade/selective-acceptance.md` remains absent (OFF), and `t151`–`t153`,
+  `mutants.sh`, `lint.sh`, `D1`, and `enforcement.sh` stay green.
+- t158-discovery-proof-hardening: [bug-fix] Hardening slice 4 of 4 closing Stage 11 Waiver W1 (`F17`–`F20`).
+  Close law-discovery proof and historical-reconstruction gaps: (a) extend `tests/discovery.sh verify --base` (and
+  `.github/workflows/control-line.yml`) to replay intermediate `GENERATE -> EXECUTE` (`review`) and `EXECUTE ->
+  next` (`review-exec`) hop transitions across the PR commit range against each commit's actual parent/child trees
+  so hook-skipped transitions fail in CI (`F17`); (b) require `covered` dispositions on critical pending proposals
+  in `tests/lib/discovery.py` to cite a verified covering law or exact signed decision (never free-text alone) and
+  never silently truncate mandatory critical impact rows above the 100-row cap (`F18`); (c) distinguish real
+  red-twin violations from missing executables, shell execution errors (`126`/`127`), or signals in
+  `verify_linked_law`, aligning snapshot/runner semantics with `dsharp_strength.sh` (`F19`); (d) reconstruct hop
+  transitions in `tests/lib/discovery_history.py` from parent-child commit snapshots, read accepted reviews at
+  their acceptance commits instead of `HEAD`, and surface missing or malformed historical reviews as incomplete
+  history (`F20`). Done when frozen oracle proves each bypass/corruption fails on a red twin and passes after
+  the fix, `t142`–`t148`, `mutants.sh`, `lint.sh`, `D1`, and `enforcement.sh` stay green.

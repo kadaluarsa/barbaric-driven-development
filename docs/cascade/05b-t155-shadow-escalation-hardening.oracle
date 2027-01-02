@@ -1,0 +1,5 @@
+# t155-shadow-escalation-hardening frozen oracle (t89) — written at GENERATE; EXECUTE builds against it and does not edit it
+# fails-before-fix: yes
+4e09fbea0859e2ef0c756b9885c5ea18b0e09ec8911b20bb8ef711ebbc04fc36  tests/ac/t155_shadow_escalation_hardening.sh
+run: bash tests/ac/t155_shadow_escalation_hardening.sh
+run: bash tests/mutants.sh

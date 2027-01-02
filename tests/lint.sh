@@ -133,4 +133,11 @@ if [[ -f "$ROOT/tests/lib/codes.py" ]]; then
     || { echo "$codes_out" | sed -n 's/^UNKNOWN /CODES   unknown code in a printed message: /p'; fail=1; }
 fi
 
+# t156 (F01): exact inventory equality between docs/cascade/regress.md / tests/enforcement.sh and
+# tests/lib/select_deps.json in the BDD pack repo (identified independently of governed inputs so deleting
+# select_deps.json or regress.md fails lint, while installed product repos skip this check cleanly).
+if [[ -f "$ROOT/install.sh" && -d "$ROOT/tests/ac" ]] && grep -q 'Wire this pack into a product repo' "$ROOT/install.sh"; then
+  python3 -B "$ROOT/tests/lib/test_select.py" --root "$ROOT" --check-inventory >/dev/null || fail=1
+fi
+
 [[ "$fail" -eq 0 ]] && echo "LINT clean" || { echo "LINT red"; exit 1; }

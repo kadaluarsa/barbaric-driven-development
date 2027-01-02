@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T151. Shadow validation and missed-failure detection for T150 selection."""
+"""T151/T155. Shadow validation, negative safety evidence, and missed-failure detection."""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +15,10 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import edit_tags  # noqa: E402
-import test_select  # noqa: E402
+try:
+    import test_select  # noqa: E402
+except Exception:  # noqa: BLE001
+    test_select = None  # type: ignore[assignment]
 
 CLOSURE_FILES = (
     "tests/lib/affected.py",
@@ -56,6 +59,40 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
+def _canonical_check_id(val: str) -> str:
+    s = re.sub(r"[\t\r\n]+", " ", val).strip()
+    return f"{s[:176]}#sha256:{hashlib.sha256(s.encode('utf-8')).hexdigest()[:16]}" if len(s) > 200 else (s or "-")
+
+
+def _is_nonneg_int(val: object) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val >= 0
+
+
+def _check_entry(entry: object, str_keys: tuple[str, ...]) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    if entry.get("kind") not in ("enforcement", "regress"):
+        return False
+    if not _is_nonneg_int(entry.get("dur_ms")):
+        return False
+    return all(isinstance(entry.get(k), str) and entry[k].strip() for k in str_keys)
+
+
+def _valid_negative_evidence(obj: dict) -> bool:
+    misses, qfs = obj.get("misses", []), obj.get("quarantined_failures", [])
+    if not isinstance(misses, list) or not isinstance(qfs, list):
+        return False
+    if not misses and not qfs:
+        return False
+    return all(_check_entry(m, ("miss_id", "id")) for m in misses) and all(_check_entry(q, ("id", "reason")) for q in qfs)
+
+
+def _valid_evidence_row(obj: object) -> bool:
+    if not isinstance(obj, dict) or not isinstance(obj.get("observation_id"), str) or not obj["observation_id"].strip():
+        return False
+    return obj.get("valid") is True or (obj.get("valid") is False and _valid_negative_evidence(obj))
+
+
 def selector_version(root: str) -> str:
     h = hashlib.sha256()
     for rel in CLOSURE_FILES:
@@ -66,18 +103,10 @@ def selector_version(root: str) -> str:
     return h.hexdigest()[:16]
 
 
-def classify_category(changed: set[str], unproven: str) -> str:
-    if unproven or not changed:
+def classify_category(root: str, changed: set[str], unproven: str) -> str:
+    if test_select is None:
         return "unknown"
-    if any(p.startswith(SHARED_PREFIXES) or p in SHARED_EXACT for p in changed):
-        return "shared-infra"
-    non_doc = [p for p in changed if not test_select._is_doc(p)]
-    if not non_doc:
-        return "docs-only"
-    if all(p.startswith(("tests/", "evals/")) for p in non_doc):
-        return "tests-only"
-    dirs = {p.split("/", 1)[0] for p in non_doc}
-    return "isolated-product" if len(dirs) == 1 else "multi-module"
+    return test_select.classify_category(root, changed, unproven)
 
 
 def _worktree_fp(root: str) -> str:
@@ -124,44 +153,82 @@ def _read_telemetry(root: str) -> list[dict]:
     return rows
 
 
-def _run_select(root: str, base_arg: str) -> tuple[str, str, str, list[dict]]:
-    base_label, _, changed, _, _, _, unproven = test_select._collect_diff(root, base_arg, "")
-    category = classify_category(changed, unproven)
-    cmd = [sys.executable, "-B", str(Path(root) / "tests/lib/test_select.py"), "--root", root] + (["--base", base_arg] if base_arg else [])
+def _fallback_inventory(root: str) -> list[dict]:
+    enf_p, reg_p = Path(root) / "tests/enforcement.sh", Path(root) / "docs/cascade/regress.md"
+    enf_txt = enf_p.read_text(encoding="utf-8", errors="replace") if enf_p.is_file() else ""
+    reg_txt = reg_p.read_text(encoding="utf-8", errors="replace") if reg_p.is_file() else ""
     items: list[dict] = []
-    mode = "full"
+    seen_e: set[str] = set()
+    for i, ln in enumerate(enf_txt.splitlines(), 1):
+        m = re.match(r"^\s*t\s+(T\d+)\s+", ln)
+        if m and m.group(1) not in seen_e:
+            seen_e.add(m.group(1))
+            items.append({"id": m.group(1), "kind": "enforcement", "status": "unknown", "reason_type": "unproven-scope", "source": f"tests/enforcement.sh:{i}"})
+    for i, ln in enumerate(reg_txt.splitlines(), 1):
+        if ln.startswith("REGRESS:") and ln[8:].strip():
+            items.append({"id": ln[8:].strip(), "kind": "regress", "status": "unknown", "reason_type": "unproven-scope", "source": f"docs/cascade/regress.md:{i}"})
+    return items
+
+
+def _reconcile_select_json(root: str, obj: object, base_label: str, changed: set[str], category: str, diff_fp: str) -> tuple[bool, str, list[dict]]:
+    if not isinstance(obj, dict) or obj.get("version") != 1:
+        return False, "full", []
+    mode, unproven = obj.get("mode"), obj.get("unproven")
+    if mode not in ("diff", "full") or not isinstance(unproven, str) or (mode == "full") != bool(unproven):
+        return False, "full", []
+    if not isinstance(obj.get("changed"), list) or not isinstance(obj.get("unmapped"), list):
+        return False, "full", []
+    if not isinstance(obj.get("items"), list) or not isinstance(obj.get("enforcement_blocks"), list) or not isinstance(obj.get("summary"), dict):
+        return False, "full", []
+    if obj.get("payload_digest") != test_select.compute_payload_digest(obj):
+        return False, "full", []
+    if obj.get("category") != category or set(obj["changed"]) != changed or obj.get("diff_fp") != diff_fp:
+        return False, "full", []
+    if base_label and obj.get("base") != base_label:
+        return False, "full", []
+    view = test_select._RepoView(root, None)
+    _, enf_checks, live_blocks, enf_errs = test_select.parse_enforcement_inventory(view.read_text("tests/enforcement.sh"))
+    reg_items = test_select._parse_regress(view.read_text("docs/cascade/regress.md"))
+    if enf_errs or obj["enforcement_blocks"] != live_blocks:
+        return False, "full", []
+    live_keys = {("enforcement", c["id"]) for c in enf_checks} | {("regress", r["id"]) for r in reg_items}
+    seen: set[tuple[str, str]] = set()
+    items: list[dict] = []
+    counts = {"selected": 0, "excluded": 0, "unknown": 0}
+    for it in obj["items"]:
+        if not isinstance(it, dict) or it.get("kind") not in ("enforcement", "regress") or it.get("status") not in counts:
+            return False, "full", []
+        iid, kind, st, rt, src = it.get("id"), it["kind"], it["status"], it.get("reason_type"), it.get("source")
+        if not all(isinstance(v, str) and v for v in (iid, rt, src)) or (kind, iid) in seen:
+            return False, "full", []
+        seen.add((kind, iid))
+        counts[st] += 1
+        items.append({"id": iid, "kind": kind, "status": st, "reason_type": rt, "source": src})
+    want_sum = {"total": len(items), "selected": counts["selected"], "excluded": counts["excluded"], "unknown": counts["unknown"], "effective": counts["selected"] + counts["unknown"]}
+    if seen != live_keys or obj["summary"] != want_sum:
+        return False, "full", []
+    return True, ("targeted" if mode == "diff" else mode), items
+
+
+def _run_select(root: str, base_arg: str) -> tuple[str, str, str, list[dict], str, str]:
+    base_label, slice_base, hop_base = "-", "", ""
     try:
+        if test_select is None:
+            raise RuntimeError("test_select unavailable")
+        ctx = test_select.resolve_diff_context(root, base_arg=base_arg, use_slice_base=True)
+        base_label, slice_base, hop_base = ctx["base_label"], ctx["slice_base"], ctx["hop_base"]
+        category = classify_category(root, ctx["changed"], ctx["unproven"])
+        cmd = [sys.executable, "-B", str(Path(root) / "tests/lib/test_select.py"), "--root", root, "--json"] + (
+            ["--base", ctx["primary_base"]] if ctx["primary_base"] else []
+        ) + (["--extra-base", ctx["extra_base"]] if ctx["extra_base"] else [])
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
         if p.returncode == 0:
-            for ln in p.stdout.splitlines():
-                if ln.startswith("SELECT "):
-                    m = re.search(r"mode=(\S+)", ln)
-                    if m:
-                        mode = m.group(1)
-                elif ln.startswith("ITEM "):
-                    m = re.match(
-                        r"^ITEM\s+(.+?)\s+kind=(enforcement|regress)\s+status=(selected|excluded|unknown)\s+reason_type=(\S+)\s+source=(\S+)\s+reason=",
-                        ln,
-                    )
-                    if m:
-                        items.append({
-                            "id": m.group(1),
-                            "kind": m.group(2),
-                            "status": m.group(3),
-                            "reason_type": m.group(4),
-                            "source": m.group(5),
-                        })
-            return base_label, mode, category, items
-    except (OSError, subprocess.TimeoutExpired):
+            ok, mode, items = _reconcile_select_json(root, json.loads(p.stdout), base_label, ctx["changed"], category, ctx["diff_fp"])
+            if ok:
+                return base_label, mode, category, items, slice_base, hop_base
+    except (Exception, SystemExit):  # noqa: BLE001
         pass
-    view = test_select._RepoView(root, None)
-    _, enf_checks = test_select._parse_enforcement(view.read_text("tests/enforcement.sh"))
-    reg_items = test_select._parse_regress(view.read_text("docs/cascade/regress.md"))
-    return base_label, "full", "unknown", [
-        {"id": x["id"], "kind": k, "status": "unknown", "reason_type": "unproven-scope", "source": f"{src}:{x['line']}"}
-        for k, src, seq in (("enforcement", "tests/enforcement.sh", enf_checks), ("regress", "docs/cascade/regress.md", reg_items))
-        for x in seq
-    ]
+    return base_label, "full", "unknown", _fallback_inventory(root), slice_base, hop_base
 
 
 def _read_jsonl(path: Path) -> list[dict]:
@@ -174,12 +241,53 @@ def _read_jsonl(path: Path) -> list[dict]:
     return out
 
 
+def _parse_evidence_lines(lines: list[str], seen_ids: set[str], errors: list[str], tag: str) -> list[dict]:
+    rows: list[dict] = []
+    for ln in lines:
+        try:
+            obj = json.loads(ln)
+        except ValueError:
+            errors.append(f"corrupt-{tag}-evidence")
+            continue
+        if not _valid_evidence_row(obj):
+            errors.append(f"invalid-{tag}-evidence")
+            continue
+        oid = obj["observation_id"]
+        if oid in seen_ids:
+            errors.append(f"duplicate-observation-id:{oid}")
+            continue
+        seen_ids.add(oid)
+        rows.append(obj)
+    return rows
+
+
+def _read_evidence_checked(root: str) -> tuple[list[dict], list[dict], list[str]]:
+    rel = EVIDENCE_REL.as_posix()
+    head_p = _git(root, "show", f"HEAD:{rel}")
+    head_lines = [ln for ln in head_p.stdout.splitlines() if ln.strip()] if head_p.returncode == 0 else []
+    seen_ids: set[str] = set()
+    errors: list[str] = []
+    head_rows = _parse_evidence_lines(head_lines, seen_ids, errors, "head")
+
+    wt_extra: list[dict] = []
+    wt_path = Path(root) / EVIDENCE_REL
+    if head_lines and not wt_path.is_file():
+        errors.append("missing-working-tree-evidence")
+    elif wt_path.is_file():
+        wt_lines = [ln for ln in wt_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+        if wt_lines[: len(head_lines)] != head_lines:
+            errors.append("rewritten-working-tree-evidence")
+        else:
+            wt_extra = _parse_evidence_lines(wt_lines[len(head_lines):], seen_ids, errors, "working-tree")
+    return head_rows, wt_extra, errors
+
+
 def _trim_observations(rows: list[dict], committed_ids: set[str]) -> list[dict]:
     if len(rows) <= MAX_LOCAL_OBS:
         return rows
     keep_miss = [
         i for i, r in enumerate(rows)
-        if r.get("valid") and r.get("misses") and r.get("observation_id") not in committed_ids
+        if (r.get("misses") or r.get("quarantined_failures")) and r.get("observation_id") not in committed_ids
     ]
     keep_set = set(keep_miss)
     rem = MAX_LOCAL_OBS - len(keep_set)
@@ -198,7 +306,8 @@ def _append_local_obs(root: str, obs: dict, run_id: str) -> bool:
     sdir.mkdir(parents=True, exist_ok=True)
     obs_path = Path(root) / OBS_REL
     lock_path = Path(root) / LOCK_REL
-    committed_ids = {r["observation_id"] for r in _read_jsonl(Path(root) / EVIDENCE_REL)}
+    head_rows, _, _ = _read_evidence_checked(root)
+    committed_ids = {r["observation_id"] for r in head_rows}
     with open(lock_path, "a+", encoding="utf-8") as lf:
         fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
         rows = _read_jsonl(obs_path)
@@ -245,7 +354,7 @@ def cmd_predict(argv: list[str]) -> int:
     fp = ns.fp or _worktree_fp(root)
     slice_ = ns.slice_ or _current_slice(root)
     ver = selector_version(root)
-    base_label, mode, category, items = _run_select(root, ns.base)
+    base_label, mode, category, items, slice_base, hop_base = _run_select(root, ns.base)
     pred = {
         "version": 1,
         "run_id": rid,
@@ -257,6 +366,8 @@ def cmd_predict(argv: list[str]) -> int:
         "selector_version": ver,
         "category": category,
         "base": base_label,
+        "slice_base": slice_base,
+        "hop_base": hop_base,
         "mode": mode,
         "source": ns.source,
         "items": items,
@@ -295,7 +406,7 @@ def cmd_compare(argv: list[str]) -> int:
     ]
     parent_loop_rows = [r for r in tel_rows if r["kind"] == "loop" and r["run_id"] == rid]
     parent_pass_dur = {
-        " ".join(r["check_id"].split()): r["dur_ms"]
+        _canonical_check_id(" ".join(r["check_id"].split())): r["dur_ms"]
         for r in parent_loop_rows
         if r["mode"] not in ("run", "setup") and r["result"] == "pass"
     }
@@ -327,22 +438,29 @@ def cmd_compare(argv: list[str]) -> int:
         k = r["kind"]
         cid = r["check_id"]
         if r["mode"] == "in-goal":
-            norm = " ".join(cid.split())
+            norm = _canonical_check_id(" ".join(cid.split()))
             if norm in parent_pass_dur:
-                obs_by_kind.setdefault(k, {})[cid] = ("pass", parent_pass_dur[norm])
+                res, dur = "pass", parent_pass_dur[norm]
             else:
                 reasons.add("skipped-check")
+                continue
         elif r["result"] == "skip":
             reasons.add("skipped-check")
+            continue
         else:
-            obs_by_kind.setdefault(k, {})[cid] = (r["result"], r["dur_ms"])
+            res, dur = r["result"], r["dur_ms"]
+        prev = obs_by_kind.setdefault(k, {}).get(cid)
+        obs_by_kind[k][cid] = (
+            "fail" if (res == "fail" or (prev is not None and prev[0] == "fail")) else res,
+            (prev[1] if prev is not None else 0) + dur,
+        )
 
     covered_kinds = sorted({r["kind"] for r in matched})
     if not covered_kinds:
         reasons.add("missing-result")
     pred_by_kind: dict[str, dict[str, dict]] = {}
     for it in pred["items"]:
-        pred_by_kind.setdefault(it["kind"], {})[it["id"]] = it
+        pred_by_kind.setdefault(it["kind"], {})[_canonical_check_id(it["id"])] = it
     for k in covered_kinds:
         if set(pred_by_kind.get(k, {})) != set(obs_by_kind.get(k, {})):
             reasons.add("missing-result")
@@ -350,13 +468,15 @@ def cmd_compare(argv: list[str]) -> int:
     oid = "obs-" + _sha(f"{rid}\0{pred['commit']}\0{pred['worktree_fp']}\0{pred['selector_version']}\0{','.join(matched_runs)}")
     invalid_reasons = sorted(reasons)
     valid = not invalid_reasons
-    total_checks = selected_n = unknown_n = excluded_n = total_ms = excluded_ms = hits = 0
+    drifted = bool(reasons & {"late-prediction", "tree-changed"})
+    total_checks = selected_n = unknown_n = excluded_n = total_ms = excluded_ms = hits = unknown_failures = 0
     failed_checks: list[dict] = []
     misses: list[dict] = []
-    if valid:
-        for k in covered_kinds:
-            for cid, it in pred_by_kind.get(k, {}).items():
-                res, dur = obs_by_kind[k][cid]
+    quarantined_failures: list[dict] = []
+    for k in covered_kinds:
+        for cid, (res, dur) in obs_by_kind.get(k, {}).items():
+            it = pred_by_kind.get(k, {}).get(cid)
+            if valid and it is not None:
                 total_checks += 1
                 total_ms += dur
                 st = it["status"]
@@ -367,13 +487,38 @@ def cmd_compare(argv: list[str]) -> int:
                 else:
                     excluded_n += 1
                     excluded_ms += dur
-                if res == "fail":
-                    failed_checks.append({"kind": k, "id": cid, "predicted_status": st, "reason_type": it["reason_type"], "dur_ms": dur})
+            if res == "fail":
+                if drifted or it is None:
+                    quarantined_failures.append({
+                        "kind": k,
+                        "id": it["id"] if it is not None else cid,
+                        "reason": ",".join(invalid_reasons) if invalid_reasons else "unmapped-check",
+                        "dur_ms": dur,
+                    })
+                else:
+                    st = it["status"]
+                    failed_checks.append({
+                        "kind": k,
+                        "id": it["id"],
+                        "predicted_status": st,
+                        "reason_type": it["reason_type"],
+                        "dur_ms": dur,
+                    })
                     if st == "excluded":
-                        mid = "miss-" + _sha(f"{pred['source']}\0{pred['category']}\0{pred['slice']}\0{k}\0{cid}\0{pred['selector_version']}")
-                        misses.append({"miss_id": mid, "kind": k, "id": cid, "reason_type": it["reason_type"], "source": it["source"], "dur_ms": dur})
-                    else:
+                        mid = "miss-" + _sha(f"{pred['source']}\0{pred['category']}\0{pred['slice']}\0{k}\0{it['id']}\0{pred['selector_version']}")
+                        misses.append({
+                            "miss_id": mid,
+                            "kind": k,
+                            "id": it["id"],
+                            "reason_type": it["reason_type"],
+                            "source": it["source"],
+                            "dur_ms": dur,
+                            "from_invalid": not valid,
+                        })
+                    elif valid and st == "selected":
                         hits += 1
+                    elif valid and st == "unknown":
+                        unknown_failures += 1
 
     obs = {
         "version": 1,
@@ -384,12 +529,15 @@ def cmd_compare(argv: list[str]) -> int:
         "commit": pred["commit"],
         "worktree_fp": pred["worktree_fp"],
         "slice": pred["slice"],
+        "slice_base": pred.get("slice_base", ""),
+        "hop_base": pred.get("hop_base", ""),
         "category": pred["category"],
         "selector_version": pred["selector_version"],
         "source": pred["source"],
         "valid": valid,
         "invalid_reasons": invalid_reasons,
         "kinds": covered_kinds,
+        "expected_kinds": sorted(pred_by_kind),
         "total_checks": total_checks,
         "selected_count": selected_n,
         "unknown_count": unknown_n,
@@ -399,17 +547,21 @@ def cmd_compare(argv: list[str]) -> int:
         "excluded_ms": excluded_ms,
         "failed_checks": failed_checks,
         "hits": hits,
+        "unknown_failures": unknown_failures,
         "misses": misses,
+        "quarantined_failures": quarantined_failures,
         "green_run": valid and not failed_checks,
     }
     if not _append_local_obs(root, obs, rid):
         print(f"SHADOW REFUSED: prediction already compared for run {rid}")
         return 2
+    for m in misses:
+        print(f"SHADOW MISS  miss_id={m['miss_id']}  category={pred['category']}  slice={pred['slice']}  kind={m['kind']}  check={m['id']}  dur_ms={m['dur_ms']}  source={pred['source']}")
+    for q in quarantined_failures:
+        print(f"SHADOW QUARANTINE  category={pred['category']}  slice={pred['slice']}  kind={q['kind']}  check={q['id']}  reason={q['reason']}  dur_ms={q['dur_ms']}")
     if not valid:
         print(f"SHADOW INVALID  run_id={rid}  reasons={','.join(invalid_reasons)}")
         return 1
-    for m in misses:
-        print(f"SHADOW MISS  miss_id={m['miss_id']}  category={pred['category']}  slice={pred['slice']}  kind={m['kind']}  check={m['id']}  dur_ms={m['dur_ms']}  source={pred['source']}")
     print(
         f"SHADOW OK  obs={oid}  run_id={rid}  category={pred['category']}  slice={pred['slice']}  source={pred['source']}"
         f"  checks={total_checks}  excluded={excluded_n}  hits={hits}  misses={len(misses)}"
@@ -421,9 +573,11 @@ def cmd_compare(argv: list[str]) -> int:
 def _unpromoted_counts(local_rows: list[dict], committed_ids: set[str]) -> tuple[int, int]:
     uv = um = 0
     for r in local_rows:
-        if r.get("valid") and r.get("observation_id") not in committed_ids:
+        if r.get("observation_id") in committed_ids:
+            continue
+        if r.get("valid"):
             uv += 1
-            um += len(r.get("misses", []))
+        um += len(r.get("misses", []))
     return uv, um
 
 
@@ -436,27 +590,28 @@ def cmd_promote(argv: list[str]) -> int:
     root = os.path.abspath(ns.root)
     local_rows = _read_jsonl(Path(root) / OBS_REL)
     ev_path = Path(root) / EVIDENCE_REL
-    committed = _read_jsonl(ev_path)
-    committed_ids = {r["observation_id"] for r in committed}
+    head_rows, wt_extra, _ = _read_evidence_checked(root)
+    committed_ids = {r["observation_id"] for r in head_rows}
+    present_by_id = {r["observation_id"]: r for r in head_rows + wt_extra}
     scoped = [r for r in local_rows if not ns.run_id or r.get("run_id") == ns.run_id]
-    valid_scoped = [r for r in scoped if r.get("valid")]
-    skipped_invalid = len(scoped) - len(valid_scoped)
+    promotable = [r for r in scoped if r.get("valid") is True or _valid_negative_evidence(r)]
+    skipped_invalid = len(scoped) - len(promotable)
     added = dup = 0
     new_lines: list[str] = []
-    for r in valid_scoped:
+    for r in promotable:
         oid = r["observation_id"]
-        if oid in committed_ids:
+        if oid in present_by_id and present_by_id[oid].get("misses") == r.get("misses"):
             dup += 1
             continue
-        committed_ids.add(oid)
+        present_by_id[oid] = r
         new_lines.append(json.dumps(r, sort_keys=True, separators=(",", ":")) + "\n")
         added += 1
     if new_lines:
         ev_path.parent.mkdir(parents=True, exist_ok=True)
         with open(ev_path, "a", encoding="utf-8") as fh:
             fh.writelines(new_lines)
-    uv, um = _unpromoted_counts(local_rows, committed_ids)
-    total = len(committed) + added
+    uv, um = _unpromoted_counts(local_rows, set(present_by_id))
+    total = len(head_rows) + len(wt_extra) + added
     print(
         f"SHADOW PROMOTE  added={added}  skipped_invalid={skipped_invalid}  already_present={dup}"
         f"  total={total}  unpromoted_valid={uv}  unpromoted_misses={um}  path={EVIDENCE_REL.as_posix()}"
@@ -483,15 +638,21 @@ def cmd_verify_committed(argv: list[str]) -> int:
     if cur_lines[: len(head_lines)] != head_lines:
         print(f"FAIL shadow-evidence append-only: committed rows in {rel} were modified or deleted")
         return 1
+    seen_ids: set[str] = set()
     for i, ln in enumerate(cur_lines, 1):
         try:
             obj = json.loads(ln)
         except ValueError:
             print(f"FAIL shadow-evidence invalid JSON at {rel}:{i}")
             return 1
-        if not isinstance(obj, dict) or obj.get("valid") is not True or not obj.get("observation_id"):
+        if not _valid_evidence_row(obj):
             print(f"FAIL shadow-evidence invalid observation at {rel}:{i}")
             return 1
+        oid = obj["observation_id"]
+        if oid in seen_ids:
+            print(f"FAIL shadow-evidence duplicate observation_id {oid} at {rel}:{i}")
+            return 1
+        seen_ids.add(oid)
     return 0
 
 
@@ -539,28 +700,45 @@ def cmd_report(argv: list[str]) -> int:
     ns = ap.parse_args(argv)
     root = os.path.abspath(ns.root)
     cur_ver = selector_version(root)
-    committed = _read_jsonl(Path(root) / EVIDENCE_REL)
+    head_rows, wt_extra, ev_errors = _read_evidence_checked(root)
     local_rows = _read_jsonl(Path(root) / OBS_REL)
-    committed_ids = {r["observation_id"] for r in committed}
+    committed_ids = {r["observation_id"] for r in head_rows}
     uv, um = _unpromoted_counts(local_rows, committed_ids)
 
     by_oid: dict[str, dict] = {}
-    for r in committed:
-        by_oid[r["observation_id"]] = r
+    for r in head_rows:
+        by_oid.setdefault(r["observation_id"], r)
     if not ns.committed_only:
         for r in local_rows:
             by_oid.setdefault(r["observation_id"], r)
+        for r in wt_extra:
+            oid = r["observation_id"]
+            if oid in by_oid and (r.get("misses") != by_oid[oid].get("misses") or r.get("quarantined_failures") != by_oid[oid].get("quarantined_failures")):
+                ev_errors.append(f"conflicting-working-tree-evidence:{oid}")
 
     all_rows = list(by_oid.values())
-    valid_rows = [r for r in all_rows if r.get("valid") and (ns.source == "all" or r.get("source") == ns.source)]
+    src_rows = [r for r in all_rows if ns.source == "all" or r.get("source") == ns.source]
+    valid_rows = [r for r in src_rows if r.get("valid")]
     invalid_rows = [r for r in all_rows if not r.get("valid")]
     resolutions = _load_resolutions(root)
 
-    # Track every miss occurrence across valid rows to evaluate resolution + post-resolution recurrence
+    # Collect misses from BOTH valid and invalid rows so excluded failures never disappear (F09)
     miss_occ: dict[str, list[tuple[dict, dict]]] = {}
-    for r in valid_rows:
+    quarantined_list: list[dict] = []
+    for r in src_rows:
         for m in r.get("misses", []):
             miss_occ.setdefault(m["miss_id"], []).append((r, m))
+        for q in r.get("quarantined_failures", []):
+            quarantined_list.append({
+                "observation_id": r["observation_id"],
+                "source": r["source"],
+                "category": r["category"],
+                "slice": r["slice"],
+                "kind": q["kind"],
+                "id": q["id"],
+                "reason": q["reason"],
+                "dur_ms": q["dur_ms"],
+            })
 
     open_misses: list[dict] = []
     resolved_misses: list[dict] = []
@@ -582,6 +760,7 @@ def cmd_report(argv: list[str]) -> int:
                 "kind": last_m["kind"],
                 "check": last_m["id"],
                 "selector_version": last_r["selector_version"],
+                "from_invalid": bool(last_m.get("from_invalid", not last_r.get("valid", True))),
             })
 
     buckets: dict[tuple[str, str], list[dict]] = {}
@@ -635,6 +814,7 @@ def cmd_report(argv: list[str]) -> int:
         "seeded_attempts": len(valid_rows) - len(real_rows),
         "open_misses": len(open_misses),
         "resolved_misses": len(resolved_misses),
+        "quarantined_failures": len(quarantined_list),
         "unpromoted_valid": uv,
         "unpromoted_misses": um,
         "selector_version": cur_ver,
@@ -644,13 +824,16 @@ def cmd_report(argv: list[str]) -> int:
         "categories": categories,
         "open_misses": open_misses,
         "resolved_misses": resolved_misses,
+        "quarantined_failures": quarantined_list,
+        "evidence_corrupt": bool(ev_errors),
+        "evidence_errors": ev_errors,
         "invalid": {"count": len(invalid_rows), "reasons": inv_reasons},
         "summary": summary,
     }
     if ns.as_json:
         print(json.dumps(payload, indent=2, sort_keys=True))
         return 0
-    if not valid_rows and not invalid_rows:
+    if not valid_rows and not invalid_rows and not ev_errors:
         print(f"SHADOW empty  selector_version={cur_ver}")
         return 0
     for c in categories:
@@ -668,6 +851,10 @@ def cmd_report(argv: list[str]) -> int:
         )
     for m in resolved_misses:
         print(f"RESOLVED_MISS  miss_id={m['miss_id']}  cause={m['cause']}  test={m['test']}")
+    for q in quarantined_list:
+        print(f"QUARANTINED_FAILURE  category={q['category']}  slice={q['slice']}  kind={q['kind']}  check={q['id']}  reason={q['reason']}")
+    if ev_errors:
+        print(f"CORRUPT_EVIDENCE  errors={','.join(ev_errors)}")
     if invalid_rows:
         print(f"INVALID  count={len(invalid_rows)}  reasons={','.join(inv_reasons)}")
     print(

@@ -31,6 +31,14 @@
   },
   "shared_groups": [
     [
+      "T8",
+      "T9"
+    ],
+    [
+      "T12",
+      "T13"
+    ],
+    [
       "T22",
       "T23",
       "T24"
@@ -43,16 +51,27 @@
     ".claude/hooks/",
     ".claude/commands/",
     ".claude/skills/",
+    ".claude/settings.json",
     ".agents/skills/",
     ".opencode/",
+    "opencode.jsonc",
     "commands/",
     "evals/hops/",
     "evals/fixtures/",
     "evals/README.md",
     ".github/workflows/control-line.yml",
+    ".github/workflows/nightly.yml",
+    ".github/copilot-instructions.md",
+    ".cursor/rules/cascade.mdc",
     "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
     "CONTROL-LINE.md",
     "VERSION",
+    "docs/cascade/envelope.md",
+    "docs/cascade/mutation-types.md",
+    "docs/cascade/skill-binding.md",
+    "docs/cascade/laws/README.md",
     "docs/cascade/goal.template.md",
     "docs/cascade/regress.template.md",
     "docs/cascade/hop-state.template.md",
@@ -1131,14 +1150,17 @@
       "complete": true,
       "entry": "tests/ac/t145_discovery_execution.sh",
       "deps": [
-        "tests/ac/t145_discovery_execution.sh"
+        "tests/ac/t145_discovery_execution.sh",
+        "USAGE.md"
       ]
     },
     "bash tests/ac/t149_validator_runtime_telemetry.sh": {
       "complete": true,
       "entry": "tests/ac/t149_validator_runtime_telemetry.sh",
       "deps": [
-        "tests/ac/t149_validator_runtime_telemetry.sh"
+        "tests/ac/t149_validator_runtime_telemetry.sh",
+        "USAGE.md",
+        ".gitignore"
       ]
     },
     "bash tests/ac/t148_discovery_exempt_rename.sh": {
@@ -1146,6 +1168,114 @@
       "entry": "tests/ac/t148_discovery_exempt_rename.sh",
       "deps": [
         "tests/ac/t148_discovery_exempt_rename.sh"
+      ]
+    },
+    "bash tests/ac/t150_dependency_aware_test_selection.sh": {
+      "complete": true,
+      "entry": "tests/ac/t150_dependency_aware_test_selection.sh",
+      "deps": [
+        "tests/ac/t150_dependency_aware_test_selection.sh",
+        "tests/select.sh",
+        "tests/lib/test_select.py",
+        "tests/lib/select_deps.json",
+        "USAGE.md"
+      ]
+    },
+    "bash tests/ac/t151_shadow_validation.sh": {
+      "complete": true,
+      "entry": "tests/ac/t151_shadow_validation.sh",
+      "deps": [
+        "tests/ac/t151_shadow_validation.sh",
+        "tests/shadow.sh",
+        "tests/lib/shadow_val.py",
+        "tests/lib/test_select.py",
+        "tests/lib/select_deps.json",
+        "tests/loop.sh",
+        ".githooks/pre-commit"
+      ]
+    },
+    "bash tests/ac/t152_validation_escalation.sh": {
+      "complete": true,
+      "entry": "tests/ac/t152_validation_escalation.sh",
+      "deps": [
+        "tests/ac/t152_validation_escalation.sh",
+        "tests/val_escalate.sh",
+        "tests/lib/val_escalate.py",
+        "tests/lib/shadow_val.py",
+        "tests/lib/test_select.py",
+        "tests/lib/select_deps.json"
+      ]
+    },
+    "bash tests/ac/t146_law_discovery_history.sh": {
+      "complete": true,
+      "entry": "tests/ac/t146_law_discovery_history.sh",
+      "deps": [
+        "tests/ac/t146_law_discovery_history.sh",
+        "tests/discovery.sh",
+        "tests/lib/discovery_history.py",
+        "tests/lib/discovery.py"
+      ]
+    },
+    "bash tests/ac/t147_law_discovery_nightly.sh": {
+      "complete": true,
+      "entry": "tests/ac/t147_law_discovery_nightly.sh",
+      "deps": [
+        "tests/ac/t147_law_discovery_nightly.sh",
+        "tests/discovery.sh",
+        "tests/lib/discovery_history.py",
+        ".github/workflows/nightly.yml"
+      ]
+    },
+    "bash tests/ac/t153_selective_acceptance.sh": {
+      "complete": true,
+      "entry": "tests/ac/t153_selective_acceptance.sh",
+      "deps": [
+        "tests/ac/t153_selective_acceptance.sh",
+        "tests/selective.sh",
+        "tests/lib/selective.py",
+        "tests/lib/val_escalate.py",
+        "tests/lib/shadow_val.py",
+        "tests/lib/test_select.py",
+        "tests/loop.sh",
+        "tests/barbar.sh",
+        ".githooks/pre-commit",
+        ".claude/hooks/hop_guard.py",
+        "USAGE.md"
+      ]
+    },
+    "bash tests/ac/t155_shadow_escalation_hardening.sh": {
+      "complete": true,
+      "entry": "tests/ac/t155_shadow_escalation_hardening.sh",
+      "deps": [
+        "tests/ac/t155_shadow_escalation_hardening.sh",
+        "tests/lib/telemetry.py",
+        "tests/lib/test_select.py",
+        "tests/lib/shadow_val.py",
+        "tests/lib/val_escalate.py",
+        "tests/ac/t101_goal_verdict_cache.sh"
+      ]
+    },
+    "bash tests/ac/t156_selector_completeness_hardening.sh": {
+      "complete": true,
+      "entry": "tests/ac/t156_selector_completeness_hardening.sh",
+      "deps": [
+        "tests/ac/t156_selector_completeness_hardening.sh",
+        "tests/lib/",
+        "tests/select.sh",
+        "tests/shadow.sh",
+        "tests/val_escalate.sh",
+        "tests/selective.sh",
+        "tests/dsharp_strength.sh",
+        "tests/lint.sh",
+        "tests/inv/",
+        "tests/enforcement.sh",
+        "docs/cascade/",
+        ".claude/hooks/",
+        ".github/workflows/",
+        "install.sh",
+        "CONTROL-LINE.md",
+        "USAGE.md",
+        ".gitignore"
       ]
     }
   }
